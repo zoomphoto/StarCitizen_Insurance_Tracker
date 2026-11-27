@@ -1,0 +1,976 @@
+import {
+  Camera,
+  Check,
+  CheckCircle2,
+  ClipboardPaste,
+  CopyPlus,
+  KeyRound,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ALL_CATEGORIES } from '../data/seedData';
+import { compareLoadoutToStock } from '../services/diffEngine';
+import {
+  loadGeminiApiKey,
+  parseLoadoutScreenshot,
+  parseLoadoutWithGeminiVision,
+  refineOcrItemsWithStock,
+  saveGeminiApiKey,
+  type OcrProgress,
+} from '../services/ocrParser';
+import { generateUniqueSlug } from '../services/slugs';
+import {
+  fetchVehicleStockByUuid,
+  findAndFetchVehicleStock,
+  searchVehicles,
+} from '../services/wikiApi';
+import type {
+  ComponentCategory,
+  LoadoutItem,
+  ShipStockProfile,
+  TrackedShip,
+  WikiSearchResult,
+} from '../types';
+
+interface ImportShipModalProps {
+  existingShip?: TrackedShip | null;
+  allShips: TrackedShip[];
+  stockCache: Record<string, ShipStockProfile>;
+  onCacheStock: (profile: ShipStockProfile) => void;
+  onSaveShip: (ship: TrackedShip) => void;
+  onClose: () => void;
+}
+
+type ModalMode = 'choose' | 'scanning' | 'review';
+type StartTab = 'screenshot' | 'wiki';
+type DuplicateAction = 'overwrite' | 'new';
+
+function normalizeShipKey(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+export function ImportShipModal({
+  existingShip,
+  allShips,
+  stockCache,
+  onCacheStock,
+  onSaveShip,
+  onClose,
+}: ImportShipModalProps) {
+  const [mode, setMode] = useState<ModalMode>('choose');
+  const [startTab, setStartTab] = useState<StartTab>('screenshot');
+  const [dragActive, setDragActive] = useState(false);
+  const [progress, setProgress] = useState<OcrProgress>({ stage: '', percent: 0 });
+  const [error, setError] = useState<string | null>(null);
+
+  // OCR Engine choice: Local Tesseract (zero setup) vs Optional Gemini Vision (best for dusty/glared shots)
+  const [geminiKey, setGeminiKey] = useState<string>(() => loadGeminiApiKey());
+  const [ocrEngine, setOcrEngine] = useState<'local' | 'gemini'>(() =>
+    loadGeminiApiKey() ? 'gemini' : 'local',
+  );
+  const [showKeyInput, setShowKeyInput] = useState(false);
+
+  // Wiki Search state
+  const [wikiQuery, setWikiQuery] = useState('');
+  const [wikiResults, setWikiResults] = useState<WikiSearchResult[]>([]);
+  const [wikiSearching, setWikiSearching] = useState(false);
+  const [loadingWikiShip, setLoadingWikiShip] = useState<string | null>(null);
+
+  // Draft Ship state (used in Review mode)
+  const [shipName, setShipName] = useState(existingShip?.name || '');
+  const [nickname, setNickname] = useState(existingShip?.nickname || '');
+  const [manufacturer, setManufacturer] = useState(existingShip?.manufacturer || '');
+  const [role, setRole] = useState(existingShip?.role || '');
+  const [shipUuid, setShipUuid] = useState<string | undefined>(existingShip?.shipUuid);
+  const [replacementFee, setReplacementFee] = useState<string>(
+    existingShip?.replacementFee != null ? String(existingShip.replacementFee) : '',
+  );
+  const [totalItems, setTotalItems] = useState<number | undefined>(existingShip?.totalItems);
+  const [cooldownTimer, setCooldownTimer] = useState<string | undefined>(existingShip?.cooldownTimer);
+  const [screenshotPreview, setScreenshotPreview] = useState<string | undefined>(
+    existingShip?.screenshotDataUrl,
+  );
+  const [items, setItems] = useState<LoadoutItem[]>(existingShip?.items || []);
+  const [matchedStock, setMatchedStock] = useState<ShipStockProfile | undefined>(
+    existingShip?.shipUuid ? stockCache[existingShip.shipUuid] : undefined,
+  );
+  const [matchingStock, setMatchingStock] = useState(false);
+
+  // Duplicate handling: overwrite an existing ship vs save as a brand-new ship
+  const [duplicateAction, setDuplicateAction] = useState<DuplicateAction>('overwrite');
+  const [overwriteTargetId, setOverwriteTargetId] = useState<string | null>(
+    existingShip?.id || null,
+  );
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const matchingExistingShips = useMemo(() => {
+    if (existingShip) return [existingShip];
+    const targetKey = normalizeShipKey(shipName);
+    return allShips.filter((s) => {
+      if (shipUuid && s.shipUuid && s.shipUuid === shipUuid) return true;
+      if (targetKey.length >= 3 && normalizeShipKey(s.name) === targetKey) return true;
+      return false;
+    });
+  }, [existingShip, allShips, shipUuid, shipName]);
+
+  const effectiveOverwriteShip = useMemo(() => {
+    if (matchingExistingShips.length === 0) return null;
+    if (overwriteTargetId) {
+      const found = matchingExistingShips.find((s) => s.id === overwriteTargetId);
+      if (found) return found;
+    }
+    return matchingExistingShips[0];
+  }, [matchingExistingShips, overwriteTargetId]);
+
+  const liveDiff = useMemo(() => compareLoadoutToStock(items, matchedStock), [items, matchedStock]);
+
+  const processImageFile = useCallback(
+    (file: File) => {
+      setError(null);
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const dataUrl = reader.result as string;
+        setMode('scanning');
+        setProgress({ stage: 'Preparing screenshot...', percent: 5 });
+        try {
+          const useGemini = ocrEngine === 'gemini' && geminiKey.trim().length > 10;
+          const parsed = useGemini
+            ? await parseLoadoutWithGeminiVision(dataUrl, geminiKey, setProgress)
+            : await parseLoadoutScreenshot(dataUrl, setProgress);
+
+          const detectedName = existingShip?.name || parsed.shipName;
+          setShipName(detectedName);
+          setRole(parsed.role || existingShip?.role || 'Spaceship');
+          setTotalItems(parsed.totalItems);
+          setReplacementFee(parsed.replacementFee != null ? String(parsed.replacementFee) : '');
+          setCooldownTimer(parsed.cooldownTimer);
+          setScreenshotPreview(parsed.croppedPreviewUrl);
+          let finalItems = parsed.items;
+
+          setProgress({
+            stage: 'Fetching factory stock data from Star Citizen Wiki...',
+            percent: 96,
+          });
+          let stock: ShipStockProfile | null =
+            existingShip?.shipUuid && stockCache[existingShip.shipUuid]
+              ? stockCache[existingShip.shipUuid]
+              : null;
+
+          if (!stock && detectedName && detectedName !== 'Unknown Ship') {
+            const cachedMatch = Object.values(stockCache).find(
+              (p) =>
+                p.name.toLowerCase() === detectedName.toLowerCase() ||
+                detectedName.toLowerCase().includes(p.name.toLowerCase()),
+            );
+            if (cachedMatch) {
+              stock = cachedMatch;
+            } else {
+              try {
+                stock = await findAndFetchVehicleStock(detectedName);
+                if (stock) onCacheStock(stock);
+              } catch {
+                // Non-fatal
+              }
+            }
+          }
+
+          if (stock) {
+            setMatchedStock(stock);
+            setShipUuid(stock.uuid);
+            setManufacturer(stock.manufacturer);
+            if (!parsed.role || parsed.role === 'Spaceship') setRole(stock.role);
+            if (!useGemini) {
+              finalItems = refineOcrItemsWithStock(finalItems, stock.stockComponents);
+            }
+          }
+
+          setItems(finalItems);
+          setMode('review');
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Failed to scan screenshot.');
+          setMode('choose');
+        }
+      };
+      reader.readAsDataURL(file);
+    },
+    [existingShip, stockCache, onCacheStock, ocrEngine, geminiKey],
+  );
+
+  // Listen for Ctrl+V clipboard screenshot paste anywhere while modal is open
+  useEffect(() => {
+    const handlePaste = (e: ClipboardEvent) => {
+      if (mode !== 'choose' || startTab !== 'screenshot') return;
+      const clipItems = e.clipboardData?.items;
+      if (!clipItems) return;
+      for (const item of clipItems) {
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            processImageFile(file);
+            break;
+          }
+        }
+      }
+    };
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  }, [mode, startTab, processImageFile]);
+
+  // Debounced Wiki search
+  useEffect(() => {
+    if (startTab !== 'wiki') return;
+    const trimmed = wikiQuery.trim();
+    if (trimmed.length < 2) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setWikiSearching(true);
+      try {
+        const results = await searchVehicles(trimmed);
+        if (!cancelled) setWikiResults(results);
+      } catch {
+        if (!cancelled) setWikiResults([]);
+      } finally {
+        if (!cancelled) setWikiSearching(false);
+      }
+    }, 320);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [wikiQuery, startTab]);
+
+  const handlePickWikiShip = async (result: WikiSearchResult) => {
+    setLoadingWikiShip(result.uuid);
+    setError(null);
+    try {
+      const stock = stockCache[result.uuid] || (await fetchVehicleStockByUuid(result.uuid));
+      onCacheStock(stock);
+      setMatchedStock(stock);
+      setShipUuid(stock.uuid);
+      setShipName(stock.name);
+      setManufacturer(stock.manufacturer);
+      setRole(stock.role);
+      setItems(
+        stock.stockComponents
+          .filter((sc) => sc.category !== 'Docking Collar' && sc.category !== 'Misc')
+          .map((sc, idx) => ({
+            id: `wiki-${Date.now()}-${idx}`,
+            name: sc.name,
+            quantity: sc.quantity,
+            category: sc.category,
+            rawType: sc.rawType,
+          })),
+      );
+      setMode('review');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not fetch ship stock data.');
+    } finally {
+      setLoadingWikiShip(null);
+    }
+  };
+
+  const handleLookupStockForDraft = async () => {
+    if (!shipName.trim()) return;
+    setMatchingStock(true);
+    setError(null);
+    try {
+      const stock = await findAndFetchVehicleStock(shipName.trim());
+      if (!stock) {
+        setError(`Could not find "${shipName}" on Star Citizen Wiki. Try simplifying the ship name.`);
+      } else {
+        onCacheStock(stock);
+        setMatchedStock(stock);
+        setShipUuid(stock.uuid);
+        setManufacturer(stock.manufacturer);
+        if (!role || role === 'Spaceship') setRole(stock.role);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Wiki lookup failed.');
+    } finally {
+      setMatchingStock(false);
+    }
+  };
+
+  const updateRow = (id: string, patch: Partial<LoadoutItem>) => {
+    setItems((prev) => prev.map((it) => (it.id === id ? { ...it, ...patch } : it)));
+  };
+
+  const deleteRow = (id: string) => {
+    setItems((prev) => prev.filter((it) => it.id !== id));
+  };
+
+  const addEmptyRow = () => {
+    setItems((prev) => [
+      {
+        id: `manual-${Date.now()}`,
+        name: '',
+        quantity: 1,
+        category: 'Weapon',
+      },
+      ...prev,
+    ]);
+  };
+
+  const handleSave = () => {
+    const cleanItems = items.filter((it) => it.name.trim().length > 0);
+    const feeNum = replacementFee.trim()
+      ? parseInt(replacementFee.replace(/[^\d]/g, ''), 10)
+      : undefined;
+
+    const now = new Date().toISOString();
+    const shouldOverwrite =
+      matchingExistingShips.length > 0 && duplicateAction === 'overwrite' && effectiveOverwriteShip;
+    const targetBase = shouldOverwrite ? effectiveOverwriteShip : null;
+
+    const finalName = shipName.trim() || 'Unnamed Ship';
+    const finalId = targetBase ? targetBase.id : `ship-${Date.now()}`;
+    const finalSlug =
+      targetBase?.slug || generateUniqueSlug(finalName, allShips, targetBase?.id);
+
+    const saved: TrackedShip = {
+      id: finalId,
+      slug: finalSlug,
+      shipUuid,
+      name: finalName,
+      nickname: nickname.trim() || targetBase?.nickname || undefined,
+      manufacturer: manufacturer.trim() || matchedStock?.manufacturer || 'Unknown Manufacturer',
+      role: role.trim() || matchedStock?.role || 'Spaceship',
+      totalItems: totalItems ?? cleanItems.reduce((sum, it) => sum + it.quantity, 0),
+      replacementFee: feeNum !== undefined && !Number.isNaN(feeNum) ? feeNum : undefined,
+      cooldownTimer,
+      savedAt: targetBase?.savedAt || now,
+      updatedAt: now,
+      screenshotDataUrl: screenshotPreview,
+      notes: targetBase?.notes,
+      items: cleanItems,
+    };
+
+    onSaveShip(saved);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs dark:bg-black/75">
+      <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl dark:border dark:border-slate-800 dark:bg-slate-900">
+        {/* Modal Header */}
+        <div className="flex items-center justify-between border-b border-slate-100 px-6 py-5 sm:px-8 dark:border-slate-800">
+          <div>
+            <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+              {existingShip ? `Update ${existingShip.name}` : 'Add Ship to Hangar'}
+            </h2>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              {mode === 'review'
+                ? 'Review detected items — upgrades are highlighted automatically against Wiki stock.'
+                : 'Scan a Loadout Estimate screenshot or pull a stock ship from the Star Citizen Wiki.'}
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            className="rounded-xl p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+          >
+            <X className="h-6 w-6" />
+          </button>
+        </div>
+
+        {/* Modal Body */}
+        <div className="flex-1 overflow-y-auto px-6 py-6 sm:px-8">
+          {error && (
+            <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-200">
+              {error}
+            </div>
+          )}
+
+          {mode === 'choose' && (
+            <div className="space-y-6">
+              {!existingShip && (
+                <div className="inline-flex rounded-2xl bg-slate-100 p-1.5 dark:bg-slate-800">
+                  <button
+                    onClick={() => setStartTab('screenshot')}
+                    className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition cursor-pointer ${
+                      startTab === 'screenshot'
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                    }`}
+                  >
+                    <Camera className="h-4 w-4" />
+                    From Screenshot (OCR)
+                  </button>
+                  <button
+                    onClick={() => setStartTab('wiki')}
+                    className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition cursor-pointer ${
+                      startTab === 'wiki'
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                    }`}
+                  >
+                    <Search className="h-4 w-4" />
+                    Pick Ship from Wiki
+                  </button>
+                </div>
+              )}
+
+              {startTab === 'screenshot' ? (
+                <div className="space-y-4">
+                  {/* OCR Engine Bar */}
+                  <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-slate-50/80 p-4 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-slate-800/50">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        OCR Engine:
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setOcrEngine('local')}
+                        className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                          ocrEngine === 'local'
+                            ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-slate-950'
+                            : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 dark:bg-slate-900 dark:text-slate-300 dark:border-slate-700'
+                        }`}
+                      >
+                        Local OCR (Free, Offline)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOcrEngine('gemini');
+                          if (!geminiKey.trim()) setShowKeyInput(true);
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                          ocrEngine === 'gemini'
+                            ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                            : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 dark:bg-slate-900 dark:text-slate-300 dark:border-slate-700'
+                        }`}
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        AI Vision — Gemini Flash (Best for glare/dust)
+                      </button>
+                    </div>
+
+                    {ocrEngine === 'gemini' && (
+                      <button
+                        type="button"
+                        onClick={() => setShowKeyInput((v) => !v)}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 hover:underline dark:text-indigo-400 cursor-pointer"
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        {geminiKey.trim() ? 'API Key Saved (Change)' : 'Add Free Gemini Key'}
+                      </button>
+                    )}
+                  </div>
+
+                  {ocrEngine === 'gemini' && (showKeyInput || !geminiKey.trim()) && (
+                    <div className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-4 space-y-2.5 dark:border-indigo-500/30 dark:bg-indigo-500/10">
+                      <div className="text-sm font-semibold text-indigo-950 dark:text-indigo-200">
+                        Paste a free Google Gemini API key (stored only in your browser)
+                      </div>
+                      <p className="text-xs text-indigo-800/80 dark:text-indigo-300/80">
+                        Get a free key at{' '}
+                        <a
+                          href="https://aistudio.google.com/apikey"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-semibold underline"
+                        >
+                          aistudio.google.com/apikey
+                        </a>{' '}
+                        — Gemini 2.5 Flash reads glared, dusty, or shadowed terminals with near-100% accuracy.
+                      </p>
+                      <div className="flex gap-2">
+                        <input
+                          type="password"
+                          value={geminiKey}
+                          onChange={(e) => {
+                            setGeminiKey(e.target.value);
+                            saveGeminiApiKey(e.target.value);
+                          }}
+                          placeholder="AIza..."
+                          className="flex-1 rounded-xl border border-indigo-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                        {geminiKey.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => setShowKeyInput(false)}
+                            className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+                          >
+                            Done
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDragActive(true);
+                    }}
+                    onDragLeave={() => setDragActive(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setDragActive(false);
+                      const file = e.dataTransfer.files?.[0];
+                      if (file && file.type.startsWith('image/')) {
+                        processImageFile(file);
+                      }
+                    }}
+                    onClick={() => fileInputRef.current?.click()}
+                    className={`flex flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 py-14 text-center transition cursor-pointer ${
+                      dragActive
+                        ? 'border-amber-500 bg-amber-50/70 dark:bg-amber-500/10'
+                        : 'border-slate-300 bg-slate-50/60 hover:border-amber-400 hover:bg-amber-50/30 dark:border-slate-700 dark:bg-slate-800/40 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/5'
+                    }`}
+                  >
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) processImageFile(file);
+                      }}
+                    />
+                    <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400">
+                      <Upload className="h-8 w-8" />
+                    </div>
+                    <h3 className="text-xl font-bold text-slate-900 dark:text-white">
+                      Drop your Loadout Estimate screenshot here
+                    </h3>
+                    <p className="mt-2 max-w-lg text-base text-slate-500 dark:text-slate-400">
+                      Click to browse your screenshots folder, drag and drop an image, or press{' '}
+                      <kbd className="rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-sm font-semibold text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
+                        Ctrl + V
+                      </kbd>{' '}
+                      to paste directly from your clipboard.
+                    </p>
+                    <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-sm text-slate-500 dark:text-slate-400">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 border border-slate-200 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300">
+                        <ClipboardPaste className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                        {ocrEngine === 'gemini' && geminiKey.trim()
+                          ? 'Using Gemini 2.5 Flash AI Vision'
+                          : 'Using local glare-adaptive OCR'}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 border border-slate-200 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300">
+                        <Sparkles className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                        Auto-compares vs Star Citizen Wiki stock
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
+                    <input
+                      type="text"
+                      value={wikiQuery}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setWikiQuery(val);
+                        if (val.trim().length < 2) setWikiResults([]);
+                      }}
+                      placeholder="Type any Star Citizen ship (e.g. Cutlass Black, Corsair, Vulture, Prospector)..."
+                      className="w-full rounded-2xl border border-slate-300 bg-white py-3.5 pl-12 pr-4 text-base text-slate-900 focus:border-amber-500 focus:outline-none focus:ring-4 focus:ring-amber-500/10 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-500"
+                      autoFocus
+                    />
+                  </div>
+
+                  {wikiSearching && (
+                    <div className="flex items-center gap-2 py-4 text-sm text-slate-500 dark:text-slate-400">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Searching api.star-citizen.wiki...
+                    </div>
+                  )}
+
+                  {!wikiSearching && wikiResults.length > 0 && (
+                    <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
+                      {wikiResults.map((v) => (
+                        <button
+                          key={v.uuid}
+                          onClick={() => handlePickWikiShip(v)}
+                          disabled={loadingWikiShip !== null}
+                          className="flex w-full items-center justify-between px-5 py-4 text-left transition hover:bg-amber-50/50 dark:hover:bg-slate-800/80 cursor-pointer disabled:opacity-60"
+                        >
+                          <div>
+                            <div className="text-base font-semibold text-slate-900 dark:text-white">
+                              {v.name}
+                            </div>
+                            <div className="text-sm text-slate-500 dark:text-slate-400">
+                              {v.role} · {v.manufacturer}
+                            </div>
+                          </div>
+                          {loadingWikiShip === v.uuid ? (
+                            <Loader2 className="h-5 w-5 animate-spin text-amber-600 dark:text-amber-400" />
+                          ) : (
+                            <span className="rounded-xl bg-slate-100 px-3.5 py-1.5 text-sm font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                              Load Stock
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {!wikiSearching && wikiQuery.trim().length >= 2 && wikiResults.length === 0 && (
+                    <p className="py-6 text-center text-base text-slate-500 dark:text-slate-400">
+                      No ships found for “{wikiQuery}”. Try another name.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {mode === 'scanning' && (
+            <div className="flex flex-col items-center justify-center py-16 text-center">
+              <div className="mb-6 flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-100 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400">
+                <Loader2 className="h-8 w-8 animate-spin" />
+              </div>
+              <h3 className="text-xl font-bold text-slate-900 dark:text-white">
+                Reading your Loadout Estimate
+              </h3>
+              <p className="mt-2 text-base text-slate-500 dark:text-slate-400">{progress.stage}</p>
+              <div className="mt-6 h-2.5 w-full max-w-sm overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-amber-500 transition-all duration-300"
+                  style={{ width: `${Math.max(8, progress.percent)}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {mode === 'review' && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              {/* Left side: Screenshot Reference */}
+              {screenshotPreview && (
+                <div className="lg:col-span-4 space-y-3">
+                  <div className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                    Detected Loadout Panel
+                  </div>
+                  <div className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-950 p-2 dark:border-slate-800">
+                    <img
+                      src={screenshotPreview}
+                      alt="Cropped loadout"
+                      className="w-full rounded-xl object-contain"
+                    />
+                  </div>
+                  <button
+                    onClick={() => setMode('choose')}
+                    className="w-full rounded-xl border border-slate-200 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    Scan a different image
+                  </button>
+                </div>
+              )}
+
+              {/* Right side: Spacious Review & Edit */}
+              <div className={`${screenshotPreview ? 'lg:col-span-8' : 'lg:col-span-12'} space-y-5`}>
+                {/* Duplicate Ship Choice Banner */}
+                {matchingExistingShips.length > 0 && (
+                  <div className="rounded-2xl border border-amber-300/80 bg-amber-50/70 p-4 space-y-3 dark:border-amber-500/40 dark:bg-amber-500/10">
+                    <div className="text-sm font-semibold text-amber-950 dark:text-amber-200">
+                      {existingShip
+                        ? `Choose whether to overwrite "${existingShip.name}" or save this as a separate ship:`
+                        : `You already have ${matchingExistingShips.length === 1 ? 'a' : matchingExistingShips.length} ${shipName || 'matching ship'} in your hangar:`}
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => setDuplicateAction('overwrite')}
+                        className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition cursor-pointer ${
+                          duplicateAction === 'overwrite'
+                            ? 'border-slate-900 bg-white shadow-xs ring-2 ring-slate-900/10 dark:border-amber-400 dark:bg-slate-900 dark:ring-amber-400/20'
+                            : 'border-amber-200/80 bg-white/60 hover:bg-white dark:border-slate-700 dark:bg-slate-900/50 dark:hover:bg-slate-900'
+                        }`}
+                      >
+                        <div
+                          className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                            duplicateAction === 'overwrite'
+                              ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-slate-950'
+                              : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                          }`}
+                        >
+                          <RefreshCw className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-slate-900 dark:text-white">
+                            Overwrite Existing
+                          </div>
+                          <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                            Update your saved loadout with this scan
+                          </div>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setDuplicateAction('new')}
+                        className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition cursor-pointer ${
+                          duplicateAction === 'new'
+                            ? 'border-slate-900 bg-white shadow-xs ring-2 ring-slate-900/10 dark:border-amber-400 dark:bg-slate-900 dark:ring-amber-400/20'
+                            : 'border-amber-200/80 bg-white/60 hover:bg-white dark:border-slate-700 dark:bg-slate-900/50 dark:hover:bg-slate-900'
+                        }`}
+                      >
+                        <div
+                          className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                            duplicateAction === 'new'
+                              ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-slate-950'
+                              : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                          }`}
+                        >
+                          <CopyPlus className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-slate-900 dark:text-white">
+                            Save as New Ship
+                          </div>
+                          <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                            Keep both as separate ships in your hangar
+                          </div>
+                        </div>
+                      </button>
+                    </div>
+
+                    {duplicateAction === 'overwrite' && matchingExistingShips.length > 1 && (
+                      <div className="pt-1">
+                        <label className="mb-1 block text-xs font-semibold text-amber-950 dark:text-amber-200">
+                          Which existing ship should be overwritten?
+                        </label>
+                        <select
+                          value={effectiveOverwriteShip?.id || ''}
+                          onChange={(e) => setOverwriteTargetId(e.target.value)}
+                          className="w-full rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        >
+                          {matchingExistingShips.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name}
+                              {s.nickname ? ` (“${s.nickname}”)` : ''}
+                              {s.replacementFee != null
+                                ? ` — ${s.replacementFee.toLocaleString()} aUEC`
+                                : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {duplicateAction === 'new' && (
+                      <div className="pt-1">
+                        <label className="mb-1 block text-xs font-semibold text-amber-950 dark:text-amber-200">
+                          Optional Nickname / Label (to tell your copies apart)
+                        </label>
+                        <input
+                          type="text"
+                          value={nickname}
+                          onChange={(e) => setNickname(e.target.value)}
+                          placeholder="e.g. Quantanium Build, PvP Loadout, #2"
+                          className="w-full rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-base text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-500"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Ship Summary Inputs */}
+                <div className="grid grid-cols-1 gap-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-2 dark:border-slate-800 dark:bg-slate-800/50">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      Ship Name
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={shipName}
+                        onChange={(e) => setShipName(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base font-medium text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                      <button
+                        onClick={handleLookupStockForDraft}
+                        disabled={matchingStock}
+                        title="Match against Star Citizen Wiki API"
+                        className="shrink-0 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        {matchingStock ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Match'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      Replacement Fee (aUEC)
+                    </label>
+                    <input
+                      type="text"
+                      value={replacementFee}
+                      onChange={(e) => setReplacementFee(e.target.value)}
+                      placeholder="e.g. 9133"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+                    {matchedStock ? (
+                      <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400">
+                        <CheckCircle2 className="h-4 w-4" />
+                        Matched Wiki Stock: {matchedStock.name} ({matchedStock.stockComponents.length}{' '}
+                        stock parts)
+                      </span>
+                    ) : (
+                      <span className="text-amber-700 dark:text-amber-400">
+                        Not matched to Wiki stock yet — click Match to compare stock vs upgrades.
+                      </span>
+                    )}
+                    {matchedStock && (
+                      <span className="font-semibold text-amber-800 dark:text-amber-300">
+                        {liveDiff.upgradedCount + liveDiff.addedCount} upgraded · {liveDiff.stockCount}{' '}
+                        stock
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Items List */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+                      Components ({items.length})
+                    </h3>
+                    <button
+                      onClick={addEmptyRow}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                    >
+                      <Plus className="h-4 w-4" />
+                      Add Row
+                    </button>
+                  </div>
+
+                  <div className="max-h-[40vh] space-y-2 overflow-y-auto pr-1">
+                    {items.map((item) => {
+                      const diff = liveDiff.diffs.find((d) => d.item.id === item.id);
+                      const isUpgraded =
+                        diff?.status === 'upgraded' ||
+                        diff?.status === 'partial' ||
+                        diff?.status === 'added';
+
+                      return (
+                        <div
+                          key={item.id}
+                          className={`flex flex-wrap items-center gap-2 rounded-xl border p-2.5 sm:flex-nowrap ${
+                            item.category === 'Livery'
+                              ? 'border-violet-200 bg-violet-50/50 dark:border-violet-500/30 dark:bg-violet-500/10'
+                              : isUpgraded
+                                ? 'border-amber-200 bg-amber-50/50 dark:border-amber-500/30 dark:bg-amber-500/10'
+                                : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+                          }`}
+                        >
+                          <input
+                            type="text"
+                            value={item.name}
+                            onChange={(e) => updateRow(item.id, { name: e.target.value })}
+                            placeholder="Component name"
+                            className="min-w-[160px] flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-base font-medium text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                          />
+                          <input
+                            type="number"
+                            min={1}
+                            max={99}
+                            value={item.quantity}
+                            onChange={(e) =>
+                              updateRow(item.id, {
+                                quantity: Math.max(1, parseInt(e.target.value, 10) || 1),
+                              })
+                            }
+                            className="w-16 rounded-lg border border-slate-200 bg-white px-2 py-2 text-center text-base text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                          />
+                          <select
+                            value={item.category}
+                            onChange={(e) =>
+                              updateRow(item.id, { category: e.target.value as ComponentCategory })
+                            }
+                            className="w-40 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                          >
+                            {ALL_CATEGORIES.map((cat) => (
+                              <option key={cat} value={cat}>
+                                {cat}
+                              </option>
+                            ))}
+                          </select>
+
+                          {matchedStock && diff && (
+                            <span
+                              className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                                item.category === 'Livery'
+                                  ? 'bg-violet-100 text-violet-900 dark:bg-violet-500/20 dark:text-violet-300'
+                                  : isUpgraded
+                                    ? 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-300'
+                                    : diff.status === 'system'
+                                      ? 'bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500'
+                                      : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                              }`}
+                            >
+                              {item.category === 'Livery'
+                                ? 'Custom Livery'
+                                : diff.status === 'upgraded'
+                                  ? 'Upgraded'
+                                  : diff.status === 'partial'
+                                    ? 'Partial'
+                                    : diff.status === 'added'
+                                      ? 'Added'
+                                      : diff.status === 'system'
+                                        ? 'System'
+                                        : 'Stock'}
+                            </span>
+                          )}
+
+                          <button
+                            onClick={() => deleteRow(item.id)}
+                            className="rounded-lg p-2 text-slate-400 hover:bg-white hover:text-rose-600 dark:hover:bg-slate-800 dark:hover:text-rose-400 cursor-pointer"
+                            title="Remove row"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Modal Footer */}
+        {mode === 'review' && (
+          <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/70 px-6 py-4 sm:px-8 dark:border-slate-800 dark:bg-slate-900/90">
+            <button
+              onClick={onClose}
+              className="rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-base font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={handleSave}
+              disabled={!shipName.trim()}
+              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-6 py-2.5 text-base font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:opacity-50 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+            >
+              <Check className="h-5 w-5" />
+              {matchingExistingShips.length > 0
+                ? duplicateAction === 'overwrite'
+                  ? `Overwrite ${effectiveOverwriteShip?.nickname || effectiveOverwriteShip?.name || 'Ship'}`
+                  : 'Save as New Ship'
+                : 'Save to Hangar'}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

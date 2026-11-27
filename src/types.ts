@@ -1,0 +1,159 @@
+export type ComponentCategory =
+  | 'Weapon'
+  | 'Turret'
+  | 'Mining Laser'
+  | 'Mining Module'
+  | 'Salvage'
+  | 'Shield Generator'
+  | 'Quantum Drive'
+  | 'Jump Module'
+  | 'Power Plant'
+  | 'Cooler'
+  | 'Radar'
+  | 'Missile Rack'
+  | 'Missile'
+  | 'Container'
+  | 'Livery'
+  | 'Docking Collar'
+  | 'Vehicle'
+  | 'Misc';
+
+export interface StockComponent {
+  name: string;
+  quantity: number;
+  category: ComponentCategory;
+  rawType: string;
+  size?: number;
+  sourceShip?: string;
+}
+
+export interface ShipStockProfile {
+  uuid: string;
+  name: string;
+  manufacturer: string;
+  role: string;
+  career?: string;
+  size?: string;
+  fetchedAt: string;
+  attachedVehicles?: string[];
+  stockComponents: StockComponent[];
+}
+
+export interface LoadoutItem {
+  id: string;
+  name: string;
+  quantity: number;
+  category: ComponentCategory;
+  rawType?: string;
+}
+
+export interface TrackedShip {
+  id: string;
+  slug: string;
+  shipUuid?: string;
+  name: string;
+  nickname?: string;
+  manufacturer: string;
+  role: string;
+  totalItems?: number;
+  replacementFee?: number;
+  cooldownTimer?: string;
+  savedAt: string;
+  updatedAt: string;
+  screenshotDataUrl?: string;
+  notes?: string;
+  items: LoadoutItem[];
+}
+
+export type DiffStatus = 'stock' | 'upgraded' | 'partial' | 'added' | 'system';
+
+export interface ComponentDiff {
+  item: LoadoutItem;
+  status: DiffStatus;
+  stockQty: number;
+  upgradedQty: number;
+  matchedStockName?: string;
+  replacedStockNames?: string[];
+  sourceShip?: string;
+}
+
+export interface ShipDiffSummary {
+  diffs: ComponentDiff[];
+  missingStock: StockComponent[];
+  liveries: LoadoutItem[];
+  stockCount: number;
+  upgradedCount: number;
+  addedCount: number;
+  systemCount: number;
+  hasUpgrades: boolean;
+  hasStockProfile: boolean;
+}
+
+export interface WikiSearchResult {
+  uuid: string;
+  name: string;
+  manufacturer: string;
+  role: string;
+  career?: string;
+}
+
+export interface OcrParseResult {
+  shipName: string;
+  role: string;
+  totalItems?: number;
+  replacementFee?: number;
+  cooldownTimer?: string;
+  items: LoadoutItem[];
+  croppedPreviewUrl: string;
+  rawHeaderText: string;
+  rawTableText: string;
+  confidence: number;
+}
+
+export interface ShopLocation {
+  terminalName: string;
+  locationName?: string;
+  starSystem?: string;
+  priceBuy: number;
+  gameVersion?: string;
+}
+
+export interface CatalogItem {
+  uuid: string;
+  name: string;
+  category: ComponentCategory;
+  rawType: string;
+  size?: number;
+  grade?: string;
+  itemClass?: string;
+  manufacturer?: string;
+  isLootable?: boolean;
+  shops: ShopLocation[];
+  lowestPrice?: number;
+}
+
+export type ShoppingItemStatus = 'planned' | 'purchased' | 'installed';
+
+export interface ShoppingListItem {
+  id: string;
+  shipId: string;
+  shipName: string;
+  shipNickname?: string;
+  replacesItemId?: string;
+  replacesName?: string;
+  targetName: string;
+  targetUuid?: string;
+  category: ComponentCategory;
+  size?: number;
+  grade?: string;
+  itemClass?: string;
+  quantity: number;
+  unitPrice?: number;
+  shops: ShopLocation[];
+  selectedShop?: string;
+  isLootOnly?: boolean;
+  status: ShoppingItemStatus;
+  createdAt: string;
+  installedAt?: string;
+}
+
