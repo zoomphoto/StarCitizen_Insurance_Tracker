@@ -3,7 +3,14 @@ import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 
 // https://vite.dev/config/
-export default defineConfig(({ command }) => ({
-  base: command === 'build' ? './' : '/',
-  plugins: [react(), tailwindcss()],
-}))
+export default defineConfig(({ command }) => {
+  const base =
+    command === 'build'
+      ? process.env.VITE_BASE_PATH || './'
+      : '/'
+
+  return {
+    base,
+    plugins: [react(), tailwindcss()],
+  }
+})
