@@ -10,9 +10,11 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { formatComponentType, resolveComponentInfo } from '../services/componentCatalog';
 import { fetchUpgradeCatalog } from '../services/wikiApi';
 import type {
   CatalogItem,
+  ComponentCatalogByCategory,
   LoadoutItem,
   ShipStockProfile,
   ShoppingListItem,
@@ -24,6 +26,7 @@ interface PlanUpgradeModalProps {
   ship: TrackedShip;
   currentItem: LoadoutItem;
   stockProfile?: ShipStockProfile;
+  componentCatalog?: ComponentCatalogByCategory;
   onAddPlan: (plan: ShoppingListItem) => void;
   onClose: () => void;
 }
@@ -61,12 +64,24 @@ export function PlanUpgradeModal({
   ship,
   currentItem,
   stockProfile,
+  componentCatalog,
   onAddPlan,
   onClose,
 }: PlanUpgradeModalProps) {
+  const currentResolved = useMemo(
+    () =>
+      resolveComponentInfo(
+        currentItem.name,
+        currentItem.category,
+        componentCatalog || {},
+        stockProfile?.stockComponents,
+      ),
+    [currentItem, componentCatalog, stockProfile],
+  );
+
   const inferredSize = useMemo(
-    () => inferSlotSize(currentItem, stockProfile),
-    [currentItem, stockProfile],
+    () => currentResolved.size ?? inferSlotSize(currentItem, stockProfile),
+    [currentResolved.size, currentItem, stockProfile],
   );
 
   const [filterBySize, setFilterBySize] = useState<boolean>(inferredSize != null);
@@ -207,8 +222,13 @@ export function PlanUpgradeModal({
               <Sparkles className="h-4 w-4" />
               <span>Plan In-Game Upgrade · {ship.name}</span>
             </div>
-            <h2 className="mt-1 text-xl font-bold text-slate-900 dark:text-white">
-              Replace {currentItem.name}
+            <h2 className="mt-1 flex flex-wrap items-center gap-2 text-xl font-bold text-slate-900 dark:text-white">
+              <span>Replace {currentResolved.normalizedName}</span>
+              {currentResolved.typeLabel && (
+                <span className="rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                  {currentResolved.typeLabel}
+                </span>
+              )}
             </h2>
             <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
               Pick the {currentItem.category.toLowerCase()} you want to buy — we’ll add its price
@@ -378,16 +398,11 @@ export function PlanUpgradeModal({
                             S{item.size}
                           </span>
                         )}
-                        {item.grade && (
+                        {formatComponentType(item.itemClass, item.grade) ? (
                           <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
-                            Grade {item.grade}
+                            {formatComponentType(item.itemClass, item.grade)}
                           </span>
-                        )}
-                        {item.itemClass && (
-                          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                            {item.itemClass}
-                          </span>
-                        )}
+                        ) : null}
                         {isCurrent && (
                           <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
                             Currently Equipped
@@ -433,9 +448,19 @@ export function PlanUpgradeModal({
           {!manualMode && selectedItem && (
             <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4 space-y-3 dark:border-amber-500/30 dark:bg-amber-500/10">
               <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-                <span>{currentItem.name}</span>
+                <span>{currentResolved.normalizedName}</span>
+                {currentResolved.typeLabel && (
+                  <span className="rounded-md bg-white/80 px-1.5 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    {currentResolved.typeLabel}
+                  </span>
+                )}
                 <ArrowRight className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                 <span className="text-amber-800 dark:text-amber-300">{selectedItem.name}</span>
+                {formatComponentType(selectedItem.itemClass, selectedItem.grade) && (
+                  <span className="rounded-md bg-amber-100/90 px-1.5 py-0.5 text-xs font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
+                    {formatComponentType(selectedItem.itemClass, selectedItem.grade)}
+                  </span>
+                )}
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">

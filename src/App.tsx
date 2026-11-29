@@ -17,6 +17,10 @@ import { ImportShipModal } from './components/ImportShipModal';
 import { ShipDetailView } from './components/ShipDetailView';
 import { ShoppingListView } from './components/ShoppingListView';
 import {
+  ensureCategoriesLoaded,
+  getCachedComponentCatalog,
+} from './services/componentCatalog';
+import {
   buildAppUrl,
   parseCurrentRoute,
   pushAppRoute,
@@ -33,7 +37,13 @@ import {
   saveStockCache,
 } from './services/storage';
 import { fetchVehicleStockByUuid, findAndFetchVehicleStock } from './services/wikiApi';
-import type { ShipStockProfile, ShoppingListItem, TrackedShip } from './types';
+import type {
+  ComponentCatalogByCategory,
+  ComponentCategory,
+  ShipStockProfile,
+  ShoppingListItem,
+  TrackedShip,
+} from './types';
 
 const THEME_STORAGE_KEY = 'hangar_ledger_theme';
 
@@ -55,7 +65,45 @@ export default function App() {
   const [stockCache, setStockCache] = useState<Record<string, ShipStockProfile>>(() =>
     loadStockCache(),
   );
+  const [componentCatalog, setComponentCatalog] = useState<ComponentCatalogByCategory>(() =>
+    getCachedComponentCatalog(),
+  );
   const [shoppingList, setShoppingList] = useState<ShoppingListItem[]>(() => loadShoppingList());
+
+  const ensureCatalogCategories = useCallback((categories: ComponentCategory[]) => {
+    if (categories.length === 0) return;
+    ensureCategoriesLoaded(categories)
+      .then((updated) => {
+        setComponentCatalog((prev) => {
+          const prevKeys = Object.keys(prev);
+          const nextKeys = Object.keys(updated);
+          if (
+            prevKeys.length === nextKeys.length &&
+            nextKeys.every((k) => prev[k as ComponentCategory] === updated[k as ComponentCategory])
+          ) {
+            return prev;
+          }
+          return updated;
+        });
+      })
+      .catch(() => {
+        // Non-fatal if offline
+      });
+  }, []);
+
+  // Pre-warm Wiki component metadata for all categories used across the user's fleet
+  useEffect(() => {
+    const categories = new Set<ComponentCategory>();
+    for (const s of ships) {
+      for (const it of s.items) categories.add(it.category);
+    }
+    for (const profile of Object.values(stockCache)) {
+      for (const sc of profile.stockComponents) categories.add(sc.category);
+    }
+    if (categories.size > 0) {
+      ensureCatalogCategories(Array.from(categories));
+    }
+  }, [ships, stockCache, ensureCatalogCategories]);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [rescanTarget, setRescanTarget] = useState<TrackedShip | null>(null);
   const [dataDrawerOpen, setDataDrawerOpen] = useState(false);
@@ -435,6 +483,8 @@ export default function App() {
             <ShipDetailView
               ship={selectedShip}
               stockProfile={selectedShip.shipUuid ? stockCache[selectedShip.shipUuid] : undefined}
+              componentCatalog={componentCatalog}
+              onEnsureCatalogCategories={ensureCatalogCategories}
               shoppingItems={shoppingList}
               onBack={() => navigate({ page: 'fleet' })}
               onUpdateShip={handleUpdateShip}
@@ -468,6 +518,7 @@ export default function App() {
           <FleetOverview
             ships={ships}
             stockCache={stockCache}
+            componentCatalog={componentCatalog}
             shoppingItems={shoppingList}
             onSelectShip={(slug) => navigate({ page: 'ship', slug })}
             onOpenImport={() => {

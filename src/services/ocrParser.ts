@@ -1,6 +1,7 @@
 import { createWorker, PSM } from 'tesseract.js';
 import { KNOWN_COMPONENTS_BY_CATEGORY } from '../data/seedData';
 import type { ComponentCategory, LoadoutItem, OcrParseResult } from '../types';
+import { cleanRawComponentName, stripObviousTrailingOcrNoise } from './componentCatalog';
 import { mapRawTypeToCategory } from './wikiApi';
 
 export interface OcrProgress {
@@ -533,34 +534,12 @@ function levenshtein(a: string, b: string): number {
 }
 
 function fuzzyCorrectComponentName(rawName: string, category: ComponentCategory): string {
-  // Strip stray leading HUD altitude numbers like "2-47. " or "-47 "
-  const cleaned = rawName
-    .replace(/^[0-9-]{1,4}\.\s+/, '')
-    .replace(/^[^A-Za-z0-9<="']+/, '')
-    .replace(/[^A-Za-z0-9.\-/\s<="']+$/, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  if (!cleaned) return rawName.trim();
-  if (/placeholder/i.test(cleaned)) return '<= PLACEHOLDER';
-
-  let fixed = cleaned
-    .replace(/\bDF-337\b/i, 'CF-337')
-    .replace(/\bDF-227\b/i, 'CF-227')
-    .replace(/\bDF-117\b/i, 'CF-117')
-    .replace(/\bDF-447\b/i, 'CF-447')
-    .replace(/\bDF-557\b/i, 'CF-557')
-    .replace(/\bMSA\b/g, 'M5A')
-    .replace(/\bM34\b/g, 'M3A')
-    .replace(/\bSW168R3\b/i, 'SW16BR3')
-    .replace(/\bThermalCoro\b/i, 'ThermalCore')
-    .replace(/\bExplorar\b/i, 'Explorer')
-    .replace(/\bHelix\s+[l1|]\s+Mining/i, 'Helix I Mining')
-    .replace(/\bSledge\s+[l1|]{3}\b/i, 'Sledge III')
-    .replace(/\bFocus\s+[l1|]{3}\b/i, 'Focus III')
-    .replace(/\bAllSt0p\b/i, 'AllStop')
-    .replace(/\bRS-Barner\b/i, 'RS-Barrier')
-    .replace(/\bReadyGnp\b/i, 'ReadyGrip');
+  const fixed =
+    category === 'Livery' || category === 'Misc'
+      ? cleanRawComponentName(rawName)
+      : stripObviousTrailingOcrNoise(rawName);
+  if (!fixed) return rawName.trim();
+  if (fixed === '<= PLACEHOLDER') return fixed;
 
   const candidates = KNOWN_COMPONENTS_BY_CATEGORY[category];
   if (!candidates || candidates.length === 0) return fixed;

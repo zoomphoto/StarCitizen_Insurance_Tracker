@@ -12,13 +12,21 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { normalizeLoadoutItems } from '../services/componentCatalog';
 import { compareLoadoutToStock } from '../services/diffEngine';
 import { buildAppUrl } from '../services/router';
-import type { ShipDiffSummary, ShipStockProfile, ShoppingListItem, TrackedShip } from '../types';
+import type {
+  ComponentCatalogByCategory,
+  ShipDiffSummary,
+  ShipStockProfile,
+  ShoppingListItem,
+  TrackedShip,
+} from '../types';
 
 interface FleetOverviewProps {
   ships: TrackedShip[];
   stockCache: Record<string, ShipStockProfile>;
+  componentCatalog: ComponentCatalogByCategory;
   shoppingItems: ShoppingListItem[];
   onSelectShip: (slug: string) => void;
   onOpenImport: () => void;
@@ -34,6 +42,7 @@ function formatAuec(amount?: number): string {
 export function FleetOverview({
   ships,
   stockCache,
+  componentCatalog,
   shoppingItems,
   onSelectShip,
   onOpenImport,
@@ -44,10 +53,15 @@ export function FleetOverview({
   const shipsWithDiffs = useMemo(() => {
     return ships.map((ship) => {
       const stockProfile = ship.shipUuid ? stockCache[ship.shipUuid] : undefined;
-      const summary = compareLoadoutToStock(ship.items, stockProfile);
+      const normalizedItems = normalizeLoadoutItems(
+        ship.items,
+        componentCatalog,
+        stockProfile?.stockComponents,
+      );
+      const summary = compareLoadoutToStock(normalizedItems, stockProfile);
       return { ship, stockProfile, summary };
     });
-  }, [ships, stockCache]);
+  }, [ships, stockCache, componentCatalog]);
 
   const stats = useMemo(() => {
     let upgradedShips = 0;

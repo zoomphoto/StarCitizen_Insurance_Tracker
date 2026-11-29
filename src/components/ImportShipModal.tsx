@@ -16,6 +16,10 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ALL_CATEGORIES } from '../data/seedData';
+import {
+  ensureCategoriesLoaded,
+  normalizeLoadoutItems,
+} from '../services/componentCatalog';
 import { compareLoadoutToStock } from '../services/diffEngine';
 import {
   loadGeminiApiKey,
@@ -190,6 +194,14 @@ export function ImportShipModal({
             if (!useGemini) {
               finalItems = refineOcrItemsWithStock(finalItems, stock.stockComponents);
             }
+          }
+
+          try {
+            const scannedCats = Array.from(new Set(finalItems.map((it) => it.category)));
+            const catalog = await ensureCategoriesLoaded(scannedCats);
+            finalItems = normalizeLoadoutItems(finalItems, catalog, stock?.stockComponents);
+          } catch {
+            // Non-fatal if offline
           }
 
           setItems(finalItems);

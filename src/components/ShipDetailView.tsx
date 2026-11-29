@@ -14,13 +14,20 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ALL_CATEGORIES, KNOWN_COMPONENTS_BY_CATEGORY } from '../data/seedData';
+import {
+  formatComponentType,
+  normalizeLoadoutItems,
+  resolveComponentInfo,
+} from '../services/componentCatalog';
 import { compareLoadoutToStock } from '../services/diffEngine';
 import type {
+  ComponentCatalogByCategory,
   ComponentCategory,
   ComponentDiff,
   LoadoutItem,
+  ReplacedStockInfo,
   ShipStockProfile,
   ShoppingListItem,
   TrackedShip,
@@ -30,6 +37,8 @@ import { PlanUpgradeModal } from './PlanUpgradeModal';
 interface ShipDetailViewProps {
   ship: TrackedShip;
   stockProfile?: ShipStockProfile;
+  componentCatalog: ComponentCatalogByCategory;
+  onEnsureCatalogCategories: (categories: ComponentCategory[]) => void;
   shoppingItems: ShoppingListItem[];
   onBack: () => void;
   onUpdateShip: (updated: TrackedShip) => void;
@@ -46,6 +55,8 @@ type DetailTab = 'all' | 'upgrades' | 'stock' | 'replaced';
 export function ShipDetailView({
   ship,
   stockProfile,
+  componentCatalog,
+  onEnsureCatalogCategories,
   shoppingItems,
   onBack,
   onUpdateShip,
@@ -87,9 +98,26 @@ export function ShipDetailView({
   const [editingNickname, setEditingNickname] = useState(false);
   const [nicknameDraft, setNicknameDraft] = useState(ship.nickname || '');
 
+  // Ensure Wiki component metadata is fetched for every category on this ship & its stock profile
+  useEffect(() => {
+    const categories = new Set<ComponentCategory>();
+    for (const it of ship.items) categories.add(it.category);
+    if (stockProfile) {
+      for (const sc of stockProfile.stockComponents) categories.add(sc.category);
+    }
+    if (categories.size > 0) {
+      onEnsureCatalogCategories(Array.from(categories));
+    }
+  }, [ship.items, stockProfile, onEnsureCatalogCategories]);
+
+  const normalizedItems = useMemo(
+    () => normalizeLoadoutItems(ship.items, componentCatalog, stockProfile?.stockComponents),
+    [ship.items, componentCatalog, stockProfile],
+  );
+
   const summary = useMemo(
-    () => compareLoadoutToStock(ship.items, stockProfile),
-    [ship.items, stockProfile],
+    () => compareLoadoutToStock(normalizedItems, stockProfile),
+    [normalizedItems, stockProfile],
   );
 
   const visibleDiffs = useMemo(() => {
@@ -630,32 +658,43 @@ export function ShipDetailView({
             </p>
           </div>
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {summary.missingStock.map((sc, idx) => (
-              <div
-                key={`${sc.name}-${idx}`}
-                className="flex items-center justify-between gap-4 px-6 py-4"
-              >
-                <div>
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-base font-semibold text-slate-800 dark:text-slate-100">
-                      {sc.name}
-                    </span>
-                    {sc.size ? (
-                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                        Size {sc.size}
+            {summary.missingStock.map((sc, idx) => {
+              const resolvedStock = resolveComponentInfo(
+                sc.name,
+                sc.category,
+                componentCatalog,
+                stockProfile?.stockComponents,
+              );
+              const stockClass = sc.itemClass ?? resolvedStock.itemClass;
+              const stockGrade = sc.grade ?? resolvedStock.grade;
+              return (
+                <div
+                  key={`${sc.name}-${idx}`}
+                  className="flex items-center justify-between gap-4 px-6 py-4"
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-base font-semibold text-slate-800 dark:text-slate-100">
+                        {resolvedStock.normalizedName}
                       </span>
-                    ) : null}
+                      {sc.size ? (
+                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                          Size {sc.size}
+                        </span>
+                      ) : null}
+                      <ComponentTypeBadge itemClass={stockClass} grade={stockGrade} />
+                    </div>
+                    <div className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
+                      {sc.category}
+                      {sc.sourceShip ? ` · ${sc.sourceShip}` : ''}
+                    </div>
                   </div>
-                  <div className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
-                    {sc.category}
-                    {sc.sourceShip ? ` · ${sc.sourceShip}` : ''}
-                  </div>
+                  <span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    ×{sc.quantity} stock
+                  </span>
                 </div>
-                <span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                  ×{sc.quantity} stock
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       ) : (
@@ -668,6 +707,30 @@ export function ShipDetailView({
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
               {visibleDiffs.map((diff) => {
                 const isEditing = editingItemId === diff.item.id;
+                const installedInfo = resolveComponentInfo(
+                  diff.item.name,
+                  diff.item.category,
+                  componentCatalog,
+                  stockProfile?.stockComponents,
+                );
+                const rawReplaced: ReplacedStockInfo[] =
+                  diff.replacedStock && diff.replacedStock.length > 0
+                    ? diff.replacedStock
+                    : (diff.replacedStockNames || []).map((name) => ({ name }));
+                const replacedEntries = rawReplaced.map((rep) => {
+                  const resolvedRep = resolveComponentInfo(
+                    rep.name,
+                    diff.item.category,
+                    componentCatalog,
+                    stockProfile?.stockComponents,
+                  );
+                  return {
+                    name: resolvedRep.normalizedName,
+                    itemClass: rep.itemClass ?? resolvedRep.itemClass,
+                    grade: rep.grade ?? resolvedRep.grade,
+                  };
+                });
+
                 const plannedUpgrade = shipActivePlans.find(
                   (p) =>
                     p.replacesItemId === diff.item.id ||
@@ -675,6 +738,15 @@ export function ShipDetailView({
                       p.replacesName.toLowerCase() === diff.item.name.toLowerCase() &&
                       p.category === diff.item.category),
                 );
+                const plannedResolved = plannedUpgrade
+                  ? resolveComponentInfo(
+                      plannedUpgrade.targetName,
+                      plannedUpgrade.category,
+                      componentCatalog,
+                    )
+                  : null;
+                const plannedClass = plannedUpgrade?.itemClass ?? plannedResolved?.itemClass;
+                const plannedGrade = plannedUpgrade?.grade ?? plannedResolved?.grade;
                 const canPlanUpgrade =
                   diff.status !== 'system' && diff.item.category !== 'Livery';
                 if (isEditing) {
@@ -746,9 +818,9 @@ export function ShipDetailView({
                     }`}
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="text-base font-semibold text-slate-900 dark:text-white">
-                          {diff.item.name}
+                          {installedInfo.normalizedName}
                         </span>
                         <span className="rounded-lg bg-slate-100 px-2.5 py-0.5 text-sm font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
                           ×{diff.item.quantity}
@@ -756,23 +828,42 @@ export function ShipDetailView({
                         <span className="rounded-lg border border-slate-200/80 bg-white px-2.5 py-0.5 text-xs font-medium text-slate-500 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300">
                           {diff.item.category}
                         </span>
+                        <ComponentTypeBadge
+                          itemClass={installedInfo.itemClass}
+                          grade={installedInfo.grade}
+                        />
                       </div>
 
                       {/* Helpful Stock Replacement / Source Subline */}
-                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-500 dark:text-slate-400">
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-500 dark:text-slate-400">
                         {diff.item.category === 'Livery' && (
                           <span className="font-medium text-violet-800 dark:text-violet-300">
                             Non-stock paint applied (stock ships have no livery item)
                           </span>
                         )}
-                        {diff.replacedStockNames && diff.replacedStockNames.length > 0 && (
-                          <span className="font-medium text-amber-800 dark:text-amber-300">
-                            Replaces stock: {diff.replacedStockNames.join(', ')}
+                        {replacedEntries.length > 0 && (
+                          <span className="inline-flex flex-wrap items-center gap-1.5 font-medium text-amber-800 dark:text-amber-300">
+                            <span>Replaces stock:</span>
+                            {replacedEntries.map((rep, idx) => (
+                              <span
+                                key={`${rep.name}-${idx}`}
+                                className="inline-flex items-center gap-1.5"
+                              >
+                                <span>{rep.name}</span>
+                                <ComponentTypeBadge
+                                  itemClass={rep.itemClass}
+                                  grade={rep.grade}
+                                  size="xs"
+                                />
+                                {idx < replacedEntries.length - 1 ? <span>,</span> : null}
+                              </span>
+                            ))}
                           </span>
                         )}
                         {diff.status === 'stock' &&
                           diff.matchedStockName &&
-                          diff.matchedStockName.toLowerCase() !== diff.item.name.toLowerCase() && (
+                          diff.matchedStockName.toLowerCase() !==
+                            installedInfo.normalizedName.toLowerCase() && (
                             <span>Wiki name: {diff.matchedStockName}</span>
                           )}
                         {diff.sourceShip && (
@@ -786,12 +877,22 @@ export function ShipDetailView({
                       {plannedUpgrade && (
                         <div className="mt-2 inline-flex flex-wrap items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-medium text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-200">
                           <ShoppingCart className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
-                          <span>
-                            Planned upgrade → <strong>{plannedUpgrade.targetName}</strong>
-                            {plannedUpgrade.unitPrice
-                              ? ` (${(plannedUpgrade.unitPrice * plannedUpgrade.quantity).toLocaleString()} aUEC)`
-                              : ''}
-                            {plannedUpgrade.selectedShop ? ` · ${plannedUpgrade.selectedShop}` : ''}
+                          <span className="inline-flex flex-wrap items-center gap-1.5">
+                            <span>
+                              Planned upgrade →{' '}
+                              <strong>{plannedResolved?.normalizedName || plannedUpgrade.targetName}</strong>
+                            </span>
+                            <ComponentTypeBadge
+                              itemClass={plannedClass}
+                              grade={plannedGrade}
+                              size="xs"
+                            />
+                            <span>
+                              {plannedUpgrade.unitPrice
+                                ? `(${(plannedUpgrade.unitPrice * plannedUpgrade.quantity).toLocaleString()} aUEC)`
+                                : ''}
+                              {plannedUpgrade.selectedShop ? ` · ${plannedUpgrade.selectedShop}` : ''}
+                            </span>
                           </span>
                           <button
                             onClick={onOpenShoppingList}
@@ -854,6 +955,7 @@ export function ShipDetailView({
           ship={ship}
           currentItem={upgradeTargetItem}
           stockProfile={stockProfile}
+          componentCatalog={componentCatalog}
           onAddPlan={(plan) => {
             onAddShoppingPlan(plan);
             setUpgradeTargetItem(null);
@@ -862,6 +964,42 @@ export function ShipDetailView({
         />
       )}
     </div>
+  );
+}
+
+function ComponentTypeBadge({
+  itemClass,
+  grade,
+  size = 'sm',
+}: {
+  itemClass?: string;
+  grade?: string;
+  size?: 'sm' | 'xs';
+}) {
+  const label = formatComponentType(itemClass, grade);
+  if (!label) return null;
+
+  const normalizedClass = (itemClass || '').toLowerCase();
+  const colorClasses =
+    normalizedClass === 'military'
+      ? 'border-rose-200/80 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300'
+      : normalizedClass === 'stealth'
+        ? 'border-purple-200/80 bg-purple-50 text-purple-700 dark:border-purple-500/30 dark:bg-purple-500/15 dark:text-purple-300'
+        : normalizedClass === 'industrial'
+          ? 'border-orange-200/80 bg-orange-50 text-orange-800 dark:border-orange-500/30 dark:bg-orange-500/15 dark:text-orange-300'
+          : normalizedClass === 'competition'
+            ? 'border-cyan-200/80 bg-cyan-50 text-cyan-800 dark:border-cyan-500/30 dark:bg-cyan-500/15 dark:text-cyan-300'
+            : 'border-slate-200/90 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300';
+
+  const sizeClasses =
+    size === 'xs'
+      ? 'rounded-md px-1.5 py-0.5 text-[11px] font-semibold leading-none'
+      : 'rounded-lg px-2.5 py-0.5 text-xs font-semibold';
+
+  return (
+    <span className={`inline-flex items-center border ${sizeClasses} ${colorClasses}`}>
+      {label}
+    </span>
   );
 }
 

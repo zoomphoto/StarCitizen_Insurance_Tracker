@@ -2,6 +2,7 @@ import type {
   ComponentCategory,
   ComponentDiff,
   LoadoutItem,
+  ReplacedStockInfo,
   ShipDiffSummary,
   ShipStockProfile,
   StockComponent,
@@ -225,6 +226,7 @@ export function compareLoadoutToStock(
 
     if (sameCategoryMissing.length > 0) {
       const replacedNames: string[] = [];
+      const replacedItems: ReplacedStockInfo[] = [];
       let qtyToAccount = diff.upgradedQty;
       const sizeHint = inferSizeHint(diff.item.name);
 
@@ -246,9 +248,16 @@ export function compareLoadoutToStock(
         sp.remaining -= take;
         qtyToAccount -= take;
         replacedNames.push(sp.name);
+        replacedItems.push({
+          name: sp.name,
+          size: sp.size,
+          grade: sp.grade,
+          itemClass: sp.itemClass,
+        });
       }
 
       diff.replacedStockNames = replacedNames;
+      diff.replacedStock = replacedItems;
     } else if (diff.status === 'upgraded') {
       // No stock item exists in this category (e.g. Mining Modules, Liveries)
       const hadAnyStockInCategory = stockProfile.stockComponents.some(
@@ -277,6 +286,8 @@ export function compareLoadoutToStock(
       category: sp.category,
       rawType: sp.rawType,
       size: sp.size,
+      grade: sp.grade,
+      itemClass: sp.itemClass,
       sourceShip: sp.sourceShip,
     }));
 

@@ -24,7 +24,26 @@ export interface StockComponent {
   category: ComponentCategory;
   rawType: string;
   size?: number;
+  grade?: string;
+  itemClass?: string;
   sourceShip?: string;
+}
+
+export interface ComponentSpec {
+  name: string;
+  category: ComponentCategory;
+  size?: number;
+  grade?: string;
+  itemClass?: string;
+}
+
+export type ComponentCatalogByCategory = Partial<Record<ComponentCategory, ComponentSpec[]>>;
+
+export interface ReplacedStockInfo {
+  name: string;
+  size?: number;
+  grade?: string;
+  itemClass?: string;
 }
 
 export interface ShipStockProfile {
@@ -74,6 +93,7 @@ export interface ComponentDiff {
   upgradedQty: number;
   matchedStockName?: string;
   replacedStockNames?: string[];
+  replacedStock?: ReplacedStockInfo[];
   sourceShip?: string;
 }
 

@@ -43,6 +43,8 @@ interface RawWikiPort {
     sub_type?: string;
     subtype?: string;
     size?: number;
+    grade?: string | number | null;
+    class?: string | null;
     ports?: RawWikiPort[] | null;
   } | null;
   attached_vehicle?: {
@@ -163,10 +165,20 @@ function extractStockFromPorts(
 
         if (keepItem && category) {
           const cleanName = isPlaceholder ? '<= PLACEHOLDER' : itemName;
+          const itemClass =
+            typeof item.class === 'string' && item.class.trim().length > 0
+              ? item.class.trim()
+              : undefined;
+          const grade =
+            itemClass && typeof item.grade === 'string' && /^[A-D]$/i.test(item.grade.trim())
+              ? item.grade.trim().toUpperCase()
+              : undefined;
           const key = `${category}::${cleanName.toLowerCase()}::${sourceShip || ''}`;
           const existing = counts.get(key);
           if (existing) {
             existing.quantity += 1;
+            if (!existing.itemClass && itemClass) existing.itemClass = itemClass;
+            if (!existing.grade && grade) existing.grade = grade;
           } else {
             counts.set(key, {
               name: cleanName,
@@ -174,6 +186,8 @@ function extractStockFromPorts(
               category,
               rawType: item.type,
               size: item.size,
+              grade,
+              itemClass,
               sourceShip,
             });
           }
