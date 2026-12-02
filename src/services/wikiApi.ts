@@ -10,26 +10,95 @@ import type {
 const API_BASE = 'https://api.star-citizen.wiki/api';
 
 const MANUFACTURER_PREFIXES = [
+  'aegis dynamics',
   'aegis',
+  'anvil aerospace',
   'anvil',
   'aopoa',
+  'argo astronautics',
   'argo',
+  'banu souli',
   'banu',
   'consolidated outland',
+  'crusader industries',
   'crusader',
+  'drake interplanetary',
   'drake',
   'esperia',
+  'gatac manufacture',
   'gatac',
+  'greycat industrial',
   'greycat',
+  "grey's market",
+  'kruger intergalactic',
   'kruger',
   'mirai',
+  'musashi industrial and starflight concern',
   'misc',
+  'origin jumpworks',
   'origin',
   'roberts space industries',
   'rsi',
+  'tumbril land systems',
   'tumbril',
+  'vanduul clans',
   'vanduul',
 ];
+
+const MANUFACTURER_DISPLAY_PREFIX: Record<string, string> = {
+  AEGS: 'Aegis',
+  ANVL: 'Anvil',
+  XNAA: 'Aopoa',
+  ARGO: 'ARGO',
+  BANU: 'Banu',
+  CNOU: 'Consolidated Outland',
+  DRAK: 'Drake',
+  CRUS: 'Crusader',
+  ESPR: 'Esperia',
+  GAMA: 'Gatac',
+  GRIN: 'Greycat',
+  GLSN: "Grey's Market",
+  KRIG: 'Kruger',
+  MRAI: 'Mirai',
+  MISC: 'MISC',
+  ORIG: 'Origin',
+  RSI: 'RSI',
+  TMBL: 'Tumbril',
+  VNCL: 'Vanduul',
+};
+
+const PREFIX_TO_FULL_MANUFACTURER: Array<{ prefix: string; full: string }> = [
+  { prefix: 'rsi', full: 'Roberts Space Industries' },
+  { prefix: 'roberts space industries', full: 'Roberts Space Industries' },
+  { prefix: 'aegis', full: 'Aegis Dynamics' },
+  { prefix: 'anvil', full: 'Anvil Aerospace' },
+  { prefix: 'aopoa', full: 'Aopoa' },
+  { prefix: 'argo', full: 'Argo Astronautics' },
+  { prefix: 'banu', full: 'Banu Souli' },
+  { prefix: 'consolidated outland', full: 'Consolidated Outland' },
+  { prefix: 'crusader', full: 'Crusader Industries' },
+  { prefix: 'drake', full: 'Drake Interplanetary' },
+  { prefix: 'esperia', full: 'Esperia' },
+  { prefix: 'gatac', full: 'Gatac Manufacture' },
+  { prefix: 'greycat', full: 'Greycat Industrial' },
+  { prefix: "grey's market", full: "Grey's Market" },
+  { prefix: 'kruger', full: 'Kruger Intergalactic' },
+  { prefix: 'mirai', full: 'Mirai' },
+  { prefix: 'misc', full: 'Musashi Industrial and Starflight Concern' },
+  { prefix: 'origin', full: 'Origin Jumpworks' },
+  { prefix: 'tumbril', full: 'Tumbril Land Systems' },
+  { prefix: 'vanduul', full: 'Vanduul' },
+];
+
+export interface WikiVehicleSummary {
+  uuid: string;
+  name: string;
+  displayName: string;
+  className: string;
+  manufacturer: string;
+  manufacturerCode: string;
+  role: string;
+}
 
 interface RawWikiPort {
   name?: string;
@@ -57,6 +126,7 @@ interface RawWikiPort {
 interface RawWikiVehicle {
   uuid: string;
   name: string;
+  class_name?: string;
   game_name?: string;
   role?: string;
   career?: string;
@@ -114,6 +184,152 @@ export function stripManufacturerPrefix(name: string): string {
     }
   }
   return name.trim();
+}
+
+export function inferManufacturerFromName(name: string): string {
+  const lower = name.trim().toLowerCase();
+  for (const { prefix, full } of PREFIX_TO_FULL_MANUFACTURER) {
+    if (lower.startsWith(prefix + ' ')) {
+      return full;
+    }
+  }
+  return 'Unknown Manufacturer';
+}
+
+export function normalizeShipMatchKey(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/**
+ * Checks whether two ship names refer to the same ship model
+ * (e.g., "RSI Polaris" <-> "Polaris" <-> "Roberts Space Industries Polaris",
+ * while keeping variants like "Zeus Mk II CL" vs "Zeus Mk II ES" distinct).
+ */
+export function shipsMatchSameModel(nameA: string, nameB: string): boolean {
+  const fullA = normalizeShipMatchKey(nameA);
+  const fullB = normalizeShipMatchKey(nameB);
+  if (!fullA || !fullB) return false;
+  if (fullA === fullB) return true;
+
+  const strippedA = normalizeShipMatchKey(stripManufacturerPrefix(nameA));
+  const strippedB = normalizeShipMatchKey(stripManufacturerPrefix(nameB));
+  if (strippedA.length >= 2 && strippedA === strippedB) return true;
+
+  return false;
+}
+
+function formatWikiVehicleDisplayName(name: string, manufacturerCode?: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return trimmed;
+  // Already has a known manufacturer prefix (e.g. "Vanduul Scythe", "MISC Prospector")
+  if (stripManufacturerPrefix(trimmed).toLowerCase() !== trimmed.toLowerCase()) {
+    return trimmed;
+  }
+  const code = (manufacturerCode || '').toUpperCase();
+  const prefix = MANUFACTURER_DISPLAY_PREFIX[code];
+  return prefix ? `${prefix} ${trimmed}` : trimmed;
+}
+
+const VEHICLE_CATALOG_STORAGE_KEY = 'hangar_ledger_vehicle_catalog_v1';
+const VEHICLE_CATALOG_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+let memoryVehicleCatalog: WikiVehicleSummary[] | null = null;
+let inflightVehicleCatalog: Promise<WikiVehicleSummary[]> | null = null;
+
+export function getCachedVehiclesCatalog(): WikiVehicleSummary[] {
+  if (memoryVehicleCatalog) return memoryVehicleCatalog;
+  try {
+    const raw = localStorage.getItem(VEHICLE_CATALOG_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      Array.isArray(parsed.vehicles) &&
+      typeof parsed.fetchedAt === 'number' &&
+      Date.now() - parsed.fetchedAt < VEHICLE_CATALOG_TTL_MS
+    ) {
+      memoryVehicleCatalog = parsed.vehicles;
+      return parsed.vehicles;
+    }
+  } catch {
+    // ignore cache parse errors
+  }
+  return [];
+}
+
+/**
+ * Fetches and caches the full Star Citizen Wiki vehicle index (~300 ships)
+ * for accurate ASOP Fleet Manager OCR matching & manufacturer/role enrichment.
+ */
+export async function fetchAllVehiclesCatalog(): Promise<WikiVehicleSummary[]> {
+  const cached = getCachedVehiclesCatalog();
+  if (cached.length > 0) return cached;
+  if (inflightVehicleCatalog) return inflightVehicleCatalog;
+
+  inflightVehicleCatalog = (async () => {
+    try {
+      const firstRes = await fetch(`${API_BASE}/vehicles?page[size]=50&page[number]=1`);
+      if (!firstRes.ok) throw new Error(`Wiki vehicles API error (${firstRes.status})`);
+      const firstJson = await firstRes.json();
+      const lastPage = Math.min(15, Number(firstJson?.meta?.last_page) || 1);
+      const allRaw: RawWikiVehicle[] = Array.isArray(firstJson.data) ? [...firstJson.data] : [];
+
+      if (lastPage > 1) {
+        const pageNums = Array.from({ length: lastPage - 1 }, (_, i) => i + 2);
+        const restPages = await Promise.all(
+          pageNums.map((p) =>
+            fetch(`${API_BASE}/vehicles?page[size]=50&page[number]=${p}`)
+              .then((r) => (r.ok ? r.json() : { data: [] }))
+              .catch(() => ({ data: [] })),
+          ),
+        );
+        for (const page of restPages) {
+          if (Array.isArray(page?.data)) allRaw.push(...page.data);
+        }
+      }
+
+      // Deduplicate by displayName, preferring the canonical base variant (shortest class_name)
+      const byDisplay = new Map<string, WikiVehicleSummary>();
+      for (const v of allRaw) {
+        if (!v?.uuid || !v?.name) continue;
+        const mfrCode = (v.manufacturer?.code || '').toUpperCase();
+        const mfrName = v.manufacturer?.name || mfrCode || 'Unknown Manufacturer';
+        const displayName = formatWikiVehicleDisplayName(v.name, mfrCode);
+        const className = v.class_name || v.name;
+        const key = normalizeShipMatchKey(displayName);
+        const existing = byDisplay.get(key);
+        if (!existing || className.length < existing.className.length) {
+          byDisplay.set(key, {
+            uuid: v.uuid,
+            name: v.name.trim(),
+            displayName,
+            className,
+            manufacturer: mfrName,
+            manufacturerCode: mfrCode,
+            role: v.role || v.career || 'Spaceship',
+          });
+        }
+      }
+
+      const list = Array.from(byDisplay.values());
+      memoryVehicleCatalog = list;
+      try {
+        localStorage.setItem(
+          VEHICLE_CATALOG_STORAGE_KEY,
+          JSON.stringify({ fetchedAt: Date.now(), vehicles: list }),
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+      return list;
+    } finally {
+      inflightVehicleCatalog = null;
+    }
+  })();
+
+  return inflightVehicleCatalog;
 }
 
 function normalizeForMatch(s: string): string {

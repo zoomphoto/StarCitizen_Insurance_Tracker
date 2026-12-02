@@ -36,7 +36,11 @@ import {
   saveShoppingList,
   saveStockCache,
 } from './services/storage';
-import { fetchVehicleStockByUuid, findAndFetchVehicleStock } from './services/wikiApi';
+import {
+  fetchVehicleStockByUuid,
+  findAndFetchVehicleStock,
+  shipsMatchSameModel,
+} from './services/wikiApi';
 import type {
   ComponentCatalogByCategory,
   ComponentCategory,
@@ -105,6 +109,7 @@ export default function App() {
     }
   }, [ships, stockCache, ensureCatalogCategories]);
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importInitialTab, setImportInitialTab] = useState<'screenshot' | 'asop' | 'wiki'>('screenshot');
   const [rescanTarget, setRescanTarget] = useState<TrackedShip | null>(null);
   const [dataDrawerOpen, setDataDrawerOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -208,6 +213,54 @@ export default function App() {
     setImportModalOpen(false);
     setRescanTarget(null);
     navigate({ page: 'ship', slug: saved.slug });
+  };
+
+  const handleSaveShipsBulk = (incomingShips: TrackedShip[], skippedFromReview: number) => {
+    const toInsert: TrackedShip[] = [];
+    let extraSkipped = 0;
+
+    for (const candidate of incomingShips) {
+      const isDup =
+        ships.some(
+          (existing) =>
+            (candidate.shipUuid && existing.shipUuid && candidate.shipUuid === existing.shipUuid) ||
+            shipsMatchSameModel(existing.name, candidate.name),
+        ) ||
+        toInsert.some(
+          (existing) =>
+            (candidate.shipUuid && existing.shipUuid && candidate.shipUuid === existing.shipUuid) ||
+            shipsMatchSameModel(existing.name, candidate.name),
+        );
+      if (isDup) {
+        extraSkipped++;
+        continue;
+      }
+      toInsert.push(candidate);
+    }
+
+    if (toInsert.length > 0) {
+      setShips((prev) => ensureShipSlugs([...prev, ...toInsert]));
+    }
+
+    const addedCount = toInsert.length;
+    const totalSkipped = skippedFromReview + extraSkipped;
+    setImportModalOpen(false);
+    setRescanTarget(null);
+    navigate({ page: 'fleet' });
+
+    if (addedCount > 0) {
+      const skipPart =
+        totalSkipped > 0
+          ? ` (${totalSkipped} ${totalSkipped === 1 ? 'duplicate' : 'duplicates'} skipped)`
+          : '';
+      setToastMessage(
+        `Added ${addedCount} ${addedCount === 1 ? 'ship' : 'ships'} from ASOP as Not Updated${skipPart}.`,
+      );
+    } else if (totalSkipped > 0) {
+      setToastMessage(
+        `All ${totalSkipped} detected ${totalSkipped === 1 ? 'ship is' : 'ships are'} already in your hangar.`,
+      );
+    }
   };
 
   const handleUpdateShip = (updated: TrackedShip) => {
@@ -430,6 +483,20 @@ export default function App() {
             <button
               onClick={() => {
                 setRescanTarget(null);
+                setImportInitialTab('asop');
+                setImportModalOpen(true);
+              }}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+              title="Import multiple ships from ASOP Fleet Manager screenshots"
+            >
+              <Layers className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+              <span className="hidden md:inline">Import ASOP</span>
+            </button>
+
+            <button
+              onClick={() => {
+                setRescanTarget(null);
+                setImportInitialTab('screenshot');
                 setImportModalOpen(true);
               }}
               className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
@@ -492,6 +559,7 @@ export default function App() {
               onSyncStock={handleSyncStock}
               onRescanScreenshot={(ship) => {
                 setRescanTarget(ship);
+                setImportInitialTab('screenshot');
                 setImportModalOpen(true);
               }}
               onAddShoppingPlan={handleAddShoppingPlan}
@@ -523,6 +591,12 @@ export default function App() {
             onSelectShip={(slug) => navigate({ page: 'ship', slug })}
             onOpenImport={() => {
               setRescanTarget(null);
+              setImportInitialTab('screenshot');
+              setImportModalOpen(true);
+            }}
+            onOpenAsopImport={() => {
+              setRescanTarget(null);
+              setImportInitialTab('asop');
               setImportModalOpen(true);
             }}
           />
@@ -533,10 +607,12 @@ export default function App() {
       {importModalOpen && (
         <ImportShipModal
           existingShip={rescanTarget}
+          initialTab={importInitialTab}
           allShips={ships}
           stockCache={stockCache}
           onCacheStock={handleCacheStock}
           onSaveShip={handleSaveShip}
+          onSaveShipsBulk={handleSaveShipsBulk}
           onClose={() => {
             setImportModalOpen(false);
             setRescanTarget(null);

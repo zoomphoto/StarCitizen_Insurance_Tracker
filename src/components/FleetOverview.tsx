@@ -1,7 +1,10 @@
 import {
+  AlertCircle,
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
+  ArrowUpDown,
   Camera,
-  CheckCircle2,
   Coins,
   Layers,
   Palette,
@@ -17,7 +20,6 @@ import { compareLoadoutToStock } from '../services/diffEngine';
 import { buildAppUrl } from '../services/router';
 import type {
   ComponentCatalogByCategory,
-  ShipDiffSummary,
   ShipStockProfile,
   ShoppingListItem,
   TrackedShip,
@@ -30,14 +32,12 @@ interface FleetOverviewProps {
   shoppingItems: ShoppingListItem[];
   onSelectShip: (slug: string) => void;
   onOpenImport: () => void;
+  onOpenAsopImport: () => void;
 }
 
-type FleetFilter = 'all' | 'upgraded' | 'stock';
-
-function formatAuec(amount?: number): string {
-  if (amount == null) return '—';
-  return `${amount.toLocaleString()} aUEC`;
-}
+type FleetFilter = 'all' | 'upgraded' | 'stock' | 'not-updated';
+type SortKey = 'name' | 'upgrades' | 'livery';
+type SortDir = 'asc' | 'desc';
 
 export function FleetOverview({
   ships,
@@ -46,57 +46,126 @@ export function FleetOverview({
   shoppingItems,
   onSelectShip,
   onOpenImport,
+  onOpenAsopImport,
 }: FleetOverviewProps) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FleetFilter>('all');
+  const [sortKey, setSortKey] = useState<SortKey>('name');
+  const [sortDir, setSortDir] = useState<SortDir>('asc');
 
   const shipsWithDiffs = useMemo(() => {
     return ships.map((ship) => {
+      const isNotUpdated = ship.loadoutUpdated === false;
       const stockProfile = ship.shipUuid ? stockCache[ship.shipUuid] : undefined;
-      const normalizedItems = normalizeLoadoutItems(
-        ship.items,
-        componentCatalog,
-        stockProfile?.stockComponents,
-      );
+      const normalizedItems = isNotUpdated
+        ? []
+        : normalizeLoadoutItems(ship.items, componentCatalog, stockProfile?.stockComponents);
       const summary = compareLoadoutToStock(normalizedItems, stockProfile);
-      return { ship, stockProfile, summary };
+      const upgradedPartsCount = isNotUpdated
+        ? 0
+        : summary.diffs.filter(
+            (d) =>
+              d.item.category !== 'Livery' &&
+              (d.status === 'upgraded' || d.status === 'partial' || d.status === 'added'),
+          ).length;
+      const hasLivery = !isNotUpdated && summary.liveries.length > 0;
+      const plannedCount = shoppingItems.filter(
+        (p) => p.shipId === ship.id && p.status !== 'installed',
+      ).length;
+
+      return {
+        ship,
+        isNotUpdated,
+        stockProfile,
+        summary,
+        upgradedPartsCount,
+        hasLivery,
+        plannedCount,
+      };
     });
-  }, [ships, stockCache, componentCatalog]);
+  }, [ships, stockCache, componentCatalog, shoppingItems]);
 
   const stats = useMemo(() => {
     let upgradedShips = 0;
+    let stockShips = 0;
+    let notUpdatedShips = 0;
     let totalUpgradedParts = 0;
     let totalFee = 0;
 
-    for (const { ship, summary } of shipsWithDiffs) {
-      if (summary.hasUpgrades) upgradedShips++;
-      totalUpgradedParts += summary.upgradedCount + summary.addedCount;
-      totalFee += ship.replacementFee || 0;
+    for (const row of shipsWithDiffs) {
+      if (row.isNotUpdated) {
+        notUpdatedShips++;
+        continue;
+      }
+      if (row.upgradedPartsCount > 0 || row.hasLivery) {
+        upgradedShips++;
+      } else {
+        stockShips++;
+      }
+      totalUpgradedParts += row.upgradedPartsCount;
+      totalFee += row.ship.replacementFee || 0;
     }
 
     return {
       totalShips: ships.length,
+      updatedShips: ships.length - notUpdatedShips,
       upgradedShips,
+      stockShips,
+      notUpdatedShips,
       totalUpgradedParts,
       totalFee,
     };
   }, [ships.length, shipsWithDiffs]);
 
-  const filtered = useMemo(() => {
+  const filteredAndSorted = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return shipsWithDiffs.filter(({ ship, summary }) => {
-      if (filter === 'upgraded' && !summary.hasUpgrades) return false;
-      if (filter === 'stock' && summary.hasUpgrades) return false;
+    const list = shipsWithDiffs.filter((row) => {
+      if (filter === 'upgraded' && (row.isNotUpdated || (row.upgradedPartsCount === 0 && !row.hasLivery))) {
+        return false;
+      }
+      if (filter === 'stock' && (row.isNotUpdated || row.upgradedPartsCount > 0 || row.hasLivery)) {
+        return false;
+      }
+      if (filter === 'not-updated' && !row.isNotUpdated) {
+        return false;
+      }
       if (!q) return true;
       const matchShip =
-        ship.name.toLowerCase().includes(q) ||
-        ship.role.toLowerCase().includes(q) ||
-        ship.manufacturer.toLowerCase().includes(q) ||
-        (ship.nickname || '').toLowerCase().includes(q);
+        row.ship.name.toLowerCase().includes(q) ||
+        row.ship.role.toLowerCase().includes(q) ||
+        row.ship.manufacturer.toLowerCase().includes(q) ||
+        (row.ship.nickname || '').toLowerCase().includes(q);
       if (matchShip) return true;
-      return ship.items.some((item) => item.name.toLowerCase().includes(q));
+      return row.ship.items.some((item) => item.name.toLowerCase().includes(q));
     });
-  }, [shipsWithDiffs, search, filter]);
+
+    const dir = sortDir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      if (sortKey === 'name') {
+        return a.ship.name.localeCompare(b.ship.name) * dir;
+      }
+      if (sortKey === 'upgrades') {
+        const av = a.isNotUpdated ? -1 : a.upgradedPartsCount;
+        const bv = b.isNotUpdated ? -1 : b.upgradedPartsCount;
+        if (av !== bv) return (av - bv) * dir;
+        return a.ship.name.localeCompare(b.ship.name);
+      }
+      // livery
+      const av = a.isNotUpdated ? -1 : a.hasLivery ? 1 : 0;
+      const bv = b.isNotUpdated ? -1 : b.hasLivery ? 1 : 0;
+      if (av !== bv) return (av - bv) * dir;
+      return a.ship.name.localeCompare(b.ship.name);
+    });
+  }, [shipsWithDiffs, search, filter, sortKey, sortDir]);
+
+  const toggleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortKey(key);
+      setSortDir(key === 'name' ? 'asc' : 'desc');
+    }
+  };
 
   return (
     <div className="space-y-8">
@@ -104,22 +173,26 @@ export function FleetOverview({
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
           icon={<Layers className="h-5 w-5 text-slate-600 dark:text-slate-300" />}
-          label="Insured Ships"
+          label="Fleet Ships"
           value={String(stats.totalShips)}
-          subtext="Saved in your hangar"
+          subtext={
+            stats.notUpdatedShips > 0
+              ? `${stats.updatedShips} updated · ${stats.notUpdatedShips} not updated`
+              : 'Saved in your hangar'
+          }
         />
         <StatCard
           icon={<Sparkles className="h-5 w-5 text-amber-600 dark:text-amber-400" />}
           label="Ships Upgraded"
           value={String(stats.upgradedShips)}
-          subtext={`of ${stats.totalShips} tracked`}
+          subtext={`of ${stats.updatedShips} updated`}
           accent="amber"
         />
         <StatCard
           icon={<Wrench className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />}
-          label="Upgraded Items"
+          label="Upgraded Parts"
           value={String(stats.totalUpgradedParts)}
-          subtext="Swapped or added parts"
+          subtext="Swapped or added slots"
           accent="indigo"
         />
         <StatCard
@@ -139,7 +212,7 @@ export function FleetOverview({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search ships or components (e.g. Helix, AllStop)..."
+            placeholder="Search ships or components (e.g. Polaris, Helix)..."
             className="w-full rounded-xl border border-slate-200 bg-white py-3 pl-12 pr-4 text-base text-slate-900 placeholder:text-slate-400 shadow-xs transition focus:border-amber-500 focus:outline-none focus:ring-4 focus:ring-amber-500/10 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-amber-400"
           />
         </div>
@@ -152,13 +225,18 @@ export function FleetOverview({
             Upgraded ({stats.upgradedShips})
           </FilterPill>
           <FilterPill active={filter === 'stock'} onClick={() => setFilter('stock')}>
-            All Stock ({ships.length - stats.upgradedShips})
+            All Stock ({stats.stockShips})
           </FilterPill>
+          {stats.notUpdatedShips > 0 && (
+            <FilterPill active={filter === 'not-updated'} onClick={() => setFilter('not-updated')}>
+              Not Updated ({stats.notUpdatedShips})
+            </FilterPill>
+          )}
         </div>
       </section>
 
-      {/* Ship Cards Grid */}
-      {filtered.length === 0 ? (
+      {/* Fleet Ships Table */}
+      {filteredAndSorted.length === 0 ? (
         <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-white p-12 text-center dark:border-slate-800 dark:bg-slate-900">
           <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400">
             <Camera className="h-7 w-7" />
@@ -168,35 +246,189 @@ export function FleetOverview({
           </h3>
           <p className="mx-auto mt-2 max-w-md text-base text-slate-500 dark:text-slate-400">
             {ships.length === 0
-              ? 'Drop a Star Citizen Loadout Estimate screenshot or pick a ship from the Star Citizen Wiki to start tracking your upgrades.'
+              ? 'Import your fleet from ASOP Fleet Manager screenshots or scan a ship Loadout Estimate to start tracking upgrades.'
               : 'Try clearing your search term or switching filters.'}
           </p>
           {ships.length === 0 && (
-            <button
-              onClick={onOpenImport}
-              className="mt-6 inline-flex items-center gap-2 rounded-xl bg-slate-900 px-6 py-3 text-base font-medium text-white shadow-sm transition hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
-            >
-              <Camera className="h-5 w-5" />
-              Import Loadout Screenshot
-            </button>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              <button
+                onClick={onOpenAsopImport}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-base font-medium text-slate-800 shadow-xs transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+              >
+                <Layers className="h-5 w-5 text-amber-600 dark:text-amber-400" />
+                Import ASOP Fleet
+              </button>
+              <button
+                onClick={onOpenImport}
+                className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-6 py-3 text-base font-medium text-white shadow-sm transition hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+              >
+                <Camera className="h-5 w-5" />
+                Import Loadout Screenshot
+              </button>
+            </div>
           )}
         </div>
       ) : (
-        <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-          {filtered.map(({ ship, summary }) => (
-            <ShipCard
-              key={ship.id}
-              ship={ship}
-              summary={summary}
-              plannedCount={
-                shoppingItems.filter((p) => p.shipId === ship.id && p.status !== 'installed').length
-              }
-              onClick={() => onSelectShip(ship.slug)}
-            />
-          ))}
+        <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left">
+              <thead>
+                <tr className="border-b border-slate-200/90 bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-400">
+                  <th className="px-6 py-4">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('name')}
+                      className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                    >
+                      <span>Ship Name</span>
+                      <SortIcon active={sortKey === 'name'} dir={sortDir} />
+                    </button>
+                  </th>
+                  <th className="px-6 py-4">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('upgrades')}
+                      className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                    >
+                      <span>Upgraded Parts</span>
+                      <SortIcon active={sortKey === 'upgrades'} dir={sortDir} />
+                    </button>
+                  </th>
+                  <th className="px-6 py-4">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('livery')}
+                      className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                    >
+                      <span>Livery Added</span>
+                      <SortIcon active={sortKey === 'livery'} dir={sortDir} />
+                    </button>
+                  </th>
+                  <th className="px-6 py-4 text-right">Details</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {filteredAndSorted.map(
+                  ({ ship, isNotUpdated, summary, upgradedPartsCount, hasLivery, plannedCount }) => {
+                    const shipUrl = buildAppUrl({ page: 'ship', slug: ship.slug });
+                    const handleNav = (e: React.MouseEvent<HTMLAnchorElement>) => {
+                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                      e.preventDefault();
+                      onSelectShip(ship.slug);
+                    };
+
+                    return (
+                      <tr
+                        key={ship.id}
+                        className="group transition hover:bg-amber-50/40 dark:hover:bg-slate-800/50"
+                      >
+                        {/* Ship Name */}
+                        <td className="px-6 py-4 align-middle">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <a
+                              href={shipUrl}
+                              onClick={handleNav}
+                              className="text-base font-bold text-slate-900 transition hover:text-amber-700 dark:text-white dark:hover:text-amber-400"
+                            >
+                              {ship.name}
+                            </a>
+                            {ship.nickname && (
+                              <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                “{ship.nickname}”
+                              </span>
+                            )}
+                            {isNotUpdated && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                <AlertCircle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                                Not Updated
+                              </span>
+                            )}
+                            {plannedCount > 0 && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-semibold text-sky-900 dark:bg-sky-500/15 dark:text-sky-300">
+                                <ShoppingCart className="h-3 w-3 text-sky-600 dark:text-sky-400" />
+                                {plannedCount} planned
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                            {ship.role} · {ship.manufacturer}
+                          </div>
+                        </td>
+
+                        {/* Upgraded Parts Count */}
+                        <td className="px-6 py-4 align-middle">
+                          {isNotUpdated ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800 border border-amber-200/80 dark:bg-amber-500/10 dark:text-amber-300 dark:border-amber-500/30">
+                              Not Updated
+                            </span>
+                          ) : !summary.hasStockProfile ? (
+                            <span className="text-sm text-slate-500 dark:text-slate-400">
+                              — <span className="text-xs">(No Wiki stock)</span>
+                            </span>
+                          ) : upgradedPartsCount > 0 ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100/90 px-3 py-1 text-sm font-semibold text-amber-900 dark:bg-amber-500/15 dark:text-amber-300">
+                              <Sparkles className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                              {upgradedPartsCount}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-sm font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                              <ShieldCheck className="h-3.5 w-3.5" />
+                              0 <span className="font-normal opacity-80">(Stock)</span>
+                            </span>
+                          )}
+                        </td>
+
+                        {/* Livery Added */}
+                        <td className="px-6 py-4 align-middle">
+                          {isNotUpdated ? (
+                            <span className="text-sm text-slate-400 dark:text-slate-500">—</span>
+                          ) : hasLivery ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-2.5 py-0.5 text-xs font-semibold text-violet-900 dark:bg-violet-500/15 dark:text-violet-300">
+                                <Palette className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
+                                Yes
+                              </span>
+                              <span className="text-sm text-slate-600 dark:text-slate-300">
+                                {summary.liveries.map((l) => l.name).join(', ')}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                              No
+                            </span>
+                          )}
+                        </td>
+
+                        {/* Link to Full Ship Details */}
+                        <td className="px-6 py-4 text-right align-middle whitespace-nowrap">
+                          <a
+                            href={shipUrl}
+                            onClick={handleNav}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 shadow-2xs transition hover:border-amber-300 hover:bg-amber-50/70 hover:text-amber-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-amber-500/50 dark:hover:bg-amber-500/10 dark:hover:text-amber-300"
+                          >
+                            <span>View Details</span>
+                            <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+                          </a>
+                        </td>
+                      </tr>
+                    );
+                  },
+                )}
+              </tbody>
+            </table>
+          </div>
         </section>
       )}
     </div>
+  );
+}
+
+function SortIcon({ active, dir }: { active: boolean; dir: SortDir }) {
+  if (!active) return <ArrowUpDown className="h-3.5 w-3.5 opacity-40" />;
+  return dir === 'asc' ? (
+    <ArrowUp className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+  ) : (
+    <ArrowDown className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
   );
 }
 
@@ -256,160 +488,5 @@ function FilterPill({
     >
       {children}
     </button>
-  );
-}
-
-function ShipCard({
-  ship,
-  summary,
-  plannedCount,
-  onClick,
-}: {
-  ship: TrackedShip;
-  summary: ShipDiffSummary;
-  plannedCount: number;
-  onClick: () => void;
-}) {
-  const upgradedRows = summary.diffs.filter(
-    (d) =>
-      d.item.category !== 'Livery' &&
-      (d.status === 'upgraded' || d.status === 'partial' || d.status === 'added'),
-  );
-  const nonLiveryUpgrades = upgradedRows.length;
-  const hasCustomLivery = summary.liveries.length > 0;
-
-  const shipUrl = buildAppUrl({ page: 'ship', slug: ship.slug });
-
-  return (
-    <a
-      href={shipUrl}
-      onClick={(e) => {
-        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-        e.preventDefault();
-        onClick();
-      }}
-      className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-6 text-left shadow-xs transition hover:-translate-y-0.5 hover:border-amber-300 hover:shadow-md dark:border-slate-800 dark:bg-slate-900 dark:hover:border-amber-500/50 dark:hover:shadow-black/30 cursor-pointer"
-    >
-      <div>
-        {/* Card Header */}
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h2 className="text-xl font-bold text-slate-900 group-hover:text-amber-700 transition dark:text-white dark:group-hover:text-amber-400">
-                {ship.name}
-              </h2>
-              {ship.nickname && (
-                <span className="rounded-lg bg-slate-100 px-2.5 py-0.5 text-sm font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                  “{ship.nickname}”
-                </span>
-              )}
-            </div>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              {ship.role} · {ship.manufacturer}
-            </p>
-          </div>
-
-          <div className="shrink-0 text-right">
-            <div className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              {formatAuec(ship.replacementFee)}
-            </div>
-            <div className="text-xs text-slate-400 dark:text-slate-500">Replacement fee</div>
-          </div>
-        </div>
-
-        {/* Status Summary Bar */}
-        <div className="mt-5 flex flex-wrap items-center gap-2.5">
-          {!summary.hasStockProfile ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-sm font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-              No Wiki stock matched yet
-            </span>
-          ) : nonLiveryUpgrades > 0 ? (
-            <>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100/90 px-3.5 py-1 text-sm font-semibold text-amber-900 dark:bg-amber-500/15 dark:text-amber-300">
-                <Sparkles className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                {nonLiveryUpgrades} upgraded {nonLiveryUpgrades === 1 ? 'slot' : 'slots'}
-              </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-sm font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                <CheckCircle2 className="h-4 w-4 text-slate-400 dark:text-slate-500" />
-                {summary.stockCount} stock
-              </span>
-            </>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3.5 py-1 text-sm font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
-              <ShieldCheck className="h-4 w-4" />
-              All Components Stock ({summary.stockCount})
-            </span>
-          )}
-
-          {hasCustomLivery ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-100 px-3.5 py-1 text-sm font-semibold text-violet-900 dark:bg-violet-500/15 dark:text-violet-300">
-              <Palette className="h-4 w-4 text-violet-600 dark:text-violet-400" />
-              {summary.liveries.map((l) => l.name).join(', ')}
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100/80 px-3 py-1 text-sm font-medium text-slate-500 dark:bg-slate-800/80 dark:text-slate-400">
-              <Palette className="h-3.5 w-3.5 text-slate-400 dark:text-slate-500" />
-              Stock Livery
-            </span>
-          )}
-
-          {plannedCount > 0 && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-100 px-3 py-1 text-sm font-semibold text-sky-900 dark:bg-sky-500/15 dark:text-sky-300">
-              <ShoppingCart className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
-              {plannedCount} planned
-            </span>
-          )}
-        </div>
-
-        {/* Highlighted Upgraded Components */}
-        {upgradedRows.length > 0 && (
-          <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
-            <div className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-              Upgraded & Added Components
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {upgradedRows.slice(0, 6).map((diff) => {
-                const isAdded = diff.status === 'added';
-                const qtyLabel =
-                  diff.status === 'partial'
-                    ? `+${diff.upgradedQty}×`
-                    : diff.item.quantity > 1
-                      ? `${diff.item.quantity}×`
-                      : '';
-                return (
-                  <span
-                    key={diff.item.id}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium ${
-                      isAdded
-                        ? 'bg-indigo-50 text-indigo-800 border border-indigo-200/70 dark:bg-indigo-500/15 dark:text-indigo-200 dark:border-indigo-500/30'
-                        : 'bg-amber-50 text-amber-900 border border-amber-200/80 dark:bg-amber-500/10 dark:text-amber-200 dark:border-amber-500/30'
-                    }`}
-                  >
-                    {qtyLabel && <span className="font-bold opacity-80">{qtyLabel}</span>}
-                    <span>{diff.item.name}</span>
-                  </span>
-                );
-              })}
-              {upgradedRows.length > 6 && (
-                <span className="inline-flex items-center rounded-lg bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                  +{upgradedRows.length - 6} more
-                </span>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Footer */}
-      <div className="mt-6 flex items-center justify-between border-t border-slate-100 pt-4 text-sm text-slate-500 dark:border-slate-800 dark:text-slate-400">
-        <span>
-          {ship.totalItems ? `${ship.totalItems} insured items` : `${ship.items.length} entries`}
-        </span>
-        <span className="inline-flex items-center gap-1 font-medium text-slate-700 group-hover:text-amber-700 transition dark:text-slate-300 dark:group-hover:text-amber-400">
-          View full loadout
-          <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
-        </span>
-      </div>
-    </a>
   );
 }

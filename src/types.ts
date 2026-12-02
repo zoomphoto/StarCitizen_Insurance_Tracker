@@ -79,6 +79,8 @@ export interface TrackedShip {
   cooldownTimer?: string;
   savedAt: string;
   updatedAt: string;
+  /** False when added from an ASOP Fleet Manager screen before an insurance Loadout Estimate screen is uploaded. */
+  loadoutUpdated?: boolean;
   screenshotDataUrl?: string;
   notes?: string;
   items: LoadoutItem[];
@@ -127,6 +129,23 @@ export interface OcrParseResult {
   croppedPreviewUrl: string;
   rawHeaderText: string;
   rawTableText: string;
+  confidence: number;
+}
+
+export interface AsopDetectedShip {
+  id: string;
+  name: string;
+  rawOcrName: string;
+  role: string;
+  manufacturer?: string;
+  shipUuid?: string;
+  confidence: number;
+}
+
+export interface AsopParseResult {
+  ships: AsopDetectedShip[];
+  croppedPreviewUrl: string;
+  rawText: string;
   confidence: number;
 }
 

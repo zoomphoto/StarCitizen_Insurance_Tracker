@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowUpRight,
   Camera,
@@ -212,7 +213,8 @@ export function ShipDetailView({
     setEditingNickname(false);
   };
 
-  const totalUpgrades = summary.upgradedCount + summary.addedCount;
+  const isNotUpdated = ship.loadoutUpdated === false;
+  const totalUpgrades = isNotUpdated ? 0 : summary.upgradedCount + summary.addedCount;
   const datalistSuggestions = KNOWN_COMPONENTS_BY_CATEGORY[addingItem ? newCategory : editCategory] || [];
 
   return (
@@ -278,6 +280,33 @@ export function ShipDetailView({
       {syncError && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-200">
           {syncError}
+        </div>
+      )}
+
+      {/* Not Updated Callout for ASOP-imported ships awaiting an insurance screenshot */}
+      {isNotUpdated && (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-amber-200 bg-amber-50/90 px-5 py-4 dark:border-amber-500/30 dark:bg-amber-500/10">
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
+              <AlertCircle className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="text-sm font-bold text-amber-950 dark:text-amber-200">
+                Insurance Loadout Not Updated Yet
+              </div>
+              <p className="mt-0.5 text-sm text-amber-900/80 dark:text-amber-200/80">
+                This ship was imported from your ASOP Fleet Manager screen. Upload its insurance
+                Loadout Estimate screenshot to populate components, upgraded parts, and livery.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => onRescanScreenshot(ship)}
+            className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-amber-600 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+          >
+            <Camera className="h-4 w-4" />
+            Upload Insurance Screenshot
+          </button>
         </div>
       )}
 
@@ -372,7 +401,12 @@ export function ShipDetailView({
                   </button>
                 </div>
               )}
-              {totalUpgrades > 0 ? (
+              {isNotUpdated ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3.5 py-1 text-sm font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                  <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                  Not Updated
+                </span>
+              ) : totalUpgrades > 0 ? (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3.5 py-1 text-sm font-semibold text-amber-900 dark:bg-amber-500/15 dark:text-amber-300">
                   <Sparkles className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                   {totalUpgrades} Upgraded

@@ -5,6 +5,7 @@ import {
   ClipboardPaste,
   CopyPlus,
   KeyRound,
+  Layers,
   Loader2,
   Plus,
   RefreshCw,
@@ -23,6 +24,8 @@ import {
 import { compareLoadoutToStock } from '../services/diffEngine';
 import {
   loadGeminiApiKey,
+  parseAsopScreenshot,
+  parseAsopWithGeminiVision,
   parseLoadoutScreenshot,
   parseLoadoutWithGeminiVision,
   refineOcrItemsWithStock,
@@ -31,11 +34,16 @@ import {
 } from '../services/ocrParser';
 import { generateUniqueSlug } from '../services/slugs';
 import {
+  fetchAllVehiclesCatalog,
   fetchVehicleStockByUuid,
   findAndFetchVehicleStock,
+  inferManufacturerFromName,
   searchVehicles,
+  shipsMatchSameModel,
+  type WikiVehicleSummary,
 } from '../services/wikiApi';
 import type {
+  AsopDetectedShip,
   ComponentCategory,
   LoadoutItem,
   ShipStockProfile,
@@ -45,34 +53,55 @@ import type {
 
 interface ImportShipModalProps {
   existingShip?: TrackedShip | null;
+  initialTab?: 'screenshot' | 'asop' | 'wiki';
   allShips: TrackedShip[];
   stockCache: Record<string, ShipStockProfile>;
   onCacheStock: (profile: ShipStockProfile) => void;
   onSaveShip: (ship: TrackedShip) => void;
+  onSaveShipsBulk?: (ships: TrackedShip[], skippedDuplicates: number) => void;
   onClose: () => void;
 }
 
-type ModalMode = 'choose' | 'scanning' | 'review';
-type StartTab = 'screenshot' | 'wiki';
+type ModalMode = 'choose' | 'scanning' | 'review' | 'asop-review';
+type StartTab = 'screenshot' | 'asop' | 'wiki';
 type DuplicateAction = 'overwrite' | 'new';
 
-function normalizeShipKey(name: string): string {
-  return name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+interface AsopDraftRow extends AsopDetectedShip {
+  included: boolean;
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+    reader.readAsDataURL(file);
+  });
 }
 
 export function ImportShipModal({
   existingShip,
+  initialTab = 'screenshot',
   allShips,
   stockCache,
   onCacheStock,
   onSaveShip,
+  onSaveShipsBulk,
   onClose,
 }: ImportShipModalProps) {
   const [mode, setMode] = useState<ModalMode>('choose');
-  const [startTab, setStartTab] = useState<StartTab>('screenshot');
+  const [startTab, setStartTab] = useState<StartTab>(existingShip ? 'screenshot' : initialTab);
+  const [scanningKind, setScanningKind] = useState<'loadout' | 'asop'>('loadout');
   const [dragActive, setDragActive] = useState(false);
   const [progress, setProgress] = useState<OcrProgress>({ stage: '', percent: 0 });
   const [error, setError] = useState<string | null>(null);
+
+  // ASOP bulk import state
+  const [asopRows, setAsopRows] = useState<AsopDraftRow[]>([]);
+  const [asopPreviews, setAsopPreviews] = useState<string[]>([]);
+  const [asopOverlapSkipped, setAsopOverlapSkipped] = useState(0);
+  const asopFileInputRef = useRef<HTMLInputElement>(null);
+  const asopMoreInputRef = useRef<HTMLInputElement>(null);
 
   // OCR Engine choice: Local Tesseract (zero setup) vs Optional Gemini Vision (best for dusty/glared shots)
   const [geminiKey, setGeminiKey] = useState<string>(() => loadGeminiApiKey());
@@ -117,10 +146,9 @@ export function ImportShipModal({
 
   const matchingExistingShips = useMemo(() => {
     if (existingShip) return [existingShip];
-    const targetKey = normalizeShipKey(shipName);
     return allShips.filter((s) => {
       if (shipUuid && s.shipUuid && s.shipUuid === shipUuid) return true;
-      if (targetKey.length >= 3 && normalizeShipKey(s.name) === targetKey) return true;
+      if (shipName.trim().length >= 3 && shipsMatchSameModel(s.name, shipName)) return true;
       return false;
     });
   }, [existingShip, allShips, shipUuid, shipName]);
@@ -142,6 +170,7 @@ export function ImportShipModal({
       const reader = new FileReader();
       reader.onload = async () => {
         const dataUrl = reader.result as string;
+        setScanningKind('loadout');
         setMode('scanning');
         setProgress({ stage: 'Preparing screenshot...', percent: 5 });
         try {
@@ -216,26 +245,110 @@ export function ImportShipModal({
     [existingShip, stockCache, onCacheStock, ocrEngine, geminiKey],
   );
 
+  const processAsopFiles = useCallback(
+    async (files: File[], appendToExisting = false) => {
+      const imageFiles = files.filter((f) => f.type.startsWith('image/'));
+      if (imageFiles.length === 0) return;
+
+      setError(null);
+      setScanningKind('asop');
+      setMode('scanning');
+      setProgress({ stage: 'Loading Star Citizen Wiki ship catalog...', percent: 6 });
+
+      let catalog: WikiVehicleSummary[] = [];
+      try {
+        catalog = await fetchAllVehiclesCatalog();
+      } catch {
+        // Offline fallback: OCR still runs with cleaned names
+      }
+
+      const useGemini = ocrEngine === 'gemini' && geminiKey.trim().length > 10;
+      const startingRows: AsopDraftRow[] = appendToExisting ? [...asopRows] : [];
+      const startingPreviews: string[] = appendToExisting ? [...asopPreviews] : [];
+      let overlapCount = appendToExisting ? asopOverlapSkipped : 0;
+
+      try {
+        for (let idx = 0; idx < imageFiles.length; idx++) {
+          const file = imageFiles[idx];
+          const dataUrl = await readFileAsDataUrl(file);
+          const prefix =
+            imageFiles.length > 1 ? `Screenshot ${idx + 1} of ${imageFiles.length}: ` : '';
+
+          const result = useGemini
+            ? await parseAsopWithGeminiVision(dataUrl, geminiKey, catalog, (p) =>
+                setProgress({
+                  stage: `${prefix}${p.stage}`,
+                  percent: Math.round(((idx + p.percent / 100) / imageFiles.length) * 100),
+                }),
+              )
+            : await parseAsopScreenshot(dataUrl, catalog, (p) =>
+                setProgress({
+                  stage: `${prefix}${p.stage}`,
+                  percent: Math.round(((idx + p.percent / 100) / imageFiles.length) * 100),
+                }),
+              );
+
+          if (result.croppedPreviewUrl) {
+            startingPreviews.push(result.croppedPreviewUrl);
+          }
+
+          for (const ship of result.ships) {
+            const alreadyInBatch = startingRows.some(
+              (r) =>
+                (ship.shipUuid && r.shipUuid && ship.shipUuid === r.shipUuid) ||
+                shipsMatchSameModel(r.name, ship.name),
+            );
+            if (alreadyInBatch) {
+              overlapCount++;
+              continue;
+            }
+            startingRows.push({
+              ...ship,
+              included: true,
+            });
+          }
+        }
+
+        setAsopRows(startingRows);
+        setAsopPreviews(startingPreviews);
+        setAsopOverlapSkipped(overlapCount);
+        setMode('asop-review');
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to scan ASOP screenshot.');
+        setMode(appendToExisting && asopRows.length > 0 ? 'asop-review' : 'choose');
+      }
+    },
+    [ocrEngine, geminiKey, asopRows, asopPreviews, asopOverlapSkipped],
+  );
+
   // Listen for Ctrl+V clipboard screenshot paste anywhere while modal is open
   useEffect(() => {
     const handlePaste = (e: ClipboardEvent) => {
-      if (mode !== 'choose' || startTab !== 'screenshot') return;
+      const canPasteSingle = mode === 'choose' && startTab === 'screenshot';
+      const canPasteAsop = (mode === 'choose' && startTab === 'asop') || mode === 'asop-review';
+      if (!canPasteSingle && !canPasteAsop) return;
+
       const clipItems = e.clipboardData?.items;
       if (!clipItems) return;
+      const pastedImages: File[] = [];
       for (const item of clipItems) {
         if (item.type.startsWith('image/')) {
           const file = item.getAsFile();
-          if (file) {
-            e.preventDefault();
-            processImageFile(file);
-            break;
-          }
+          if (file) pastedImages.push(file);
         }
+      }
+      if (pastedImages.length === 0) return;
+      e.preventDefault();
+
+      if (canPasteAsop) {
+        void processAsopFiles(pastedImages, mode === 'asop-review');
+      } else {
+        processImageFile(pastedImages[0]);
       }
     };
     window.addEventListener('paste', handlePaste);
     return () => window.removeEventListener('paste', handlePaste);
-  }, [mode, startTab, processImageFile]);
+  }, [mode, startTab, processImageFile, processAsopFiles]);
 
   // Debounced Wiki search
   useEffect(() => {
@@ -348,6 +461,10 @@ export function ImportShipModal({
     const finalSlug =
       targetBase?.slug || generateUniqueSlug(finalName, allShips, targetBase?.id);
 
+    const preservedNotes = targetBase?.notes?.startsWith('Imported from ASOP')
+      ? undefined
+      : targetBase?.notes;
+
     const saved: TrackedShip = {
       id: finalId,
       slug: finalSlug,
@@ -361,12 +478,117 @@ export function ImportShipModal({
       cooldownTimer,
       savedAt: targetBase?.savedAt || now,
       updatedAt: now,
+      loadoutUpdated: true,
       screenshotDataUrl: screenshotPreview,
-      notes: targetBase?.notes,
+      notes: preservedNotes,
       items: cleanItems,
     };
 
     onSaveShip(saved);
+  };
+
+  // Evaluate each ASOP row against the user's current hangar (skipping duplicates automatically)
+  const asopRowsWithStatus = useMemo(() => {
+    const seenNewNames: string[] = [];
+    return asopRows.map((row) => {
+      const trimmedName = row.name.trim();
+      const matchedAccountShip =
+        trimmedName.length >= 2
+          ? allShips.find(
+              (s) =>
+                (row.shipUuid && s.shipUuid && row.shipUuid === s.shipUuid) ||
+                shipsMatchSameModel(s.name, trimmedName),
+            )
+          : undefined;
+
+      const isDuplicateInBatch =
+        !matchedAccountShip &&
+        trimmedName.length >= 2 &&
+        seenNewNames.some((prev) => shipsMatchSameModel(prev, trimmedName));
+
+      if (!matchedAccountShip && !isDuplicateInBatch && trimmedName.length >= 2) {
+        seenNewNames.push(trimmedName);
+      }
+
+      return {
+        row,
+        matchedAccountShip,
+        isDuplicateInBatch,
+        isDuplicate: Boolean(matchedAccountShip || isDuplicateInBatch),
+      };
+    });
+  }, [asopRows, allShips]);
+
+  const asopNewSelectedCount = useMemo(
+    () =>
+      asopRowsWithStatus.filter(
+        (entry) => !entry.isDuplicate && entry.row.included && entry.row.name.trim().length >= 2,
+      ).length,
+    [asopRowsWithStatus],
+  );
+
+  const asopDuplicateCount = useMemo(
+    () => asopRowsWithStatus.filter((entry) => entry.isDuplicate).length,
+    [asopRowsWithStatus],
+  );
+
+  const updateAsopRow = (id: string, patch: Partial<AsopDraftRow>) => {
+    setAsopRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  };
+
+  const deleteAsopRow = (id: string) => {
+    setAsopRows((prev) => prev.filter((r) => r.id !== id));
+  };
+
+  const addEmptyAsopRow = () => {
+    setAsopRows((prev) => [
+      ...prev,
+      {
+        id: `asop-manual-${Date.now()}`,
+        name: '',
+        rawOcrName: '',
+        role: 'Spaceship',
+        confidence: 100,
+        included: true,
+      },
+    ]);
+  };
+
+  const handleSaveAsopBulk = () => {
+    const now = new Date().toISOString();
+    const toAdd: TrackedShip[] = [];
+    const workingFleet = [...allShips];
+
+    for (let i = 0; i < asopRowsWithStatus.length; i++) {
+      const { row, isDuplicate } = asopRowsWithStatus[i];
+      const finalName = row.name.trim();
+      if (isDuplicate || !row.included || finalName.length < 2) continue;
+
+      const slug = generateUniqueSlug(finalName, workingFleet);
+      const newShip: TrackedShip = {
+        id: `ship-asop-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+        slug,
+        shipUuid: row.shipUuid,
+        name: finalName,
+        manufacturer: row.manufacturer || inferManufacturerFromName(finalName),
+        role: row.role.trim() || 'Spaceship',
+        savedAt: now,
+        updatedAt: now,
+        loadoutUpdated: false,
+        notes: 'Imported from ASOP Fleet Manager — upload an insurance screenshot to update loadout.',
+        items: [],
+      };
+      toAdd.push(newShip);
+      workingFleet.push(newShip);
+    }
+
+    if (onSaveShipsBulk) {
+      onSaveShipsBulk(toAdd, asopDuplicateCount + asopOverlapSkipped);
+    } else if (toAdd.length > 0) {
+      for (const s of toAdd) onSaveShip(s);
+    } else {
+      onClose();
+    }
   };
 
   return (
@@ -376,12 +598,18 @@ export function ImportShipModal({
         <div className="flex items-center justify-between border-b border-slate-100 px-6 py-5 sm:px-8 dark:border-slate-800">
           <div>
             <h2 className="text-xl font-bold text-slate-900 dark:text-white">
-              {existingShip ? `Update ${existingShip.name}` : 'Add Ship to Hangar'}
+              {existingShip
+                ? `Update ${existingShip.name}`
+                : mode === 'asop-review' || startTab === 'asop'
+                  ? 'Import Ships from ASOP Fleet Manager'
+                  : 'Add Ship to Hangar'}
             </h2>
             <p className="text-sm text-slate-500 dark:text-slate-400">
               {mode === 'review'
                 ? 'Review detected items — upgrades are highlighted automatically against Wiki stock.'
-                : 'Scan a Loadout Estimate screenshot or pull a stock ship from the Star Citizen Wiki.'}
+                : mode === 'asop-review'
+                  ? 'New ships will be added as Not Updated until you scan their insurance loadout. Duplicates are skipped automatically.'
+                  : 'Scan an insurance Loadout Estimate, bulk-import from ASOP Fleet Manager screenshots, or pick from the Wiki.'}
             </p>
           </div>
           <button
@@ -403,21 +631,32 @@ export function ImportShipModal({
           {mode === 'choose' && (
             <div className="space-y-6">
               {!existingShip && (
-                <div className="inline-flex rounded-2xl bg-slate-100 p-1.5 dark:bg-slate-800">
+                <div className="inline-flex flex-wrap rounded-2xl bg-slate-100 p-1.5 dark:bg-slate-800">
                   <button
                     onClick={() => setStartTab('screenshot')}
-                    className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition cursor-pointer ${
+                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition cursor-pointer ${
                       startTab === 'screenshot'
                         ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
                         : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                     }`}
                   >
                     <Camera className="h-4 w-4" />
-                    From Screenshot (OCR)
+                    Insurance Loadout
+                  </button>
+                  <button
+                    onClick={() => setStartTab('asop')}
+                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition cursor-pointer ${
+                      startTab === 'asop'
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                    }`}
+                  >
+                    <Layers className="h-4 w-4" />
+                    ASOP Fleet List
                   </button>
                   <button
                     onClick={() => setStartTab('wiki')}
-                    className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition cursor-pointer ${
+                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition cursor-pointer ${
                       startTab === 'wiki'
                         ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
                         : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
@@ -429,7 +668,7 @@ export function ImportShipModal({
                 </div>
               )}
 
-              {startTab === 'screenshot' ? (
+              {startTab === 'screenshot' || startTab === 'asop' ? (
                 <div className="space-y-4">
                   {/* OCR Engine Bar */}
                   <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-slate-50/80 p-4 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-slate-800/50">
@@ -518,63 +757,127 @@ export function ImportShipModal({
                     </div>
                   )}
 
-                  <div
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      setDragActive(true);
-                    }}
-                    onDragLeave={() => setDragActive(false)}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      setDragActive(false);
-                      const file = e.dataTransfer.files?.[0];
-                      if (file && file.type.startsWith('image/')) {
-                        processImageFile(file);
-                      }
-                    }}
-                    onClick={() => fileInputRef.current?.click()}
-                    className={`flex flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 py-14 text-center transition cursor-pointer ${
-                      dragActive
-                        ? 'border-amber-500 bg-amber-50/70 dark:bg-amber-500/10'
-                        : 'border-slate-300 bg-slate-50/60 hover:border-amber-400 hover:bg-amber-50/30 dark:border-slate-700 dark:bg-slate-800/40 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/5'
-                    }`}
-                  >
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) processImageFile(file);
+                  {startTab === 'screenshot' ? (
+                    <div
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDragActive(true);
                       }}
-                    />
-                    <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400">
-                      <Upload className="h-8 w-8" />
+                      onDragLeave={() => setDragActive(false)}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setDragActive(false);
+                        const file = e.dataTransfer.files?.[0];
+                        if (file && file.type.startsWith('image/')) {
+                          processImageFile(file);
+                        }
+                      }}
+                      onClick={() => fileInputRef.current?.click()}
+                      className={`flex flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 py-14 text-center transition cursor-pointer ${
+                        dragActive
+                          ? 'border-amber-500 bg-amber-50/70 dark:bg-amber-500/10'
+                          : 'border-slate-300 bg-slate-50/60 hover:border-amber-400 hover:bg-amber-50/30 dark:border-slate-700 dark:bg-slate-800/40 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/5'
+                      }`}
+                    >
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) processImageFile(file);
+                          e.target.value = '';
+                        }}
+                      />
+                      <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400">
+                        <Upload className="h-8 w-8" />
+                      </div>
+                      <h3 className="text-xl font-bold text-slate-900 dark:text-white">
+                        Drop your Loadout Estimate screenshot here
+                      </h3>
+                      <p className="mt-2 max-w-lg text-base text-slate-500 dark:text-slate-400">
+                        Click to browse your screenshots folder, drag and drop an image, or press{' '}
+                        <kbd className="rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-sm font-semibold text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
+                          Ctrl + V
+                        </kbd>{' '}
+                        to paste directly from your clipboard.
+                      </p>
+                      <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-sm text-slate-500 dark:text-slate-400">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 border border-slate-200 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300">
+                          <ClipboardPaste className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                          {ocrEngine === 'gemini' && geminiKey.trim()
+                            ? 'Using Gemini 2.5 Flash AI Vision'
+                            : 'Using local glare-adaptive OCR'}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 border border-slate-200 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300">
+                          <Sparkles className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                          Auto-compares vs Star Citizen Wiki stock
+                        </span>
+                      </div>
                     </div>
-                    <h3 className="text-xl font-bold text-slate-900 dark:text-white">
-                      Drop your Loadout Estimate screenshot here
-                    </h3>
-                    <p className="mt-2 max-w-lg text-base text-slate-500 dark:text-slate-400">
-                      Click to browse your screenshots folder, drag and drop an image, or press{' '}
-                      <kbd className="rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-sm font-semibold text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
-                        Ctrl + V
-                      </kbd>{' '}
-                      to paste directly from your clipboard.
-                    </p>
-                    <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-sm text-slate-500 dark:text-slate-400">
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 border border-slate-200 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300">
-                        <ClipboardPaste className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                        {ocrEngine === 'gemini' && geminiKey.trim()
-                          ? 'Using Gemini 2.5 Flash AI Vision'
-                          : 'Using local glare-adaptive OCR'}
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 border border-slate-200 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300">
-                        <Sparkles className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                        Auto-compares vs Star Citizen Wiki stock
-                      </span>
+                  ) : (
+                    <div
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDragActive(true);
+                      }}
+                      onDragLeave={() => setDragActive(false)}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setDragActive(false);
+                        const dropped = Array.from(e.dataTransfer.files || []).filter((f) =>
+                          f.type.startsWith('image/'),
+                        );
+                        if (dropped.length > 0) {
+                          void processAsopFiles(dropped, false);
+                        }
+                      }}
+                      onClick={() => asopFileInputRef.current?.click()}
+                      className={`flex flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 py-14 text-center transition cursor-pointer ${
+                        dragActive
+                          ? 'border-amber-500 bg-amber-50/70 dark:bg-amber-500/10'
+                          : 'border-slate-300 bg-slate-50/60 hover:border-amber-400 hover:bg-amber-50/30 dark:border-slate-700 dark:bg-slate-800/40 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/5'
+                      }`}
+                    >
+                      <input
+                        ref={asopFileInputRef}
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        className="hidden"
+                        onChange={(e) => {
+                          const picked = Array.from(e.target.files || []);
+                          if (picked.length > 0) void processAsopFiles(picked, false);
+                          e.target.value = '';
+                        }}
+                      />
+                      <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400">
+                        <Layers className="h-8 w-8" />
+                      </div>
+                      <h3 className="text-xl font-bold text-slate-900 dark:text-white">
+                        Drop one or more ASOP Fleet Manager screenshots here
+                      </h3>
+                      <p className="mt-2 max-w-xl text-base text-slate-500 dark:text-slate-400">
+                        Select multiple scrolled Fleet Manager captures at once, drag and drop, or press{' '}
+                        <kbd className="rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-sm font-semibold text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
+                          Ctrl + V
+                        </kbd>
+                        . Each unique line adds one ship as <strong>Not Updated</strong>; ships already in
+                        your account are skipped automatically.
+                      </p>
+                      <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-sm text-slate-500 dark:text-slate-400">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 border border-slate-200 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300">
+                          <ClipboardPaste className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                          Multi-screenshot batch &amp; overlap deduplication
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 border border-slate-200 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300">
+                          <Sparkles className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                          Auto-matches ship names against Star Citizen Wiki
+                        </span>
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -646,7 +949,9 @@ export function ImportShipModal({
                 <Loader2 className="h-8 w-8 animate-spin" />
               </div>
               <h3 className="text-xl font-bold text-slate-900 dark:text-white">
-                Reading your Loadout Estimate
+                {scanningKind === 'asop'
+                  ? 'Scanning ASOP Fleet Manager'
+                  : 'Reading your Loadout Estimate'}
               </h3>
               <p className="mt-2 text-base text-slate-500 dark:text-slate-400">{progress.stage}</p>
               <div className="mt-6 h-2.5 w-full max-w-sm overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
@@ -654,6 +959,182 @@ export function ImportShipModal({
                   className="h-full rounded-full bg-amber-500 transition-all duration-300"
                   style={{ width: `${Math.max(8, progress.percent)}%` }}
                 />
+              </div>
+            </div>
+          )}
+
+          {mode === 'asop-review' && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              {/* Left side: ASOP Screenshot Thumbnails + Add More */}
+              <div className="lg:col-span-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                    Scanned ASOP Captures ({asopPreviews.length})
+                  </span>
+                </div>
+
+                {asopPreviews.length > 0 && (
+                  <div className="max-h-[38vh] space-y-2.5 overflow-y-auto pr-1">
+                    {asopPreviews.map((src, idx) => (
+                      <div
+                        key={idx}
+                        className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-950 p-1.5 dark:border-slate-800"
+                      >
+                        <img
+                          src={src}
+                          alt={`ASOP capture ${idx + 1}`}
+                          className="w-full rounded-xl object-contain"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <input
+                  ref={asopMoreInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    const picked = Array.from(e.target.files || []);
+                    if (picked.length > 0) void processAsopFiles(picked, true);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => asopMoreInputRef.current?.click()}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragActive(true);
+                  }}
+                  onDragLeave={() => setDragActive(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragActive(false);
+                    const dropped = Array.from(e.dataTransfer.files || []).filter((f) =>
+                      f.type.startsWith('image/'),
+                    );
+                    if (dropped.length > 0) void processAsopFiles(dropped, true);
+                  }}
+                  className={`flex w-full flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed px-4 py-4 text-center text-sm font-medium transition cursor-pointer ${
+                    dragActive
+                      ? 'border-amber-500 bg-amber-50 text-amber-900 dark:bg-amber-500/15 dark:text-amber-200'
+                      : 'border-slate-300 bg-slate-50/70 text-slate-600 hover:border-amber-400 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-300 dark:hover:border-amber-500/60 dark:hover:text-white'
+                  }`}
+                >
+                  <Upload className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                  <span>Add another ASOP screenshot</span>
+                  <span className="text-xs font-normal text-slate-400 dark:text-slate-500">
+                    Click, drop, or press Ctrl + V
+                  </span>
+                </button>
+              </div>
+
+              {/* Right side: Detected Unique Ships List */}
+              <div className="lg:col-span-8 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50/80 px-4 py-3.5 dark:border-slate-800 dark:bg-slate-800/50">
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 font-semibold text-amber-900 dark:bg-amber-500/15 dark:text-amber-300">
+                      {asopNewSelectedCount} new {asopNewSelectedCount === 1 ? 'ship' : 'ships'} to add
+                    </span>
+                    {asopDuplicateCount > 0 && (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-200/80 px-3 py-1 font-medium text-slate-700 dark:bg-slate-700 dark:text-slate-200">
+                        {asopDuplicateCount} already in hangar (skipped)
+                      </span>
+                    )}
+                    {asopOverlapSkipped > 0 && (
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                        · {asopOverlapSkipped} duplicate scroll{' '}
+                        {asopOverlapSkipped === 1 ? 'row' : 'rows'} merged
+                      </span>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={addEmptyAsopRow}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add Ship Manually
+                  </button>
+                </div>
+
+                {asopRowsWithStatus.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-slate-200 p-10 text-center text-sm text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                    No ships were detected in this capture. Make sure the ASOP Fleet Manager table is
+                    visible, or try switching to Gemini Vision AI OCR.
+                  </div>
+                ) : (
+                  <div className="max-h-[46vh] space-y-2 overflow-y-auto pr-1">
+                    {asopRowsWithStatus.map(({ row, matchedAccountShip, isDuplicateInBatch, isDuplicate }) => (
+                      <div
+                        key={row.id}
+                        className={`flex flex-wrap items-center gap-2.5 rounded-xl border p-3 sm:flex-nowrap ${
+                          isDuplicate
+                            ? 'border-slate-200/80 bg-slate-50/80 opacity-75 dark:border-slate-800 dark:bg-slate-800/30'
+                            : row.included
+                              ? 'border-amber-200/90 bg-white dark:border-amber-500/30 dark:bg-slate-900'
+                              : 'border-slate-200 bg-slate-50/50 opacity-60 dark:border-slate-800 dark:bg-slate-900/40'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={!isDuplicate && row.included}
+                          disabled={isDuplicate}
+                          onChange={(e) => updateAsopRow(row.id, { included: e.target.checked })}
+                          className="h-4 w-4 shrink-0 rounded border-slate-300 text-amber-600 focus:ring-amber-500 disabled:cursor-not-allowed dark:border-slate-700 dark:bg-slate-800"
+                          title={
+                            isDuplicate
+                              ? 'Already in your hangar — will be skipped'
+                              : 'Include this ship in import'
+                          }
+                        />
+
+                        <input
+                          type="text"
+                          value={row.name}
+                          onChange={(e) => updateAsopRow(row.id, { name: e.target.value, shipUuid: undefined })}
+                          placeholder="Ship name (e.g. RSI Polaris)"
+                          className="min-w-[180px] flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                        />
+
+                        <input
+                          type="text"
+                          value={row.role}
+                          onChange={(e) => updateAsopRow(row.id, { role: e.target.value })}
+                          placeholder="Focus / Role"
+                          className="w-40 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        />
+
+                        {matchedAccountShip ? (
+                          <span className="shrink-0 rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
+                            In Hangar · Skipped
+                          </span>
+                        ) : isDuplicateInBatch ? (
+                          <span className="shrink-0 rounded-full bg-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+                            Duplicate · Skipped
+                          </span>
+                        ) : (
+                          <span className="shrink-0 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900 dark:bg-amber-500/15 dark:text-amber-300">
+                            New · Not Updated
+                          </span>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => deleteAsopRow(row.id)}
+                          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-rose-600 dark:hover:bg-slate-800 dark:hover:text-rose-400 cursor-pointer"
+                          title="Remove row"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -960,6 +1441,26 @@ export function ImportShipModal({
         </div>
 
         {/* Modal Footer */}
+        {mode === 'asop-review' && (
+          <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/70 px-6 py-4 sm:px-8 dark:border-slate-800 dark:bg-slate-900/90">
+            <button
+              onClick={onClose}
+              className="rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-base font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={handleSaveAsopBulk}
+              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-6 py-2.5 text-base font-semibold text-white shadow-sm transition hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+            >
+              <Check className="h-5 w-5" />
+              {asopNewSelectedCount > 0
+                ? `Add ${asopNewSelectedCount} New ${asopNewSelectedCount === 1 ? 'Ship' : 'Ships'} to Hangar`
+                : 'Done (All Already in Hangar)'}
+            </button>
+          </div>
+        )}
+
         {mode === 'review' && (
           <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/70 px-6 py-4 sm:px-8 dark:border-slate-800 dark:bg-slate-900/90">
             <button

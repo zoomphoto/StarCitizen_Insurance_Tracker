@@ -1,8 +1,21 @@
 import { createWorker, PSM } from 'tesseract.js';
 import { KNOWN_COMPONENTS_BY_CATEGORY } from '../data/seedData';
-import type { ComponentCategory, LoadoutItem, OcrParseResult } from '../types';
+import type {
+  AsopDetectedShip,
+  AsopParseResult,
+  ComponentCategory,
+  LoadoutItem,
+  OcrParseResult,
+} from '../types';
 import { cleanRawComponentName, stripObviousTrailingOcrNoise } from './componentCatalog';
-import { mapRawTypeToCategory } from './wikiApi';
+import {
+  inferManufacturerFromName,
+  mapRawTypeToCategory,
+  normalizeShipMatchKey,
+  shipsMatchSameModel,
+  stripManufacturerPrefix,
+  type WikiVehicleSummary,
+} from './wikiApi';
 
 export interface OcrProgress {
   stage: string;
@@ -977,6 +990,630 @@ Include EVERY single row in the NAME / QTY / TYPE table (including Liveries, Scr
     croppedPreviewUrl,
     rawHeaderText: rawText,
     rawTableText: rawText,
+    confidence: 99,
+  };
+}
+
+// ============================================================================
+// ASOP FLEET MANAGER SCREENSHOT PARSER (Multi-ship list import)
+// ============================================================================
+
+function isAsopTablePixel(r: number, g: number, b: number): boolean {
+  // Warm amber/orange terminals (Lorville, Area18, Grim HEX, Pyro)
+  const isWarm = r > 105 && r - b > 40 && g - b > 16 && b < 145;
+  // Cool cyan/blue terminals (New Babbage, Orison, Space Stations)
+  const isCool = b > 105 && g > 95 && b - r > 32 && g - r > 18 && r < 155;
+  return isWarm || isCool;
+}
+
+/**
+ * Detects the main bright table body of a Star Citizen ASOP "FLEET MANAGER" terminal.
+ * Works on 21:9 ultrawide, 16:9 standard, and tightly cropped captures, in both amber and blue themes.
+ */
+export function detectAsopTableBoxFromRGBA(
+  data: Uint8ClampedArray,
+  sw: number,
+  sh: number,
+  origW: number,
+  origH: number,
+): Box {
+  const scaleX = origW / sw;
+  const scaleY = origH / sh;
+
+  const isTightCrop = origW / Math.max(1, origH) < 1.5;
+  const minY = isTightCrop ? 0 : Math.floor(sh * 0.1);
+  const maxY = isTightCrop ? sh - 1 : Math.floor(sh * 0.94);
+  const minX = isTightCrop ? 0 : Math.floor(sw * 0.04);
+  const maxX = isTightCrop ? sw - 1 : Math.floor(sw * 0.96);
+
+  const mask = new Uint8Array(sw * sh);
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const p = (y * sw + x) * 4;
+      if (isAsopTablePixel(data[p], data[p + 1], data[p + 2])) {
+        mask[y * sw + x] = 1;
+      }
+    }
+  }
+
+  // Find tallest vertical run of rows that span at least 26% of image width
+  const minRowWidth = Math.max(24, Math.floor(sw * 0.26));
+  const rowCounts = new Int32Array(sh);
+  for (let y = minY; y <= maxY; y++) {
+    let c = 0;
+    for (let x = minX; x <= maxX; x++) {
+      if (mask[y * sw + x]) c++;
+    }
+    rowCounts[y] = c;
+  }
+
+  let bestTop = -1;
+  let bestBot = -1;
+  let runStart = -1;
+  for (let y = minY; y <= maxY + 1; y++) {
+    if (y <= maxY && rowCounts[y] >= minRowWidth) {
+      if (runStart === -1) runStart = y;
+    } else if (runStart !== -1) {
+      const end = y - 1;
+      if (end - runStart > bestBot - bestTop) {
+        bestTop = runStart;
+        bestBot = end;
+      }
+      runStart = -1;
+    }
+  }
+
+  if (bestTop < 0 || bestBot - bestTop < Math.max(16, Math.floor(sh * 0.18))) {
+    return {
+      x: Math.round(origW * 0.15),
+      y: Math.round(origH * 0.24),
+      w: Math.round(origW * 0.7),
+      h: Math.round(origH * 0.62),
+    };
+  }
+
+  // Find widest horizontal run within [bestTop, bestBot]
+  const bandH = bestBot - bestTop + 1;
+  const minColH = Math.max(8, Math.floor(bandH * 0.5));
+  const colCounts = new Int32Array(sw);
+  for (let x = minX; x <= maxX; x++) {
+    let c = 0;
+    for (let y = bestTop; y <= bestBot; y++) {
+      if (mask[y * sw + x]) c++;
+    }
+    colCounts[x] = c;
+  }
+
+  let bestLeft = -1;
+  let bestRight = -1;
+  runStart = -1;
+  for (let x = minX; x <= maxX + 1; x++) {
+    if (x <= maxX && colCounts[x] >= minColH) {
+      if (runStart === -1) runStart = x;
+    } else if (runStart !== -1) {
+      const end = x - 1;
+      if (end - runStart > bestRight - bestLeft) {
+        bestLeft = runStart;
+        bestRight = end;
+      }
+      runStart = -1;
+    }
+  }
+
+  if (bestLeft < 0 || bestRight - bestLeft < Math.max(24, Math.floor(sw * 0.25))) {
+    return {
+      x: Math.round(origW * 0.15),
+      y: Math.round(bestTop * scaleY),
+      w: Math.round(origW * 0.7),
+      h: Math.round(bandH * scaleY),
+    };
+  }
+
+  return {
+    x: Math.round(bestLeft * scaleX),
+    y: Math.round(bestTop * scaleY),
+    w: Math.round((bestRight - bestLeft + 1) * scaleX),
+    h: Math.round(bandH * scaleY),
+  };
+}
+
+/**
+ * Finds the Y offsets (relative to tableBox.y, in original image pixels) of the 5 row boundaries
+ * inside an ASOP Fleet Manager table by locating the horizontal dark separator lines.
+ */
+export function detectAsopRowDividers(
+  data: Uint8ClampedArray,
+  sw: number,
+  sh: number,
+  origW: number,
+  origH: number,
+  tableBox: Box,
+): number[] {
+  const scaleX = sw / origW;
+  const scaleY = sh / origH;
+  const tx = Math.max(0, Math.round(tableBox.x * scaleX));
+  const ty = Math.max(0, Math.round(tableBox.y * scaleY));
+  const tw = Math.min(sw - tx, Math.max(10, Math.round(tableBox.w * scaleX)));
+  const th = Math.min(sh - ty, Math.max(10, Math.round(tableBox.h * scaleY)));
+
+  const x0 = tx + Math.round(tw * 0.16);
+  const x1 = tx + Math.round(tw * 0.78);
+  const spanW = Math.max(1, x1 - x0);
+  const rowLum = new Float32Array(th);
+
+  for (let dy = 0; dy < th; dy++) {
+    const y = ty + dy;
+    let sum = 0;
+    for (let x = x0; x < x1; x++) {
+      const p = (y * sw + x) * 4;
+      sum += 0.35 * data[p] + 0.55 * data[p + 1] + 0.1 * data[p + 2];
+    }
+    rowLum[dy] = sum / spanW;
+  }
+
+  const expectedRowH = th / 5;
+  const dividers: number[] = [0];
+  for (let k = 1; k < 5; k++) {
+    const approx = Math.round(k * expectedRowH);
+    const searchR = Math.max(2, Math.round(expectedRowH * 0.16));
+    let minDy = approx;
+    let minVal = Infinity;
+    for (let dy = Math.max(2, approx - searchR); dy <= Math.min(th - 3, approx + searchR); dy++) {
+      if (rowLum[dy] < minVal) {
+        minVal = rowLum[dy];
+        minDy = dy;
+      }
+    }
+    dividers.push(Math.round(minDy / scaleY));
+  }
+  dividers.push(tableBox.h);
+  return dividers;
+}
+
+function renderAsopCellCanvas(img: HTMLImageElement, box: Box): HTMLCanvasElement {
+  const targetWidth = Math.max(box.w * 3, 520);
+  const scaleFactor = Math.min(4.5, Math.max(2, targetWidth / Math.max(1, box.w)));
+  const innerW = Math.max(1, Math.round(box.w * scaleFactor));
+  const innerH = Math.max(1, Math.round(box.h * scaleFactor));
+
+  const rawCanvas = document.createElement('canvas');
+  rawCanvas.width = innerW;
+  rawCanvas.height = innerH;
+  const rawCtx = rawCanvas.getContext('2d')!;
+  rawCtx.imageSmoothingEnabled = true;
+  rawCtx.imageSmoothingQuality = 'high';
+  rawCtx.drawImage(img, box.x, box.y, box.w, box.h, 0, 0, innerW, innerH);
+
+  const imgData = rawCtx.getImageData(0, 0, innerW, innerH);
+  preprocessRegionPixels(imgData.data, innerW, innerH, 'orange-info');
+  rawCtx.putImageData(imgData, 0, 0);
+
+  // Add clean white padding around the cell so Tesseract doesn't clip edge characters
+  const pad = 16;
+  const padded = document.createElement('canvas');
+  padded.width = innerW + pad * 2;
+  padded.height = innerH + pad * 2;
+  const pCtx = padded.getContext('2d')!;
+  pCtx.fillStyle = '#ffffff';
+  pCtx.fillRect(0, 0, padded.width, padded.height);
+  pCtx.drawImage(rawCanvas, pad, pad);
+  return padded;
+}
+
+export function cleanAsopOcrName(raw: string): string {
+  let s = raw
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/[|_—–~`•·><{}[\]]+/g, ' ')
+    .replace(/^[^A-Za-z0-9]+/, '')
+    .replace(/[^A-Za-z0-9]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Strip isolated trailing 1-char OCR artifacts like "RSI Skylark I" or "RSI Ursa Nedivac J"
+  // while preserving legitimate ship suffixes like "V", "X", "A", "C", "M", "S", "R" only when preceded by Mk/F7/etc.
+  s = s.replace(/\s+[|!\\/:;,.\-_]+$/g, '').trim();
+  // Common Roman numeral OCR fixes
+  s = s
+    .replace(/\bMk\s*(11|ll|lI|Il)\b/gi, 'Mk II')
+    .replace(/\bMk\s*(1|l)\b/gi, 'Mk I')
+    .replace(/\bMk\s*IV\b/gi, 'Mk IV')
+    .replace(/\bMk\s*V\b/gi, 'Mk V');
+
+  return s.replace(/\s+/g, ' ').trim();
+}
+
+export function cleanAsopOcrFocus(raw: string): string {
+  return raw
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/[|_—–~`•·><{}[\]]+/g, ' ')
+    .replace(/\s+7\s+/g, ' / ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function similarityScore(a: string, b: string): number {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const maxLen = Math.max(a.length, b.length);
+  return Math.max(0, 1 - levenshtein(a, b) / maxLen);
+}
+
+const SPECIAL_VARIANT_KEYWORDS = [
+  'wikelo',
+  'pirate',
+  'executive',
+  'fortuna',
+  'best in show',
+  'bis',
+  'emerald',
+  'carbon',
+  'talon',
+  'heartseeker',
+  'wildfire',
+  'renegade',
+  'valiant',
+  'comet',
+  'master',
+  'collector',
+  'special',
+];
+
+/**
+ * Matches a single cleaned ASOP row (ship name + focus/role) against the Star Citizen Wiki
+ * vehicle catalog so OCR typos from glare/smudge (e.g. "PSI aataxy" + "Modular" -> "RSI Galaxy",
+ * "RSI Conate'lation Mk V Centaurus" -> "RSI Constellation Mk V Centaurus") snap cleanly to canonical names.
+ */
+export function matchAsopShipToCatalog(
+  rawName: string,
+  rawFocus: string,
+  catalog: WikiVehicleSummary[],
+): {
+  name: string;
+  role: string;
+  manufacturer: string;
+  shipUuid?: string;
+  matchedScore: number;
+} {
+  const cleanedName = cleanAsopOcrName(rawName);
+  const cleanedFocus = cleanAsopOcrFocus(rawFocus);
+
+  if (!cleanedName) {
+    return {
+      name: '',
+      role: cleanedFocus || 'Spaceship',
+      manufacturer: 'Unknown Manufacturer',
+      matchedScore: 0,
+    };
+  }
+
+  // Remove a dangling single-letter trailing OCR artifact when scoring (e.g. "RSI Ursa Nedivac J")
+  const normFull = normalizeShipMatchKey(cleanedName);
+  const normTrimmed = normFull.replace(/\s+[a-z0-9]$/, '').trim();
+  const strippedFull = normalizeShipMatchKey(stripManufacturerPrefix(cleanedName));
+  const strippedTrimmed = strippedFull.replace(/\s+[a-z0-9]$/, '').trim();
+  const focusNorm = normalizeShipMatchKey(cleanedFocus);
+
+  let best: WikiVehicleSummary | null = null;
+  let bestScore = 0;
+
+  for (const v of catalog) {
+    const vFull = normalizeShipMatchKey(v.displayName);
+    const vShort = normalizeShipMatchKey(v.name);
+    const vFocus = normalizeShipMatchKey(v.role);
+
+    const simFull = Math.max(
+      similarityScore(normFull, vFull),
+      normTrimmed.length >= 4 ? similarityScore(normTrimmed, vFull) : 0,
+    );
+    const simShort = Math.max(
+      strippedFull.length >= 3 ? similarityScore(strippedFull, vShort) : 0,
+      strippedTrimmed.length >= 3 ? similarityScore(strippedTrimmed, vShort) : 0,
+    );
+
+    // Token-level overlap bonus (catches multi-word ships like Constellation Mk V Centaurus)
+    const ocrTokens = normFull.split(' ').filter((t) => t.length >= 2);
+    const candTokens = vFull.split(' ').filter((t) => t.length >= 2);
+    let tokenSum = 0;
+    for (const ct of candTokens) {
+      let bestTok = 0;
+      for (const ot of ocrTokens) {
+        const ts = similarityScore(ot, ct);
+        if (ts > bestTok) bestTok = ts;
+      }
+      tokenSum += bestTok;
+    }
+    const tokenAvg = candTokens.length > 0 ? tokenSum / candTokens.length : 0;
+
+    // Focus/role agreement bonus
+    const focusSim = focusNorm.length >= 3 && vFocus.length >= 3 ? similarityScore(focusNorm, vFocus) : 0;
+    const focusBonus = focusSim >= 0.7 ? 0.14 : focusSim >= 0.5 ? 0.07 : 0;
+
+    // Penalize special edition variants (Wikelo, Executive, Collector, etc.) if OCR didn't contain that word
+    let variantPenalty = 0;
+    for (const kw of SPECIAL_VARIANT_KEYWORDS) {
+      if (vFull.includes(kw) && !normFull.includes(kw)) {
+        variantPenalty += 0.18;
+      }
+    }
+
+    // Small penalty if candidate has far more words than OCR text (avoid matching base "Ursa" to "Ursa Medivac" or vice versa)
+    const lenRatio =
+      Math.min(normFull.length, vFull.length) / Math.max(1, Math.max(normFull.length, vFull.length));
+    const lenPenalty = lenRatio < 0.65 ? (0.65 - lenRatio) * 0.35 : 0;
+
+    const score = Math.max(simFull, simShort * 0.96, tokenAvg * 0.92) + focusBonus - variantPenalty - lenPenalty;
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = v;
+    }
+  }
+
+  if (best && bestScore >= 0.64) {
+    return {
+      name: best.displayName,
+      role: best.role || cleanedFocus || 'Spaceship',
+      manufacturer: best.manufacturer || inferManufacturerFromName(best.displayName),
+      shipUuid: best.uuid,
+      matchedScore: bestScore,
+    };
+  }
+
+  // Fallback: return cleaned OCR text
+  const fallbackName = cleanedName.replace(/\s+[IJl|]$/, '').trim() || cleanedName;
+  return {
+    name: fallbackName,
+    role: cleanedFocus || 'Spaceship',
+    manufacturer: inferManufacturerFromName(fallbackName),
+    matchedScore: bestScore,
+  };
+}
+
+/**
+ * Local Tesseract.js OCR parser for Star Citizen ASOP "FLEET MANAGER" screenshots.
+ * Extracts one unique ship per table row and matches against the Star Citizen Wiki vehicle catalog.
+ */
+export async function parseAsopScreenshot(
+  imageDataUrl: string,
+  vehicleCatalog: WikiVehicleSummary[],
+  onProgress?: (progress: OcrProgress) => void,
+): Promise<AsopParseResult> {
+  onProgress?.({ stage: 'Detecting ASOP Fleet Manager table...', percent: 10 });
+  const img = await loadImageElement(imageDataUrl);
+
+  const maxScanW = 640;
+  const scale = Math.min(1, maxScanW / img.width);
+  const sw = Math.max(1, Math.round(img.width * scale));
+  const sh = Math.max(1, Math.round(img.height * scale));
+
+  const scanCanvas = document.createElement('canvas');
+  scanCanvas.width = sw;
+  scanCanvas.height = sh;
+  const sCtx = scanCanvas.getContext('2d')!;
+  sCtx.drawImage(img, 0, 0, sw, sh);
+  const { data } = sCtx.getImageData(0, 0, sw, sh);
+
+  const tableBox = detectAsopTableBoxFromRGBA(data, sw, sh, img.width, img.height);
+  const dividers = detectAsopRowDividers(data, sw, sh, img.width, img.height, tableBox);
+
+  // Preview includes slightly above the table so the "FLEET MANAGER" title bar is visible
+  const previewBox: Box = {
+    x: Math.max(0, tableBox.x - Math.round(tableBox.w * 0.03)),
+    y: Math.max(0, tableBox.y - Math.round(tableBox.h * 0.22)),
+    w: Math.min(img.width, Math.round(tableBox.w * 1.06)),
+    h: Math.min(img.height, Math.round(tableBox.h * 1.28)),
+  };
+  const previewCanvas = renderCroppedRegion(img, previewBox, 'preview');
+  const croppedPreviewUrl = previewCanvas.toDataURL('image/jpeg', 0.82);
+
+  onProgress?.({ stage: 'Starting local OCR engine...', percent: 22 });
+  const worker = await createWorker('eng');
+
+  try {
+    await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
+
+    const detected: AsopDetectedShip[] = [];
+    const rawLines: string[] = [];
+    let confSum = 0;
+    let confCount = 0;
+
+    const rowCount = dividers.length - 1;
+    for (let r = 0; r < rowCount; r++) {
+      const pct = Math.round(28 + ((r + 1) / Math.max(1, rowCount)) * 66);
+      onProgress?.({ stage: `Reading ship row ${r + 1} of ${rowCount}...`, percent: pct });
+
+      const rawTop = dividers[r];
+      const rawBot = dividers[r + 1];
+      const fullRowH = rawBot - rawTop;
+      if (fullRowH < 12) continue;
+
+      // Trim ~12% top/bottom so dark horizontal row separator lines never pollute OCR
+      const insetY = Math.max(3, Math.round(fullRowH * 0.12));
+      const ry = tableBox.y + rawTop + insetY;
+      const rh = Math.max(10, fullRowH - insetY * 2);
+
+      const nameBox: Box = {
+        x: tableBox.x + Math.round(tableBox.w * 0.008),
+        y: ry,
+        w: Math.round(tableBox.w * 0.215),
+        h: rh,
+      };
+      const focusBox: Box = {
+        x: tableBox.x + Math.round(tableBox.w * 0.52),
+        y: ry,
+        w: Math.round(tableBox.w * 0.18),
+        h: rh,
+      };
+
+      const nameCanvas = renderAsopCellCanvas(img, nameBox);
+      const focusCanvas = renderAsopCellCanvas(img, focusBox);
+
+      const [nameRes, focusRes] = [
+        await worker.recognize(nameCanvas),
+        await worker.recognize(focusCanvas),
+      ];
+
+      const rawName = (nameRes.data.text || '').replace(/\s+/g, ' ').trim();
+      const rawFocus = (focusRes.data.text || '').replace(/\s+/g, ' ').trim();
+      rawLines.push(`Row ${r + 1}: ${rawName} | ${rawFocus}`);
+
+      // Skip blank/empty rows (e.g. player has fewer than 5 ships on this page)
+      const alnumOnly = rawName.replace(/[^A-Za-z0-9]/g, '');
+      if (alnumOnly.length < 3) continue;
+
+      const matched = matchAsopShipToCatalog(rawName, rawFocus, vehicleCatalog);
+      if (!matched.name || matched.name.length < 2) continue;
+
+      // Deduplicate within the same screenshot
+      if (detected.some((s) => shipsMatchSameModel(s.name, matched.name))) continue;
+
+      const conf = Math.round(nameRes.data.confidence || 0);
+      confSum += conf;
+      confCount++;
+
+      detected.push({
+        id: `asop-${Date.now()}-${r}-${Math.random().toString(36).slice(2, 6)}`,
+        name: matched.name,
+        rawOcrName: rawName,
+        role: matched.role,
+        manufacturer: matched.manufacturer,
+        shipUuid: matched.shipUuid,
+        confidence: matched.matchedScore >= 0.64 ? Math.max(conf, 88) : conf,
+      });
+    }
+
+    onProgress?.({ stage: 'Done!', percent: 100 });
+    return {
+      ships: detected,
+      croppedPreviewUrl,
+      rawText: rawLines.join('\n'),
+      confidence: confCount > 0 ? Math.round(confSum / confCount) : 0,
+    };
+  } finally {
+    await worker.terminate();
+  }
+}
+
+/**
+ * Gemini Vision AI parser for Star Citizen ASOP "FLEET MANAGER" screenshots.
+ * Extracts every unique ship row cleanly even with heavy screen smudge, glare, or ultrawide framing.
+ */
+export async function parseAsopWithGeminiVision(
+  imageDataUrl: string,
+  apiKey: string,
+  vehicleCatalog: WikiVehicleSummary[],
+  onProgress?: (progress: OcrProgress) => void,
+): Promise<AsopParseResult> {
+  onProgress?.({ stage: 'Preparing ASOP screenshot for AI Vision...', percent: 20 });
+  const img = await loadImageElement(imageDataUrl);
+  const maxScanW = 640;
+  const scale = Math.min(1, maxScanW / img.width);
+  const sw = Math.max(1, Math.round(img.width * scale));
+  const sh = Math.max(1, Math.round(img.height * scale));
+  const scanCanvas = document.createElement('canvas');
+  scanCanvas.width = sw;
+  scanCanvas.height = sh;
+  const sCtx = scanCanvas.getContext('2d')!;
+  sCtx.drawImage(img, 0, 0, sw, sh);
+  const { data } = sCtx.getImageData(0, 0, sw, sh);
+  const tableBox = detectAsopTableBoxFromRGBA(data, sw, sh, img.width, img.height);
+  const previewBox: Box = {
+    x: Math.max(0, tableBox.x - Math.round(tableBox.w * 0.03)),
+    y: Math.max(0, tableBox.y - Math.round(tableBox.h * 0.22)),
+    w: Math.min(img.width, Math.round(tableBox.w * 1.06)),
+    h: Math.min(img.height, Math.round(tableBox.h * 1.28)),
+  };
+  const previewCanvas = renderCroppedRegion(img, previewBox, 'preview');
+  const croppedPreviewUrl = previewCanvas.toDataURL('image/jpeg', 0.85);
+
+  const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (!match) {
+    throw new Error('Could not encode screenshot for AI Vision.');
+  }
+  const mimeType = match[1];
+  const base64Data = match[2];
+
+  onProgress?.({ stage: 'Reading ASOP Fleet Manager with Gemini Vision...', percent: 55 });
+
+  const prompt = `Extract every vehicle/ship row visible in this Star Citizen "FLEET MANAGER" (ASOP terminal) screenshot as strict JSON.
+Return ONLY a JSON object with this exact shape:
+{
+  "ships": [
+    { "name": "exact full vehicle name from VEHICLE column (join wrapped lines with a space, e.g. RSI Constellation Mk V Centaurus)", "role": "value from FOCUS column, e.g. Medium Freight / Gun Ship" }
+  ]
+}
+Include every visible vehicle row in top-to-bottom order. Do not include column headers, buttons, or HUD overlays.`;
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [
+        {
+          parts: [
+            { text: prompt },
+            { inline_data: { mime_type: mimeType, data: base64Data } },
+          ],
+        },
+      ],
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: 'application/json',
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(
+      res.status === 400 || res.status === 403
+        ? 'Gemini API key was rejected — double-check your key in Google AI Studio.'
+        : `Gemini Vision request failed (${res.status}): ${errText.slice(0, 120)}`,
+    );
+  }
+
+  onProgress?.({ stage: 'Matching detected ships to Wiki catalog...', percent: 88 });
+  const json = await res.json();
+  const rawText: string = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  if (!rawText) {
+    throw new Error('Gemini Vision returned an empty response.');
+  }
+
+  const parsed = JSON.parse(rawText);
+  const rawShips: Array<{ name?: string; role?: string }> = Array.isArray(parsed.ships)
+    ? parsed.ships
+    : [];
+
+  const ships: AsopDetectedShip[] = [];
+  for (let i = 0; i < rawShips.length; i++) {
+    const entry = rawShips[i];
+    if (!entry || typeof entry.name !== 'string' || !entry.name.trim()) continue;
+    const rawName = entry.name.trim();
+    const rawRole = typeof entry.role === 'string' ? entry.role.trim() : '';
+
+    // Enrich with Wiki catalog UUID/manufacturer when an exact/strong match exists
+    const matched = matchAsopShipToCatalog(rawName, rawRole, vehicleCatalog);
+    const finalName = matched.matchedScore >= 0.85 ? matched.name : rawName;
+    if (ships.some((s) => shipsMatchSameModel(s.name, finalName))) continue;
+
+    ships.push({
+      id: `asop-ai-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+      name: finalName,
+      rawOcrName: rawName,
+      role: rawRole || matched.role || 'Spaceship',
+      manufacturer:
+        matched.matchedScore >= 0.85 ? matched.manufacturer : inferManufacturerFromName(finalName),
+      shipUuid: matched.matchedScore >= 0.85 ? matched.shipUuid : undefined,
+      confidence: 99,
+    });
+  }
+
+  onProgress?.({ stage: 'Done!', percent: 100 });
+  return {
+    ships,
+    croppedPreviewUrl,
+    rawText,
     confidence: 99,
   };
 }
