@@ -2,11 +2,14 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardPaste,
   CopyPlus,
   KeyRound,
   Layers,
   Loader2,
+  Palette,
   Plus,
   RefreshCw,
   Search,
@@ -58,16 +61,37 @@ interface ImportShipModalProps {
   stockCache: Record<string, ShipStockProfile>;
   onCacheStock: (profile: ShipStockProfile) => void;
   onSaveShip: (ship: TrackedShip) => void;
+  onSaveLoadoutsBulk?: (ships: TrackedShip[]) => void;
   onSaveShipsBulk?: (ships: TrackedShip[], skippedDuplicates: number) => void;
   onClose: () => void;
 }
 
-type ModalMode = 'choose' | 'scanning' | 'review' | 'asop-review';
+type ModalMode = 'choose' | 'scanning' | 'review' | 'batch-review' | 'asop-review';
 type StartTab = 'screenshot' | 'asop' | 'wiki';
 type DuplicateAction = 'overwrite' | 'new';
 
 interface AsopDraftRow extends AsopDetectedShip {
   included: boolean;
+}
+
+interface LoadoutBatchEntry {
+  id: string;
+  fileName: string;
+  included: boolean;
+  shipName: string;
+  nickname: string;
+  manufacturer: string;
+  role: string;
+  shipUuid?: string;
+  totalItems?: number;
+  replacementFee?: number;
+  cooldownTimer?: string;
+  screenshotPreview?: string;
+  items: LoadoutItem[];
+  matchedStock?: ShipStockProfile;
+  duplicateAction: DuplicateAction;
+  overwriteTargetId: string | null;
+  error?: string;
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -86,6 +110,7 @@ export function ImportShipModal({
   stockCache,
   onCacheStock,
   onSaveShip,
+  onSaveLoadoutsBulk,
   onSaveShipsBulk,
   onClose,
 }: ImportShipModalProps) {
@@ -96,10 +121,17 @@ export function ImportShipModal({
   const [progress, setProgress] = useState<OcrProgress>({ stage: '', percent: 0 });
   const [error, setError] = useState<string | null>(null);
 
+  // Batch insurance loadout import state
+  const [batchEntries, setBatchEntries] = useState<LoadoutBatchEntry[]>([]);
+  const [expandedBatchId, setExpandedBatchId] = useState<string | null>(null);
+  const [batchMatchingId, setBatchMatchingId] = useState<string | null>(null);
+  const batchMoreInputRef = useRef<HTMLInputElement>(null);
+
   // ASOP bulk import state
   const [asopRows, setAsopRows] = useState<AsopDraftRow[]>([]);
   const [asopPreviews, setAsopPreviews] = useState<string[]>([]);
   const [asopOverlapSkipped, setAsopOverlapSkipped] = useState(0);
+  const [asopUnmatchedSkipped, setAsopUnmatchedSkipped] = useState(0);
   const asopFileInputRef = useRef<HTMLInputElement>(null);
   const asopMoreInputRef = useRef<HTMLInputElement>(null);
 
@@ -164,85 +196,233 @@ export function ImportShipModal({
 
   const liveDiff = useMemo(() => compareLoadoutToStock(items, matchedStock), [items, matchedStock]);
 
-  const processImageFile = useCallback(
-    (file: File) => {
-      setError(null);
-      const reader = new FileReader();
-      reader.onload = async () => {
-        const dataUrl = reader.result as string;
-        setScanningKind('loadout');
-        setMode('scanning');
-        setProgress({ stage: 'Preparing screenshot...', percent: 5 });
-        try {
-          const useGemini = ocrEngine === 'gemini' && geminiKey.trim().length > 10;
-          const parsed = useGemini
-            ? await parseLoadoutWithGeminiVision(dataUrl, geminiKey, setProgress)
-            : await parseLoadoutScreenshot(dataUrl, setProgress);
+  const scanSingleLoadoutDataUrl = useCallback(
+    async (
+      dataUrl: string,
+      fileName: string,
+      workingStockCache: Record<string, ShipStockProfile>,
+      onStepProgress: (p: OcrProgress) => void,
+      forcedShip?: TrackedShip | null,
+    ): Promise<LoadoutBatchEntry> => {
+      const useGemini = ocrEngine === 'gemini' && geminiKey.trim().length > 10;
+      const parsed = useGemini
+        ? await parseLoadoutWithGeminiVision(dataUrl, geminiKey, onStepProgress)
+        : await parseLoadoutScreenshot(dataUrl, onStepProgress);
 
-          const detectedName = existingShip?.name || parsed.shipName;
-          setShipName(detectedName);
-          setRole(parsed.role || existingShip?.role || 'Spaceship');
-          setTotalItems(parsed.totalItems);
-          setReplacementFee(parsed.replacementFee != null ? String(parsed.replacementFee) : '');
-          setCooldownTimer(parsed.cooldownTimer);
-          setScreenshotPreview(parsed.croppedPreviewUrl);
-          let finalItems = parsed.items;
+      const detectedName = forcedShip?.name || parsed.shipName;
+      let finalItems = parsed.items;
 
-          setProgress({
-            stage: 'Fetching factory stock data from Star Citizen Wiki...',
-            percent: 96,
-          });
-          let stock: ShipStockProfile | null =
-            existingShip?.shipUuid && stockCache[existingShip.shipUuid]
-              ? stockCache[existingShip.shipUuid]
-              : null;
+      onStepProgress({
+        stage: 'Fetching factory stock data from Star Citizen Wiki...',
+        percent: 94,
+      });
 
-          if (!stock && detectedName && detectedName !== 'Unknown Ship') {
-            const cachedMatch = Object.values(stockCache).find(
-              (p) =>
-                p.name.toLowerCase() === detectedName.toLowerCase() ||
-                detectedName.toLowerCase().includes(p.name.toLowerCase()),
-            );
-            if (cachedMatch) {
-              stock = cachedMatch;
-            } else {
-              try {
-                stock = await findAndFetchVehicleStock(detectedName);
-                if (stock) onCacheStock(stock);
-              } catch {
-                // Non-fatal
-              }
-            }
-          }
+      let stock: ShipStockProfile | null =
+        forcedShip?.shipUuid && workingStockCache[forcedShip.shipUuid]
+          ? workingStockCache[forcedShip.shipUuid]
+          : null;
 
-          if (stock) {
-            setMatchedStock(stock);
-            setShipUuid(stock.uuid);
-            setManufacturer(stock.manufacturer);
-            if (!parsed.role || parsed.role === 'Spaceship') setRole(stock.role);
-            if (!useGemini) {
-              finalItems = refineOcrItemsWithStock(finalItems, stock.stockComponents);
-            }
-          }
-
+      if (!stock && detectedName && detectedName !== 'Unknown Ship') {
+        const cachedMatch = Object.values(workingStockCache).find(
+          (p) =>
+            shipsMatchSameModel(p.name, detectedName) ||
+            p.name.toLowerCase() === detectedName.toLowerCase(),
+        );
+        if (cachedMatch) {
+          stock = cachedMatch;
+        } else {
           try {
-            const scannedCats = Array.from(new Set(finalItems.map((it) => it.category)));
-            const catalog = await ensureCategoriesLoaded(scannedCats);
-            finalItems = normalizeLoadoutItems(finalItems, catalog, stock?.stockComponents);
+            stock = await findAndFetchVehicleStock(detectedName);
+            if (stock) {
+              workingStockCache[stock.uuid] = stock;
+              onCacheStock(stock);
+            }
           } catch {
-            // Non-fatal if offline
+            // Non-fatal
           }
+        }
+      }
 
-          setItems(finalItems);
+      if (stock && !useGemini) {
+        finalItems = refineOcrItemsWithStock(finalItems, stock.stockComponents);
+      }
+
+      try {
+        const scannedCats = Array.from(new Set(finalItems.map((it) => it.category)));
+        const catalog = await ensureCategoriesLoaded(scannedCats);
+        finalItems = normalizeLoadoutItems(finalItems, catalog, stock?.stockComponents);
+      } catch {
+        // Non-fatal if offline
+      }
+
+      const finalRole =
+        parsed.role && parsed.role !== 'Spaceship'
+          ? parsed.role
+          : forcedShip?.role || stock?.role || 'Spaceship';
+      const finalMfr =
+        stock?.manufacturer ||
+        forcedShip?.manufacturer ||
+        inferManufacturerFromName(detectedName);
+      const finalUuid = stock?.uuid || forcedShip?.shipUuid;
+
+      const matchedExisting = forcedShip
+        ? forcedShip
+        : allShips.find(
+            (s) =>
+              (finalUuid && s.shipUuid && s.shipUuid === finalUuid) ||
+              (detectedName.length >= 3 && shipsMatchSameModel(s.name, detectedName)),
+          ) || null;
+
+      return {
+        id: `batch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        fileName,
+        included: true,
+        shipName: detectedName,
+        nickname: forcedShip?.nickname || matchedExisting?.nickname || '',
+        manufacturer: finalMfr,
+        role: finalRole,
+        shipUuid: finalUuid,
+        totalItems: parsed.totalItems,
+        replacementFee: parsed.replacementFee,
+        cooldownTimer: parsed.cooldownTimer,
+        screenshotPreview: parsed.croppedPreviewUrl,
+        items: finalItems,
+        matchedStock: stock || undefined,
+        duplicateAction: 'overwrite',
+        overwriteTargetId: matchedExisting?.id || null,
+      };
+    },
+    [allShips, onCacheStock, ocrEngine, geminiKey],
+  );
+
+  const processLoadoutFiles = useCallback(
+    async (files: File[], appendToBatch = false) => {
+      const imageFiles = files.filter((f) => f.type.startsWith('image/'));
+      if (imageFiles.length === 0) return;
+
+      setError(null);
+      setScanningKind('loadout');
+      setMode('scanning');
+      setProgress({ stage: 'Preparing screenshots...', percent: 5 });
+
+      const workingStockCache: Record<string, ShipStockProfile> = { ...stockCache };
+
+      // Single-file scan (or rescanning one specific existingShip) opens the detailed single-ship review
+      if (!appendToBatch && (existingShip || imageFiles.length === 1)) {
+        try {
+          const file = imageFiles[0];
+          const dataUrl = await readFileAsDataUrl(file);
+          const entry = await scanSingleLoadoutDataUrl(
+            dataUrl,
+            file.name,
+            workingStockCache,
+            setProgress,
+            existingShip,
+          );
+
+          setShipName(entry.shipName);
+          setRole(entry.role);
+          setManufacturer(entry.manufacturer);
+          setShipUuid(entry.shipUuid);
+          setTotalItems(entry.totalItems);
+          setReplacementFee(entry.replacementFee != null ? String(entry.replacementFee) : '');
+          setCooldownTimer(entry.cooldownTimer);
+          setScreenshotPreview(entry.screenshotPreview);
+          setMatchedStock(entry.matchedStock);
+          setOverwriteTargetId(entry.overwriteTargetId);
+          setItems(entry.items);
           setMode('review');
         } catch (err) {
           setError(err instanceof Error ? err.message : 'Failed to scan screenshot.');
           setMode('choose');
         }
-      };
-      reader.readAsDataURL(file);
+        return;
+      }
+
+      // Multi-file batch scan (or appending to an existing batch / upgrading from single review)
+      const startingEntries: LoadoutBatchEntry[] = appendToBatch ? [...batchEntries] : [];
+      if (appendToBatch && mode === 'review' && startingEntries.length === 0 && shipName.trim()) {
+        const feeNum = replacementFee.trim()
+          ? parseInt(replacementFee.replace(/[^\d]/g, ''), 10)
+          : undefined;
+        startingEntries.push({
+          id: `batch-promoted-${Date.now()}`,
+          fileName: `${shipName.trim()}.png`,
+          included: true,
+          shipName: shipName.trim(),
+          nickname,
+          manufacturer: manufacturer || matchedStock?.manufacturer || inferManufacturerFromName(shipName),
+          role: role || matchedStock?.role || 'Spaceship',
+          shipUuid,
+          totalItems,
+          replacementFee: feeNum !== undefined && !Number.isNaN(feeNum) ? feeNum : undefined,
+          cooldownTimer,
+          screenshotPreview,
+          items,
+          matchedStock,
+          duplicateAction,
+          overwriteTargetId: effectiveOverwriteShip?.id || null,
+        });
+      }
+
+      for (let idx = 0; idx < imageFiles.length; idx++) {
+        const file = imageFiles[idx];
+        const prefix =
+          imageFiles.length > 1 ? `Screenshot ${idx + 1} of ${imageFiles.length}: ` : '';
+        try {
+          const dataUrl = await readFileAsDataUrl(file);
+          const entry = await scanSingleLoadoutDataUrl(
+            dataUrl,
+            file.name,
+            workingStockCache,
+            (p) =>
+              setProgress({
+                stage: `${prefix}${p.stage}`,
+                percent: Math.round(((idx + p.percent / 100) / imageFiles.length) * 100),
+              }),
+            null,
+          );
+          startingEntries.push(entry);
+        } catch (err) {
+          startingEntries.push({
+            id: `batch-err-${Date.now()}-${idx}`,
+            fileName: file.name,
+            included: false,
+            shipName: file.name.replace(/\.[^.]+$/, ''),
+            nickname: '',
+            manufacturer: 'Unknown Manufacturer',
+            role: 'Spaceship',
+            items: [],
+            duplicateAction: 'new',
+            overwriteTargetId: null,
+            error: err instanceof Error ? err.message : 'Failed to scan screenshot.',
+          });
+        }
+      }
+
+      setBatchEntries(startingEntries);
+      setMode('batch-review');
     },
-    [existingShip, stockCache, onCacheStock, ocrEngine, geminiKey],
+    [
+      existingShip,
+      stockCache,
+      scanSingleLoadoutDataUrl,
+      batchEntries,
+      mode,
+      shipName,
+      nickname,
+      manufacturer,
+      matchedStock,
+      role,
+      shipUuid,
+      totalItems,
+      replacementFee,
+      cooldownTimer,
+      screenshotPreview,
+      items,
+      duplicateAction,
+      effectiveOverwriteShip,
+    ],
   );
 
   const processAsopFiles = useCallback(
@@ -266,6 +446,7 @@ export function ImportShipModal({
       const startingRows: AsopDraftRow[] = appendToExisting ? [...asopRows] : [];
       const startingPreviews: string[] = appendToExisting ? [...asopPreviews] : [];
       let overlapCount = appendToExisting ? asopOverlapSkipped : 0;
+      let unmatchedCount = appendToExisting ? asopUnmatchedSkipped : 0;
 
       try {
         for (let idx = 0; idx < imageFiles.length; idx++) {
@@ -287,6 +468,8 @@ export function ImportShipModal({
                   percent: Math.round(((idx + p.percent / 100) / imageFiles.length) * 100),
                 }),
               );
+
+          unmatchedCount += result.skippedUnmatchedCount || 0;
 
           if (result.croppedPreviewUrl) {
             startingPreviews.push(result.croppedPreviewUrl);
@@ -312,21 +495,25 @@ export function ImportShipModal({
         setAsopRows(startingRows);
         setAsopPreviews(startingPreviews);
         setAsopOverlapSkipped(overlapCount);
+        setAsopUnmatchedSkipped(unmatchedCount);
         setMode('asop-review');
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to scan ASOP screenshot.');
         setMode(appendToExisting && asopRows.length > 0 ? 'asop-review' : 'choose');
       }
     },
-    [ocrEngine, geminiKey, asopRows, asopPreviews, asopOverlapSkipped],
+    [ocrEngine, geminiKey, asopRows, asopPreviews, asopOverlapSkipped, asopUnmatchedSkipped],
   );
 
   // Listen for Ctrl+V clipboard screenshot paste anywhere while modal is open
   useEffect(() => {
     const handlePaste = (e: ClipboardEvent) => {
-      const canPasteSingle = mode === 'choose' && startTab === 'screenshot';
+      const canPasteLoadout =
+        (mode === 'choose' && startTab === 'screenshot') ||
+        mode === 'batch-review' ||
+        (mode === 'review' && !existingShip);
       const canPasteAsop = (mode === 'choose' && startTab === 'asop') || mode === 'asop-review';
-      if (!canPasteSingle && !canPasteAsop) return;
+      if (!canPasteLoadout && !canPasteAsop) return;
 
       const clipItems = e.clipboardData?.items;
       if (!clipItems) return;
@@ -343,12 +530,12 @@ export function ImportShipModal({
       if (canPasteAsop) {
         void processAsopFiles(pastedImages, mode === 'asop-review');
       } else {
-        processImageFile(pastedImages[0]);
+        void processLoadoutFiles(pastedImages, mode === 'batch-review' || mode === 'review');
       }
     };
     window.addEventListener('paste', handlePaste);
     return () => window.removeEventListener('paste', handlePaste);
-  }, [mode, startTab, processImageFile, processAsopFiles]);
+  }, [mode, startTab, existingShip, processLoadoutFiles, processAsopFiles]);
 
   // Debounced Wiki search
   useEffect(() => {
@@ -591,6 +778,162 @@ export function ImportShipModal({
     }
   };
 
+  // Batch insurance loadout review helpers
+  const batchEntriesWithMeta = useMemo(() => {
+    return batchEntries.map((entry) => {
+      const matchingExisting = allShips.filter((s) => {
+        if (entry.shipUuid && s.shipUuid && entry.shipUuid === s.shipUuid) return true;
+        if (entry.shipName.trim().length >= 3 && shipsMatchSameModel(s.name, entry.shipName)) {
+          return true;
+        }
+        return false;
+      });
+      const overwriteTarget =
+        matchingExisting.find((s) => s.id === entry.overwriteTargetId) ||
+        matchingExisting[0] ||
+        null;
+      const diff = compareLoadoutToStock(entry.items, entry.matchedStock);
+      const upgradedCount = diff.diffs.filter(
+        (d) =>
+          d.item.category !== 'Livery' &&
+          (d.status === 'upgraded' || d.status === 'partial' || d.status === 'added'),
+      ).length;
+      const willUpdate = Boolean(
+        matchingExisting.length > 0 && entry.duplicateAction === 'overwrite' && overwriteTarget,
+      );
+      return {
+        entry,
+        matchingExisting,
+        overwriteTarget,
+        diff,
+        upgradedCount,
+        willUpdate,
+      };
+    });
+  }, [batchEntries, allShips]);
+
+  const batchSelectedSummary = useMemo(() => {
+    let total = 0;
+    let updates = 0;
+    let added = 0;
+    for (const m of batchEntriesWithMeta) {
+      if (!m.entry.included || m.entry.error || !m.entry.shipName.trim()) continue;
+      total++;
+      if (m.willUpdate) updates++;
+      else added++;
+    }
+    return { total, updates, added };
+  }, [batchEntriesWithMeta]);
+
+  const updateBatchEntry = (id: string, patch: Partial<LoadoutBatchEntry>) => {
+    setBatchEntries((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)));
+  };
+
+  const deleteBatchEntry = (id: string) => {
+    setBatchEntries((prev) => prev.filter((e) => e.id !== id));
+    if (expandedBatchId === id) setExpandedBatchId(null);
+  };
+
+  const updateBatchItem = (entryId: string, itemId: string, patch: Partial<LoadoutItem>) => {
+    setBatchEntries((prev) =>
+      prev.map((e) =>
+        e.id === entryId
+          ? { ...e, items: e.items.map((it) => (it.id === itemId ? { ...it, ...patch } : it)) }
+          : e,
+      ),
+    );
+  };
+
+  const deleteBatchItem = (entryId: string, itemId: string) => {
+    setBatchEntries((prev) =>
+      prev.map((e) =>
+        e.id === entryId ? { ...e, items: e.items.filter((it) => it.id !== itemId) } : e,
+      ),
+    );
+  };
+
+  const handleMatchStockForBatchEntry = async (entry: LoadoutBatchEntry) => {
+    if (!entry.shipName.trim()) return;
+    setBatchMatchingId(entry.id);
+    setError(null);
+    try {
+      const stock = await findAndFetchVehicleStock(entry.shipName.trim());
+      if (!stock) {
+        setError(`Could not find "${entry.shipName}" on Star Citizen Wiki.`);
+      } else {
+        onCacheStock(stock);
+        updateBatchEntry(entry.id, {
+          matchedStock: stock,
+          shipUuid: stock.uuid,
+          manufacturer: stock.manufacturer,
+          role: !entry.role || entry.role === 'Spaceship' ? stock.role : entry.role,
+        });
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Wiki lookup failed.');
+    } finally {
+      setBatchMatchingId(null);
+    }
+  };
+
+  const handleSaveBatchLoadouts = () => {
+    const now = new Date().toISOString();
+    const workingFleet = [...allShips];
+    const savedShips: TrackedShip[] = [];
+
+    for (let idx = 0; idx < batchEntriesWithMeta.length; idx++) {
+      const { entry, overwriteTarget, willUpdate } = batchEntriesWithMeta[idx];
+      if (!entry.included || entry.error || !entry.shipName.trim()) continue;
+
+      const cleanItems = entry.items.filter((it) => it.name.trim().length > 0);
+      const targetBase = willUpdate ? overwriteTarget : null;
+      const finalName = entry.shipName.trim();
+      const finalId = targetBase
+        ? targetBase.id
+        : `ship-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+      const finalSlug =
+        targetBase?.slug || generateUniqueSlug(finalName, workingFleet, targetBase?.id);
+      const preservedNotes = targetBase?.notes?.startsWith('Imported from ASOP')
+        ? undefined
+        : targetBase?.notes;
+
+      const saved: TrackedShip = {
+        id: finalId,
+        slug: finalSlug,
+        shipUuid: entry.shipUuid,
+        name: finalName,
+        nickname: entry.nickname.trim() || targetBase?.nickname || undefined,
+        manufacturer:
+          entry.manufacturer.trim() ||
+          entry.matchedStock?.manufacturer ||
+          inferManufacturerFromName(finalName),
+        role: entry.role.trim() || entry.matchedStock?.role || 'Spaceship',
+        totalItems: entry.totalItems ?? cleanItems.reduce((sum, it) => sum + it.quantity, 0),
+        replacementFee: entry.replacementFee,
+        cooldownTimer: entry.cooldownTimer,
+        savedAt: targetBase?.savedAt || now,
+        updatedAt: now,
+        loadoutUpdated: true,
+        screenshotDataUrl: entry.screenshotPreview,
+        notes: preservedNotes,
+        items: cleanItems,
+      };
+
+      savedShips.push(saved);
+      const existingIdx = workingFleet.findIndex((s) => s.id === saved.id);
+      if (existingIdx >= 0) workingFleet[existingIdx] = saved;
+      else workingFleet.push(saved);
+    }
+
+    if (onSaveLoadoutsBulk) {
+      onSaveLoadoutsBulk(savedShips);
+    } else if (savedShips.length > 0) {
+      for (const s of savedShips) onSaveShip(s);
+    } else {
+      onClose();
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs dark:bg-black/75">
       <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl dark:border dark:border-slate-800 dark:bg-slate-900">
@@ -600,16 +943,20 @@ export function ImportShipModal({
             <h2 className="text-xl font-bold text-slate-900 dark:text-white">
               {existingShip
                 ? `Update ${existingShip.name}`
-                : mode === 'asop-review' || startTab === 'asop'
-                  ? 'Import Ships from ASOP Fleet Manager'
-                  : 'Add Ship to Hangar'}
+                : mode === 'batch-review'
+                  ? `Review ${batchEntries.length} Scanned Loadout ${batchEntries.length === 1 ? 'Screenshot' : 'Screenshots'}`
+                  : mode === 'asop-review' || startTab === 'asop'
+                    ? 'Import Ships from ASOP Fleet Manager'
+                    : 'Add Ships to Hangar'}
             </h2>
             <p className="text-sm text-slate-500 dark:text-slate-400">
               {mode === 'review'
                 ? 'Review detected items — upgrades are highlighted automatically against Wiki stock.'
-                : mode === 'asop-review'
-                  ? 'New ships will be added as Not Updated until you scan their insurance loadout. Duplicates are skipped automatically.'
-                  : 'Scan an insurance Loadout Estimate, bulk-import from ASOP Fleet Manager screenshots, or pick from the Wiki.'}
+                : mode === 'batch-review'
+                  ? 'Existing ships (including Not Updated ASOP ships) update automatically; click any ship to inspect or edit components.'
+                  : mode === 'asop-review'
+                    ? 'Only verified Star Citizen ships are imported (as Not Updated). Duplicates and unreadable OCR lines are skipped.'
+                    : 'Drop one or many insurance Loadout Estimate screenshots, bulk-import from ASOP Fleet Manager, or pick from the Wiki.'}
             </p>
           </div>
           <button
@@ -767,9 +1114,11 @@ export function ImportShipModal({
                       onDrop={(e) => {
                         e.preventDefault();
                         setDragActive(false);
-                        const file = e.dataTransfer.files?.[0];
-                        if (file && file.type.startsWith('image/')) {
-                          processImageFile(file);
+                        const dropped = Array.from(e.dataTransfer.files || []).filter((f) =>
+                          f.type.startsWith('image/'),
+                        );
+                        if (dropped.length > 0) {
+                          void processLoadoutFiles(dropped, false);
                         }
                       }}
                       onClick={() => fileInputRef.current?.click()}
@@ -783,10 +1132,11 @@ export function ImportShipModal({
                         ref={fileInputRef}
                         type="file"
                         accept="image/*"
+                        multiple={!existingShip}
                         className="hidden"
                         onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) processImageFile(file);
+                          const picked = Array.from(e.target.files || []);
+                          if (picked.length > 0) void processLoadoutFiles(picked, false);
                           e.target.value = '';
                         }}
                       />
@@ -794,14 +1144,30 @@ export function ImportShipModal({
                         <Upload className="h-8 w-8" />
                       </div>
                       <h3 className="text-xl font-bold text-slate-900 dark:text-white">
-                        Drop your Loadout Estimate screenshot here
+                        {existingShip
+                          ? `Drop your ${existingShip.name} Loadout Estimate screenshot here`
+                          : 'Drop one or more Loadout Estimate screenshots here'}
                       </h3>
-                      <p className="mt-2 max-w-lg text-base text-slate-500 dark:text-slate-400">
-                        Click to browse your screenshots folder, drag and drop an image, or press{' '}
-                        <kbd className="rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-sm font-semibold text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
-                          Ctrl + V
-                        </kbd>{' '}
-                        to paste directly from your clipboard.
+                      <p className="mt-2 max-w-xl text-base text-slate-500 dark:text-slate-400">
+                        {existingShip ? (
+                          <>
+                            Click to browse your screenshots folder, drag and drop an image, or press{' '}
+                            <kbd className="rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-sm font-semibold text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
+                              Ctrl + V
+                            </kbd>{' '}
+                            to paste from your clipboard.
+                          </>
+                        ) : (
+                          <>
+                            Select or drop as many ship Loadout Estimate screenshots at once as you
+                            like, or press{' '}
+                            <kbd className="rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-sm font-semibold text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
+                              Ctrl + V
+                            </kbd>
+                            . Matching ships in your hangar (including <strong>Not Updated</strong>{' '}
+                            ASOP ships) update automatically.
+                          </>
+                        )}
                       </p>
                       <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-sm text-slate-500 dark:text-slate-400">
                         <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 border border-slate-200 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300">
@@ -812,7 +1178,9 @@ export function ImportShipModal({
                         </span>
                         <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 border border-slate-200 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300">
                           <Sparkles className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                          Auto-compares vs Star Citizen Wiki stock
+                          {existingShip
+                            ? 'Auto-compares vs Star Citizen Wiki stock'
+                            : 'Multi-ship batch upload & Wiki stock matching'}
                         </span>
                       </div>
                     </div>
@@ -1050,6 +1418,12 @@ export function ImportShipModal({
                         {asopOverlapSkipped === 1 ? 'row' : 'rows'} merged
                       </span>
                     )}
+                    {asopUnmatchedSkipped > 0 && (
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                        · {asopUnmatchedSkipped} unmatched OCR{' '}
+                        {asopUnmatchedSkipped === 1 ? 'line' : 'lines'} skipped
+                      </span>
+                    )}
                   </div>
 
                   <button
@@ -1139,6 +1513,330 @@ export function ImportShipModal({
             </div>
           )}
 
+          {mode === 'batch-review' && (
+            <div className="space-y-5">
+              {/* Top Summary + Add More Screenshots Bar */}
+              <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-slate-50/80 p-4 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-slate-800/50">
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 font-semibold text-amber-900 dark:bg-amber-500/15 dark:text-amber-300">
+                    {batchSelectedSummary.total}{' '}
+                    {batchSelectedSummary.total === 1 ? 'ship' : 'ships'} ready to load
+                  </span>
+                  {batchSelectedSummary.updates > 0 && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 font-medium text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
+                      {batchSelectedSummary.updates} updating existing
+                    </span>
+                  )}
+                  {batchSelectedSummary.added > 0 && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-200/80 px-3 py-1 font-medium text-slate-700 dark:bg-slate-700 dark:text-slate-200">
+                      {batchSelectedSummary.added} new
+                    </span>
+                  )}
+                </div>
+
+                <div>
+                  <input
+                    ref={batchMoreInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      const picked = Array.from(e.target.files || []);
+                      if (picked.length > 0) void processLoadoutFiles(picked, true);
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => batchMoreInputRef.current?.click()}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDragActive(true);
+                    }}
+                    onDragLeave={() => setDragActive(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setDragActive(false);
+                      const dropped = Array.from(e.dataTransfer.files || []).filter((f) =>
+                        f.type.startsWith('image/'),
+                      );
+                      if (dropped.length > 0) void processLoadoutFiles(dropped, true);
+                    }}
+                    className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition hover:border-amber-400 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-amber-500/60 cursor-pointer"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                    Add More Loadout Screenshots (or Ctrl + V)
+                  </button>
+                </div>
+              </div>
+
+              {/* Scanned Loadout Cards */}
+              <div className="space-y-3">
+                {batchEntriesWithMeta.map(
+                  ({ entry, matchingExisting, overwriteTarget, diff, upgradedCount, willUpdate }) => {
+                    const isExpanded = expandedBatchId === entry.id;
+                    const hasLivery = diff.liveries.length > 0;
+
+                    return (
+                      <div
+                        key={entry.id}
+                        className={`overflow-hidden rounded-2xl border transition ${
+                          entry.error
+                            ? 'border-rose-200 bg-rose-50/40 dark:border-rose-500/30 dark:bg-rose-500/5'
+                            : entry.included
+                              ? 'border-slate-200 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900'
+                              : 'border-slate-200/70 bg-slate-50/60 opacity-60 dark:border-slate-800 dark:bg-slate-900/40'
+                        }`}
+                      >
+                        <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-start">
+                          {/* Checkbox + Thumbnail */}
+                          <div className="flex items-start gap-3 shrink-0">
+                            <input
+                              type="checkbox"
+                              checked={entry.included && !entry.error}
+                              disabled={Boolean(entry.error)}
+                              onChange={(e) =>
+                                updateBatchEntry(entry.id, { included: e.target.checked })
+                              }
+                              className="mt-1.5 h-4 w-4 rounded border-slate-300 text-amber-600 focus:ring-amber-500 dark:border-slate-700 dark:bg-slate-800"
+                            />
+                            {entry.screenshotPreview && (
+                              <div className="h-20 w-28 overflow-hidden rounded-xl border border-slate-200 bg-slate-950 p-1 dark:border-slate-700">
+                                <img
+                                  src={entry.screenshotPreview}
+                                  alt={entry.shipName}
+                                  className="h-full w-full rounded-lg object-contain"
+                                />
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Main Info */}
+                          <div className="min-w-0 flex-1 space-y-2.5">
+                            {entry.error ? (
+                              <div className="text-sm text-rose-700 dark:text-rose-300">
+                                <span className="font-semibold">{entry.fileName}:</span>{' '}
+                                {entry.error}
+                              </div>
+                            ) : (
+                              <>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <input
+                                    type="text"
+                                    value={entry.shipName}
+                                    onChange={(e) =>
+                                      updateBatchEntry(entry.id, {
+                                        shipName: e.target.value,
+                                        shipUuid: undefined,
+                                        matchedStock: undefined,
+                                      })
+                                    }
+                                    placeholder="Ship name"
+                                    className="min-w-[200px] flex-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-base font-bold text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                                  />
+
+                                  {!entry.matchedStock && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleMatchStockForBatchEntry(entry)}
+                                      disabled={batchMatchingId === entry.id}
+                                      className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
+                                    >
+                                      {batchMatchingId === entry.id ? (
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                      ) : (
+                                        'Match Wiki'
+                                      )}
+                                    </button>
+                                  )}
+
+                                  {matchingExisting.length > 0 ? (
+                                    <div className="inline-flex rounded-xl bg-slate-100 p-0.5 text-xs font-semibold dark:bg-slate-800">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateBatchEntry(entry.id, {
+                                            duplicateAction: 'overwrite',
+                                          })
+                                        }
+                                        className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${
+                                          entry.duplicateAction === 'overwrite'
+                                            ? 'bg-emerald-600 text-white'
+                                            : 'text-slate-600 dark:text-slate-300'
+                                        }`}
+                                      >
+                                        {overwriteTarget?.loadoutUpdated === false
+                                          ? 'Update Not Updated'
+                                          : 'Overwrite Existing'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateBatchEntry(entry.id, { duplicateAction: 'new' })
+                                        }
+                                        className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${
+                                          entry.duplicateAction === 'new'
+                                            ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-slate-950'
+                                            : 'text-slate-600 dark:text-slate-300'
+                                        }`}
+                                      >
+                                        Save as New
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900 dark:bg-amber-500/15 dark:text-amber-300">
+                                      New Ship
+                                    </span>
+                                  )}
+                                </div>
+
+                                {/* Stats & Status Pills */}
+                                <div className="flex flex-wrap items-center gap-2 text-xs">
+                                  {entry.matchedStock ? (
+                                    <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
+                                      <CheckCircle2 className="h-3.5 w-3.5" />
+                                      Wiki matched
+                                    </span>
+                                  ) : (
+                                    <span className="text-amber-700 dark:text-amber-400">
+                                      No Wiki baseline
+                                    </span>
+                                  )}
+                                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                                  <span className="font-semibold text-amber-800 dark:text-amber-300">
+                                    {upgradedCount} upgraded
+                                  </span>
+                                  <span className="text-slate-500 dark:text-slate-400">
+                                    {diff.stockCount} stock
+                                  </span>
+                                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                                  {hasLivery ? (
+                                    <span className="inline-flex items-center gap-1 font-semibold text-violet-700 dark:text-violet-300">
+                                      <Palette className="h-3 w-3" />
+                                      {diff.liveries.map((l) => l.name).join(', ')}
+                                    </span>
+                                  ) : (
+                                    <span className="text-slate-500 dark:text-slate-400">
+                                      No livery
+                                    </span>
+                                  )}
+                                  {entry.replacementFee != null && (
+                                    <>
+                                      <span className="text-slate-300 dark:text-slate-700">·</span>
+                                      <span className="text-slate-600 dark:text-slate-300">
+                                        {entry.replacementFee.toLocaleString()} aUEC
+                                      </span>
+                                    </>
+                                  )}
+                                  {willUpdate && overwriteTarget && (
+                                    <>
+                                      <span className="text-slate-300 dark:text-slate-700">·</span>
+                                      <span className="text-emerald-700 dark:text-emerald-400">
+                                        Updating “{overwriteTarget.name}”
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              </>
+                            )}
+                          </div>
+
+                          {/* Right Actions */}
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {!entry.error && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedBatchId((prev) =>
+                                    prev === entry.id ? null : entry.id,
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                              >
+                                <span>Items ({entry.items.length})</span>
+                                {isExpanded ? (
+                                  <ChevronUp className="h-3.5 w-3.5" />
+                                ) : (
+                                  <ChevronDown className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => deleteBatchEntry(entry.id)}
+                              className="rounded-xl p-2 text-slate-400 hover:bg-slate-100 hover:text-rose-600 dark:hover:bg-slate-800 dark:hover:text-rose-400 cursor-pointer"
+                              title="Remove from batch"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Collapsible Component Editor */}
+                        {isExpanded && !entry.error && (
+                          <div className="border-t border-slate-100 bg-slate-50/70 px-4 py-3 space-y-2 dark:border-slate-800 dark:bg-slate-950/40">
+                            <div className="max-h-60 space-y-1.5 overflow-y-auto pr-1">
+                              {entry.items.map((item) => (
+                                <div
+                                  key={item.id}
+                                  className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-2 sm:flex-nowrap dark:border-slate-800 dark:bg-slate-900"
+                                >
+                                  <input
+                                    type="text"
+                                    value={item.name}
+                                    onChange={(e) =>
+                                      updateBatchItem(entry.id, item.id, { name: e.target.value })
+                                    }
+                                    className="min-w-[150px] flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                                  />
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={99}
+                                    value={item.quantity}
+                                    onChange={(e) =>
+                                      updateBatchItem(entry.id, item.id, {
+                                        quantity: Math.max(1, parseInt(e.target.value, 10) || 1),
+                                      })
+                                    }
+                                    className="w-14 rounded-lg border border-slate-200 bg-white px-2 py-1 text-center text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                                  />
+                                  <select
+                                    value={item.category}
+                                    onChange={(e) =>
+                                      updateBatchItem(entry.id, item.id, {
+                                        category: e.target.value as ComponentCategory,
+                                      })
+                                    }
+                                    className="w-36 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                                  >
+                                    {ALL_CATEGORIES.map((cat) => (
+                                      <option key={cat} value={cat}>
+                                        {cat}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <button
+                                    type="button"
+                                    onClick={() => deleteBatchItem(entry.id, item.id)}
+                                    className="rounded-lg p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  },
+                )}
+              </div>
+            </div>
+          )}
+
           {mode === 'review' && (
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
               {/* Left side: Screenshot Reference */}
@@ -1160,6 +1858,30 @@ export function ImportShipModal({
                   >
                     Scan a different image
                   </button>
+                  {!existingShip && (
+                    <>
+                      <input
+                        ref={batchMoreInputRef}
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        className="hidden"
+                        onChange={(e) => {
+                          const picked = Array.from(e.target.files || []);
+                          if (picked.length > 0) void processLoadoutFiles(picked, true);
+                          e.target.value = '';
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => batchMoreInputRef.current?.click()}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-amber-300 bg-amber-50/50 py-2.5 text-sm font-semibold text-amber-900 hover:bg-amber-50 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300 cursor-pointer"
+                      >
+                        <Upload className="h-4 w-4" />
+                        Add more screenshots to batch
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
 
@@ -1441,6 +2163,26 @@ export function ImportShipModal({
         </div>
 
         {/* Modal Footer */}
+        {mode === 'batch-review' && (
+          <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/70 px-6 py-4 sm:px-8 dark:border-slate-800 dark:bg-slate-900/90">
+            <button
+              onClick={onClose}
+              className="rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-base font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={handleSaveBatchLoadouts}
+              disabled={batchSelectedSummary.total === 0}
+              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-6 py-2.5 text-base font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:opacity-50 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+            >
+              <Check className="h-5 w-5" />
+              Save All {batchSelectedSummary.total}{' '}
+              {batchSelectedSummary.total === 1 ? 'Ship' : 'Ships'} to Hangar
+            </button>
+          </div>
+        )}
+
         {mode === 'asop-review' && (
           <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/70 px-6 py-4 sm:px-8 dark:border-slate-800 dark:bg-slate-900/90">
             <button

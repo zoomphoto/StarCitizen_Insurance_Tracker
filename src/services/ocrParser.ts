@@ -1203,6 +1203,8 @@ function renderAsopCellCanvas(img: HTMLImageElement, box: Box): HTMLCanvasElemen
 export function cleanAsopOcrName(raw: string): string {
   let s = raw
     .replace(/[\r\n]+/g, ' ')
+    .replace(/([A-Za-z])!/g, '$1I')
+    .replace(/!([A-Za-z])/g, 'I$1')
     .replace(/[|_—–~`•·><{}[\]]+/g, ' ')
     .replace(/^[^A-Za-z0-9]+/, '')
     .replace(/[^A-Za-z0-9]+$/, '')
@@ -1210,7 +1212,6 @@ export function cleanAsopOcrName(raw: string): string {
     .trim();
 
   // Strip isolated trailing 1-char OCR artifacts like "RSI Skylark I" or "RSI Ursa Nedivac J"
-  // while preserving legitimate ship suffixes like "V", "X", "A", "C", "M", "S", "R" only when preceded by Mk/F7/etc.
   s = s.replace(/\s+[|!\\/:;,.\-_]+$/g, '').trim();
   // Common Roman numeral OCR fixes
   s = s
@@ -1268,21 +1269,25 @@ export function matchAsopShipToCatalog(
   rawFocus: string,
   catalog: WikiVehicleSummary[],
 ): {
+  matched: boolean;
   name: string;
   role: string;
   manufacturer: string;
   shipUuid?: string;
   matchedScore: number;
+  nameScore: number;
 } {
   const cleanedName = cleanAsopOcrName(rawName);
   const cleanedFocus = cleanAsopOcrFocus(rawFocus);
 
   if (!cleanedName) {
     return {
+      matched: false,
       name: '',
       role: cleanedFocus || 'Spaceship',
       manufacturer: 'Unknown Manufacturer',
       matchedScore: 0,
+      nameScore: 0,
     };
   }
 
@@ -1293,8 +1298,22 @@ export function matchAsopShipToCatalog(
   const strippedTrimmed = strippedFull.replace(/\s+[a-z0-9]$/, '').trim();
   const focusNorm = normalizeShipMatchKey(cleanedFocus);
 
+  // Reject pure noise with fewer than 3 letters
+  if (normFull.replace(/[^a-z]/g, '').length < 3) {
+    return {
+      matched: false,
+      name: '',
+      role: cleanedFocus || 'Spaceship',
+      manufacturer: 'Unknown Manufacturer',
+      matchedScore: 0,
+      nameScore: 0,
+    };
+  }
+
   let best: WikiVehicleSummary | null = null;
   let bestScore = 0;
+  let bestNameScore = 0;
+  let bestFocusSim = 0;
 
   for (const v of catalog) {
     const vFull = normalizeShipMatchKey(v.displayName);
@@ -1310,22 +1329,38 @@ export function matchAsopShipToCatalog(
       strippedTrimmed.length >= 3 ? similarityScore(strippedTrimmed, vShort) : 0,
     );
 
-    // Token-level overlap bonus (catches multi-word ships like Constellation Mk V Centaurus)
+    // Token-level overlap (catches multi-word ships like Constellation Mk V Centaurus)
+    // Require reasonable bidirectional coverage so garbage with 1 lucky 2-letter token doesn't score high
     const ocrTokens = normFull.split(' ').filter((t) => t.length >= 2);
     const candTokens = vFull.split(' ').filter((t) => t.length >= 2);
-    let tokenSum = 0;
+    let candCov = 0;
     for (const ct of candTokens) {
       let bestTok = 0;
       for (const ot of ocrTokens) {
         const ts = similarityScore(ot, ct);
         if (ts > bestTok) bestTok = ts;
       }
-      tokenSum += bestTok;
+      candCov += bestTok;
     }
-    const tokenAvg = candTokens.length > 0 ? tokenSum / candTokens.length : 0;
+    const candAvg = candTokens.length > 0 ? candCov / candTokens.length : 0;
+
+    let ocrCov = 0;
+    for (const ot of ocrTokens) {
+      let bestTok = 0;
+      for (const ct of candTokens) {
+        const ts = similarityScore(ot, ct);
+        if (ts > bestTok) bestTok = ts;
+      }
+      ocrCov += bestTok;
+    }
+    const ocrAvg = ocrTokens.length > 0 ? ocrCov / ocrTokens.length : 0;
+    const tokenScore = (candAvg + ocrAvg) / 2;
+
+    const baseNameScore = Math.max(simFull, simShort * 0.96, tokenScore * 0.94);
 
     // Focus/role agreement bonus
-    const focusSim = focusNorm.length >= 3 && vFocus.length >= 3 ? similarityScore(focusNorm, vFocus) : 0;
+    const focusSim =
+      focusNorm.length >= 3 && vFocus.length >= 3 ? similarityScore(focusNorm, vFocus) : 0;
     const focusBonus = focusSim >= 0.7 ? 0.14 : focusSim >= 0.5 ? 0.07 : 0;
 
     // Penalize special edition variants (Wikelo, Executive, Collector, etc.) if OCR didn't contain that word
@@ -1336,36 +1371,47 @@ export function matchAsopShipToCatalog(
       }
     }
 
-    // Small penalty if candidate has far more words than OCR text (avoid matching base "Ursa" to "Ursa Medivac" or vice versa)
+    // Penalize large length mismatches (avoid matching short noise to long ship names or base vs variant)
     const lenRatio =
       Math.min(normFull.length, vFull.length) / Math.max(1, Math.max(normFull.length, vFull.length));
-    const lenPenalty = lenRatio < 0.65 ? (0.65 - lenRatio) * 0.35 : 0;
+    const lenPenalty = lenRatio < 0.65 ? (0.65 - lenRatio) * 0.45 : 0;
 
-    const score = Math.max(simFull, simShort * 0.96, tokenAvg * 0.92) + focusBonus - variantPenalty - lenPenalty;
+    const score = baseNameScore + focusBonus - variantPenalty - lenPenalty;
 
     if (score > bestScore) {
       bestScore = score;
+      bestNameScore = baseNameScore;
+      bestFocusSim = focusSim;
       best = v;
     }
   }
 
-  if (best && bestScore >= 0.64) {
+  // Require a genuine ship match:
+  // Either strong name similarity on its own (>= 0.68), OR solid name similarity (>= 0.55) corroborated by Focus/Role match (>= 0.65)
+  const isStrongMatch =
+    best !== null &&
+    bestScore >= 0.66 &&
+    (bestNameScore >= 0.66 || (bestNameScore >= 0.55 && bestFocusSim >= 0.65));
+
+  if (isStrongMatch && best) {
     return {
+      matched: true,
       name: best.displayName,
       role: best.role || cleanedFocus || 'Spaceship',
       manufacturer: best.manufacturer || inferManufacturerFromName(best.displayName),
       shipUuid: best.uuid,
       matchedScore: bestScore,
+      nameScore: bestNameScore,
     };
   }
 
-  // Fallback: return cleaned OCR text
-  const fallbackName = cleanedName.replace(/\s+[IJl|]$/, '').trim() || cleanedName;
   return {
-    name: fallbackName,
+    matched: false,
+    name: '',
     role: cleanedFocus || 'Spaceship',
-    manufacturer: inferManufacturerFromName(fallbackName),
+    manufacturer: 'Unknown Manufacturer',
     matchedScore: bestScore,
+    nameScore: bestNameScore,
   };
 }
 
@@ -1416,6 +1462,7 @@ export async function parseAsopScreenshot(
     const rawLines: string[] = [];
     let confSum = 0;
     let confCount = 0;
+    let skippedUnmatchedCount = 0;
 
     const rowCount = dividers.length - 1;
     for (let r = 0; r < rowCount; r++) {
@@ -1461,25 +1508,57 @@ export async function parseAsopScreenshot(
       const alnumOnly = rawName.replace(/[^A-Za-z0-9]/g, '');
       if (alnumOnly.length < 3) continue;
 
-      const matched = matchAsopShipToCatalog(rawName, rawFocus, vehicleCatalog);
-      if (!matched.name || matched.name.length < 2) continue;
-
-      // Deduplicate within the same screenshot
-      if (detected.some((s) => shipsMatchSameModel(s.name, matched.name))) continue;
-
       const conf = Math.round(nameRes.data.confidence || 0);
-      confSum += conf;
-      confCount++;
 
-      detected.push({
-        id: `asop-${Date.now()}-${r}-${Math.random().toString(36).slice(2, 6)}`,
-        name: matched.name,
-        rawOcrName: rawName,
-        role: matched.role,
-        manufacturer: matched.manufacturer,
-        shipUuid: matched.shipUuid,
-        confidence: matched.matchedScore >= 0.64 ? Math.max(conf, 88) : conf,
-      });
+      if (vehicleCatalog.length > 0) {
+        // Strict Wiki catalog match: skip lines that do not match any real Star Citizen ship
+        const matched = matchAsopShipToCatalog(rawName, rawFocus, vehicleCatalog);
+        if (!matched.matched || !matched.name) {
+          skippedUnmatchedCount++;
+          continue;
+        }
+
+        // Deduplicate within the same screenshot
+        if (detected.some((s) => shipsMatchSameModel(s.name, matched.name))) continue;
+
+        confSum += conf;
+        confCount++;
+
+        detected.push({
+          id: `asop-${Date.now()}-${r}-${Math.random().toString(36).slice(2, 6)}`,
+          name: matched.name,
+          rawOcrName: rawName,
+          role: matched.role,
+          manufacturer: matched.manufacturer,
+          shipUuid: matched.shipUuid,
+          confidence: Math.max(conf, Math.round(Math.min(99, matched.matchedScore * 100))),
+        });
+      } else {
+        // Offline fallback (no Wiki catalog): require clean OCR text with a recognized manufacturer prefix
+        const cleaned = cleanAsopOcrName(rawName);
+        const inferredMfr = inferManufacturerFromName(cleaned);
+        if (
+          !cleaned ||
+          cleaned.length < 4 ||
+          conf < 45 ||
+          inferredMfr === 'Unknown Manufacturer'
+        ) {
+          skippedUnmatchedCount++;
+          continue;
+        }
+        if (detected.some((s) => shipsMatchSameModel(s.name, cleaned))) continue;
+
+        confSum += conf;
+        confCount++;
+        detected.push({
+          id: `asop-${Date.now()}-${r}-${Math.random().toString(36).slice(2, 6)}`,
+          name: cleaned,
+          rawOcrName: rawName,
+          role: cleanAsopOcrFocus(rawFocus) || 'Spaceship',
+          manufacturer: inferredMfr,
+          confidence: conf,
+        });
+      }
     }
 
     onProgress?.({ stage: 'Done!', percent: 100 });
@@ -1488,6 +1567,7 @@ export async function parseAsopScreenshot(
       croppedPreviewUrl,
       rawText: rawLines.join('\n'),
       confidence: confCount > 0 ? Math.round(confSum / confCount) : 0,
+      skippedUnmatchedCount,
     };
   } finally {
     await worker.terminate();
@@ -1586,27 +1666,41 @@ Include every visible vehicle row in top-to-bottom order. Do not include column 
     : [];
 
   const ships: AsopDetectedShip[] = [];
+  let skippedUnmatchedCount = 0;
   for (let i = 0; i < rawShips.length; i++) {
     const entry = rawShips[i];
     if (!entry || typeof entry.name !== 'string' || !entry.name.trim()) continue;
     const rawName = entry.name.trim();
     const rawRole = typeof entry.role === 'string' ? entry.role.trim() : '';
 
-    // Enrich with Wiki catalog UUID/manufacturer when an exact/strong match exists
-    const matched = matchAsopShipToCatalog(rawName, rawRole, vehicleCatalog);
-    const finalName = matched.matchedScore >= 0.85 ? matched.name : rawName;
-    if (ships.some((s) => shipsMatchSameModel(s.name, finalName))) continue;
+    if (vehicleCatalog.length > 0) {
+      const matched = matchAsopShipToCatalog(rawName, rawRole, vehicleCatalog);
+      if (!matched.matched || !matched.name) {
+        skippedUnmatchedCount++;
+        continue;
+      }
+      if (ships.some((s) => shipsMatchSameModel(s.name, matched.name))) continue;
 
-    ships.push({
-      id: `asop-ai-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
-      name: finalName,
-      rawOcrName: rawName,
-      role: rawRole || matched.role || 'Spaceship',
-      manufacturer:
-        matched.matchedScore >= 0.85 ? matched.manufacturer : inferManufacturerFromName(finalName),
-      shipUuid: matched.matchedScore >= 0.85 ? matched.shipUuid : undefined,
-      confidence: 99,
-    });
+      ships.push({
+        id: `asop-ai-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+        name: matched.name,
+        rawOcrName: rawName,
+        role: rawRole || matched.role || 'Spaceship',
+        manufacturer: matched.manufacturer,
+        shipUuid: matched.shipUuid,
+        confidence: 99,
+      });
+    } else {
+      if (ships.some((s) => shipsMatchSameModel(s.name, rawName))) continue;
+      ships.push({
+        id: `asop-ai-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+        name: rawName,
+        rawOcrName: rawName,
+        role: rawRole || 'Spaceship',
+        manufacturer: inferManufacturerFromName(rawName),
+        confidence: 99,
+      });
+    }
   }
 
   onProgress?.({ stage: 'Done!', percent: 100 });
@@ -1615,5 +1709,6 @@ Include every visible vehicle row in top-to-bottom order. Do not include column 
     croppedPreviewUrl,
     rawText,
     confidence: 99,
+    skippedUnmatchedCount,
   };
 }

@@ -1,10 +1,10 @@
 import {
-  AlertCircle,
   ArrowDown,
   ArrowRight,
   ArrowUp,
   ArrowUpDown,
   Camera,
+  Clock,
   Coins,
   Layers,
   Palette,
@@ -36,8 +36,39 @@ interface FleetOverviewProps {
 }
 
 type FleetFilter = 'all' | 'upgraded' | 'stock' | 'not-updated';
-type SortKey = 'name' | 'upgrades' | 'livery';
+type SortKey = 'name' | 'upgrades' | 'livery' | 'updated';
 type SortDir = 'asc' | 'desc';
+
+function formatTimeAgo(iso?: string): string {
+  if (!iso) return '—';
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return '—';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return mins === 1 ? '1 minute ago' : `${mins} minutes ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return days === 1 ? '1 day ago' : `${days} days ago`;
+  if (days < 30) {
+    const weeks = Math.floor(days / 7);
+    return weeks === 1 ? '1 week ago' : `${weeks} weeks ago`;
+  }
+  if (days < 365) {
+    const months = Math.floor(days / 30);
+    return months === 1 ? '1 month ago' : `${months} months ago`;
+  }
+  const years = Math.floor(days / 365);
+  return years === 1 ? '1 year ago' : `${years} years ago`;
+}
+
+function formatExactDate(iso?: string): string | undefined {
+  if (!iso) return undefined;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return undefined;
+  return d.toLocaleString();
+}
 
 export function FleetOverview({
   ships,
@@ -150,10 +181,16 @@ export function FleetOverview({
         if (av !== bv) return (av - bv) * dir;
         return a.ship.name.localeCompare(b.ship.name);
       }
-      // livery
-      const av = a.isNotUpdated ? -1 : a.hasLivery ? 1 : 0;
-      const bv = b.isNotUpdated ? -1 : b.hasLivery ? 1 : 0;
-      if (av !== bv) return (av - bv) * dir;
+      if (sortKey === 'livery') {
+        const av = a.isNotUpdated ? -1 : a.hasLivery ? 1 : 0;
+        const bv = b.isNotUpdated ? -1 : b.hasLivery ? 1 : 0;
+        if (av !== bv) return (av - bv) * dir;
+        return a.ship.name.localeCompare(b.ship.name);
+      }
+      // updated
+      const ats = a.isNotUpdated ? 0 : Date.parse(a.ship.updatedAt || a.ship.savedAt || '') || 0;
+      const bts = b.isNotUpdated ? 0 : Date.parse(b.ship.updatedAt || b.ship.savedAt || '') || 0;
+      if (ats !== bts) return (ats - bts) * dir;
       return a.ship.name.localeCompare(b.ship.name);
     });
   }, [shipsWithDiffs, search, filter, sortKey, sortDir]);
@@ -304,6 +341,16 @@ export function FleetOverview({
                       <SortIcon active={sortKey === 'livery'} dir={sortDir} />
                     </button>
                   </th>
+                  <th className="px-6 py-4 whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('updated')}
+                      className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                    >
+                      <span>Last Updated</span>
+                      <SortIcon active={sortKey === 'updated'} dir={sortDir} />
+                    </button>
+                  </th>
                   <th className="px-6 py-4 text-right">Details</th>
                 </tr>
               </thead>
@@ -335,12 +382,6 @@ export function FleetOverview({
                             {ship.nickname && (
                               <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                                 “{ship.nickname}”
-                              </span>
-                            )}
-                            {isNotUpdated && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                                <AlertCircle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-                                Not Updated
                               </span>
                             )}
                             {plannedCount > 0 && (
@@ -395,6 +436,30 @@ export function FleetOverview({
                           ) : (
                             <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
                               No
+                            </span>
+                          )}
+                        </td>
+
+                        {/* Last Updated */}
+                        <td className="px-6 py-4 align-middle whitespace-nowrap">
+                          {isNotUpdated ? (
+                            <span
+                              className="text-sm text-slate-400 dark:text-slate-500"
+                              title={
+                                formatExactDate(ship.savedAt)
+                                  ? `Added from ASOP on ${formatExactDate(ship.savedAt)}`
+                                  : undefined
+                              }
+                            >
+                              Not updated
+                            </span>
+                          ) : (
+                            <span
+                              className="inline-flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-300"
+                              title={formatExactDate(ship.updatedAt || ship.savedAt)}
+                            >
+                              <Clock className="h-3.5 w-3.5 text-slate-400 dark:text-slate-500" />
+                              {formatTimeAgo(ship.updatedAt || ship.savedAt)}
                             </span>
                           )}
                         </td>

@@ -147,6 +147,7 @@ export interface AsopParseResult {
   croppedPreviewUrl: string;
   rawText: string;
   confidence: number;
+  skippedUnmatchedCount?: number;
 }
 
 export interface ShopLocation {

@@ -215,6 +215,63 @@ export default function App() {
     navigate({ page: 'ship', slug: saved.slug });
   };
 
+  const handleSaveLoadoutsBulk = (savedShips: TrackedShip[]) => {
+    if (savedShips.length === 0) {
+      setImportModalOpen(false);
+      setRescanTarget(null);
+      return;
+    }
+
+    const existingIds = new Set(ships.map((s) => s.id));
+    let updatedCount = 0;
+    let addedCount = 0;
+    for (const s of savedShips) {
+      if (existingIds.has(s.id)) updatedCount++;
+      else addedCount++;
+    }
+
+    setShips((prev) => {
+      const next = [...prev];
+      for (const saved of savedShips) {
+        const idx = next.findIndex((s) => s.id === saved.id);
+        if (idx >= 0) {
+          next[idx] = saved;
+        } else {
+          next.unshift(saved);
+        }
+      }
+      return ensureShipSlugs(next);
+    });
+
+    // Reconcile shopping list across all saved ships
+    let currentShopping = shoppingList;
+    let installedCount = 0;
+    for (const saved of savedShips) {
+      const { updatedList, newlyInstalled } = reconcileShoppingListForShip(saved, currentShopping);
+      currentShopping = updatedList;
+      installedCount += newlyInstalled.length;
+    }
+    if (installedCount > 0) {
+      setShoppingList(currentShopping);
+    }
+
+    setImportModalOpen(false);
+    setRescanTarget(null);
+    navigate({ page: 'fleet' });
+
+    const parts: string[] = [];
+    if (updatedCount > 0) parts.push(`${updatedCount} updated`);
+    if (addedCount > 0) parts.push(`${addedCount} added`);
+    const summary = parts.length > 0 ? ` (${parts.join(', ')})` : '';
+    const shopNote =
+      installedCount > 0
+        ? ` · Marked ${installedCount} planned ${installedCount === 1 ? 'upgrade' : 'upgrades'} as installed.`
+        : '';
+    setToastMessage(
+      `Loaded ${savedShips.length} ${savedShips.length === 1 ? 'ship' : 'ships'}${summary}${shopNote}`,
+    );
+  };
+
   const handleSaveShipsBulk = (incomingShips: TrackedShip[], skippedFromReview: number) => {
     const toInsert: TrackedShip[] = [];
     let extraSkipped = 0;
@@ -612,6 +669,7 @@ export default function App() {
           stockCache={stockCache}
           onCacheStock={handleCacheStock}
           onSaveShip={handleSaveShip}
+          onSaveLoadoutsBulk={handleSaveLoadoutsBulk}
           onSaveShipsBulk={handleSaveShipsBulk}
           onClose={() => {
             setImportModalOpen(false);
