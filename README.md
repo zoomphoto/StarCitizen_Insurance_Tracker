@@ -40,6 +40,21 @@ Browsers block websites from reading authenticated `robertsspaceindustries.com` 
 4. **For local development:** Copy `.env.example` to `.env.local` and fill in the `VITE_FIREBASE_*` values.
 5. **For GitHub Pages deployment:** In your GitHub repo, go to **Settings → Secrets and variables → Actions** and add the 6 `VITE_FIREBASE_*` keys from `.env.example` (as Repository Variables or Secrets).
 
+## Deploying to Firebase Hosting (Recommended)
+
+Firebase Hosting is included with your Firebase project and serves the app at `https://<project-id>.web.app` with native SPA routing and built-in Firebase Auth domain support.
+
+```powershell
+# First-time login to Firebase CLI (opens browser once):
+npx firebase-tools login
+
+# Lint, build with root path (/), and deploy Hosting:
+npm run deploy:firebase
+
+# Or deploy Hosting + Firestore rules + Storage rules together:
+npm run deploy:firebase:all
+```
+
 ## Packaging & Deploying to GitHub Pages
 
 ### One-Command Publish (PowerShell or npm)

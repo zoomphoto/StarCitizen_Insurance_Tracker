@@ -13,6 +13,8 @@ dist-ssr
 .gh-pages-tmp
 .env
 !.env.example
+.firebaserc
+firebase/*.local.rules
 *.local
 
 # Editor directories and files

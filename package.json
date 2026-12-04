@@ -9,7 +9,10 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "package": "node scripts/deploy.mjs --dry-run",
-    "deploy": "node scripts/deploy.mjs"
+    "deploy": "node scripts/deploy.mjs",
+    "build:firebase": "node scripts/deploy-firebase.mjs --build-only",
+    "deploy:firebase": "node scripts/deploy-firebase.mjs",
+    "deploy:firebase:all": "node scripts/deploy-firebase.mjs --all"
   },
   "dependencies": {
     "firebase": "^13.4.0",
