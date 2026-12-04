@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Hangar Ledger Connect</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        margin: 0;
+        width: 320px;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: #0f172a;
+        color: #f8fafc;
+        padding: 16px;
+        box-sizing: border-box;
+      }
+      .header {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 14px;
+      }
+      .badge-icon {
+        width: 34px;
+        height: 34px;
+        border-radius: 10px;
+        background: rgba(245, 158, 11, 0.16);
+        border: 1px solid rgba(245, 158, 11, 0.35);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #fbbf24;
+        font-weight: 800;
+        font-size: 16px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 700;
+      }
+      .subtitle {
+        font-size: 12px;
+        color: #94a3b8;
+      }
+      .card {
+        background: #1e293b;
+        border: 1px solid #334155;
+        border-radius: 12px;
+        padding: 12px;
+        margin-bottom: 12px;
+      }
+      .status-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 999px;
+        background: #94a3b8;
+      }
+      .dot.ok {
+        background: #34d399;
+      }
+      .dot.warn {
+        background: #fbbf24;
+      }
+      .hint {
+        margin-top: 6px;
+        font-size: 12px;
+        color: #94a3b8;
+        line-height: 1.45;
+      }
+      .actions {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      a.btn,
+      button.btn {
+        display: block;
+        text-align: center;
+        text-decoration: none;
+        padding: 9px 12px;
+        border-radius: 10px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        border: none;
+      }
+      .btn-primary {
+        background: #f59e0b;
+        color: #0f172a;
+      }
+      .btn-primary:hover {
+        background: #fbbf24;
+      }
+      .btn-secondary {
+        background: #1e293b;
+        color: #e2e8f0;
+        border: 1px solid #334155 !important;
+      }
+      .btn-secondary:hover {
+        background: #334155;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="header">
+      <div class="badge-icon">HL</div>
+      <div>
+        <h1>Hangar Ledger Connect</h1>
+        <div class="subtitle">RSI Hangar Sync Bridge</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="status-row">
+        <span id="statusDot" class="dot"></span>
+        <span id="statusText">Checking RSI session…</span>
+      </div>
+      <div id="statusHint" class="hint">
+        Checks whether this Chrome profile is signed into robertsspaceindustries.com.
+      </div>
+    </div>
+
+    <div class="actions">
+      <a
+        class="btn btn-primary"
+        href="https://robertsspaceindustries.com/en/account/pledges"
+        target="_blank"
+        rel="noreferrer"
+      >
+        Open RSI My Hangar
+      </a>
+      <button id="recheckBtn" class="btn btn-secondary" type="button">
+        Re-check RSI Session
+      </button>
+    </div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

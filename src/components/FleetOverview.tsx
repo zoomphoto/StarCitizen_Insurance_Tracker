@@ -3,10 +3,12 @@ import {
   ArrowRight,
   ArrowUp,
   ArrowUpDown,
+  Award,
   Camera,
   Clock,
   Coins,
   Layers,
+  Link2,
   Palette,
   Search,
   ShieldCheck,
@@ -33,11 +35,22 @@ interface FleetOverviewProps {
   onSelectShip: (slug: string) => void;
   onOpenImport: () => void;
   onOpenAsopImport: () => void;
+  onOpenRsiSync?: () => void;
 }
 
-type FleetFilter = 'all' | 'upgraded' | 'stock' | 'not-updated';
+type FleetFilter = 'all' | 'upgraded' | 'stock' | 'not-updated' | 'pledged' | 'in-game';
 type SortKey = 'name' | 'upgrades' | 'livery' | 'updated';
 type SortDir = 'asc' | 'desc';
+
+function formatShortInsurance(insurance?: string): string | null {
+  if (!insurance) return null;
+  if (/lifetime|lti/i.test(insurance)) return 'LTI';
+  const months = insurance.match(/(\d+)\s*month/i);
+  if (months) return `${months[1]}m`;
+  const years = insurance.match(/(\d+)\s*year/i);
+  if (years) return `${years[1]}yr`;
+  return null;
+}
 
 function formatTimeAgo(iso?: string): string {
   if (!iso) return '—';
@@ -78,6 +91,7 @@ export function FleetOverview({
   onSelectShip,
   onOpenImport,
   onOpenAsopImport,
+  onOpenRsiSync,
 }: FleetOverviewProps) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FleetFilter>('all');
@@ -95,10 +109,10 @@ export function FleetOverview({
       const upgradedPartsCount = isNotUpdated
         ? 0
         : summary.diffs.filter(
-            (d) =>
-              d.item.category !== 'Livery' &&
-              (d.status === 'upgraded' || d.status === 'partial' || d.status === 'added'),
-          ).length;
+          (d) =>
+            d.item.category !== 'Livery' &&
+            (d.status === 'upgraded' || d.status === 'partial' || d.status === 'added'),
+        ).length;
       const hasLivery = !isNotUpdated && summary.liveries.length > 0;
       const plannedCount = shoppingItems.filter(
         (p) => p.shipId === ship.id && p.status !== 'installed',
@@ -120,10 +134,14 @@ export function FleetOverview({
     let upgradedShips = 0;
     let stockShips = 0;
     let notUpdatedShips = 0;
+    let pledgedShips = 0;
     let totalUpgradedParts = 0;
     let totalFee = 0;
 
     for (const row of shipsWithDiffs) {
+      if (row.ship.rsiPledge?.inHangar) {
+        pledgedShips++;
+      }
       if (row.isNotUpdated) {
         notUpdatedShips++;
         continue;
@@ -143,6 +161,8 @@ export function FleetOverview({
       upgradedShips,
       stockShips,
       notUpdatedShips,
+      pledgedShips,
+      inGameShips: ships.length - pledgedShips,
       totalUpgradedParts,
       totalFee,
     };
@@ -160,12 +180,21 @@ export function FleetOverview({
       if (filter === 'not-updated' && !row.isNotUpdated) {
         return false;
       }
+      if (filter === 'pledged' && !row.ship.rsiPledge?.inHangar) {
+        return false;
+      }
+      if (filter === 'in-game' && row.ship.rsiPledge?.inHangar) {
+        return false;
+      }
       if (!q) return true;
       const matchShip =
         row.ship.name.toLowerCase().includes(q) ||
         row.ship.role.toLowerCase().includes(q) ||
         row.ship.manufacturer.toLowerCase().includes(q) ||
-        (row.ship.nickname || '').toLowerCase().includes(q);
+        (row.ship.nickname || '').toLowerCase().includes(q) ||
+        (row.ship.rsiPledge?.pledgeName || '').toLowerCase().includes(q) ||
+        (row.ship.rsiPledge?.insurance || '').toLowerCase().includes(q) ||
+        (row.ship.rsiPledge?.inHangar && (q === 'pledge' || q === 'pledged' || q === 'rsi' || q === 'lti' && /lifetime|lti/i.test(row.ship.rsiPledge.insurance || '')));
       if (matchShip) return true;
       return row.ship.items.some((item) => item.name.toLowerCase().includes(q));
     });
@@ -269,6 +298,18 @@ export function FleetOverview({
               Not Updated ({stats.notUpdatedShips})
             </FilterPill>
           )}
+          {stats.pledgedShips > 0 && (
+            <>
+              <FilterPill active={filter === 'pledged'} onClick={() => setFilter('pledged')}>
+                RSI Pledged ({stats.pledgedShips})
+              </FilterPill>
+              {stats.inGameShips > 0 && (
+                <FilterPill active={filter === 'in-game'} onClick={() => setFilter('in-game')}>
+                  In-Game ({stats.inGameShips})
+                </FilterPill>
+              )}
+            </>
+          )}
         </div>
       </section>
 
@@ -288,6 +329,15 @@ export function FleetOverview({
           </p>
           {ships.length === 0 && (
             <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              {onOpenRsiSync && (
+                <button
+                  onClick={onOpenRsiSync}
+                  className="inline-flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-5 py-3 text-base font-semibold text-amber-900 shadow-xs transition hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25 cursor-pointer"
+                >
+                  <Link2 className="h-5 w-5" />
+                  Sync RSI Hangar
+                </button>
+              )}
               <button
                 onClick={onOpenAsopImport}
                 className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-base font-medium text-slate-800 shadow-xs transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 cursor-pointer"
@@ -382,6 +432,24 @@ export function FleetOverview({
                             {ship.nickname && (
                               <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                                 “{ship.nickname}”
+                              </span>
+                            )}
+                            {ship.rsiPledge?.inHangar && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-300"
+                                title={[
+                                  `In RSI Hangar: ${ship.rsiPledge.pledgeName}`,
+                                  ship.rsiPledge.insurance,
+                                  ship.rsiPledge.pledgeDate,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              >
+                                <Award className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
+                                Pledged
+                                {formatShortInsurance(ship.rsiPledge.insurance)
+                                  ? ` · ${formatShortInsurance(ship.rsiPledge.insurance)}`
+                                  : ''}
                               </span>
                             )}
                             {plannedCount > 0 && (
@@ -545,11 +613,10 @@ function FilterPill({
   return (
     <button
       onClick={onClick}
-      className={`rounded-xl px-4 py-2.5 text-sm font-medium transition cursor-pointer ${
-        active
+      className={`rounded-xl px-4 py-2.5 text-sm font-medium transition cursor-pointer ${active
           ? 'bg-slate-900 text-white shadow-xs dark:bg-amber-500 dark:text-slate-950 dark:font-semibold'
           : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 hover:text-slate-900 dark:bg-slate-900 dark:text-slate-300 dark:border-slate-800 dark:hover:bg-slate-800 dark:hover:text-white'
-      }`}
+        }`}
     >
       {children}
     </button>

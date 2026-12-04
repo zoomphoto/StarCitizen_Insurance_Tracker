@@ -1,25 +1,43 @@
+import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
   Camera,
   CheckCircle2,
+  Cloud,
+  CloudOff,
   Database,
   Layers,
+  Loader2,
   Moon,
   Shield,
   ShoppingCart,
   Sun,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AuthModal, type CloudSyncState } from './components/AuthModal';
 import { DataDrawer } from './components/DataDrawer';
 import { FleetOverview } from './components/FleetOverview';
 import { ImportShipModal } from './components/ImportShipModal';
+import {
+  RsiHangarSyncModal,
+  type RsiSyncApplyPayload,
+} from './components/RsiHangarSyncModal';
 import { ShipDetailView } from './components/ShipDetailView';
 import { ShoppingListView } from './components/ShoppingListView';
+import {
+  deleteShipFromCloud,
+  loadCloudHangar,
+  saveCloudMeta,
+  saveShipToCloud,
+  syncFullHangarToCloud,
+  type CloudRsiMeta,
+} from './services/cloudSync';
 import {
   ensureCategoriesLoaded,
   getCachedComponentCatalog,
 } from './services/componentCatalog';
+import { isFirebaseConfigured, subscribeToAuth } from './services/firebase';
 import {
   buildAppUrl,
   parseCurrentRoute,
@@ -29,9 +47,11 @@ import {
 import { reconcileShoppingListForShip } from './services/shoppingReconciler';
 import { ensureShipSlugs } from './services/slugs';
 import {
+  loadRsiMeta,
   loadShips,
   loadShoppingList,
   loadStockCache,
+  saveRsiMeta,
   saveShips,
   saveShoppingList,
   saveStockCache,
@@ -73,6 +93,164 @@ export default function App() {
     getCachedComponentCatalog(),
   );
   const [shoppingList, setShoppingList] = useState<ShoppingListItem[]>(() => loadShoppingList());
+  const [rsiMeta, setRsiMeta] = useState<CloudRsiMeta | undefined>(() => loadRsiMeta());
+
+  // Firebase Auth & Cloud Sync state
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [cloudSyncState, setCloudSyncState] = useState<CloudSyncState>('local');
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const hydratedUidRef = useRef<string | null>(null);
+  const cloudReadyRef = useRef(false);
+  const lastSyncedMetaJsonRef = useRef<string>('');
+
+  // Refs to read latest local state during first-time sign-in migration without stale closures
+  const shipsRef = useRef(ships);
+  const shoppingListRef = useRef(shoppingList);
+  const rsiMetaRef = useRef(rsiMeta);
+
+  useEffect(() => {
+    shipsRef.current = ships;
+    shoppingListRef.current = shoppingList;
+    rsiMetaRef.current = rsiMeta;
+  }, [ships, shoppingList, rsiMeta]);
+
+  // RSI Hangar sync modal state (header button hidden for now; re-add button to trigger)
+  const [rsiModalOpen, setRsiModalOpen] = useState(false);
+
+  // Subscribe to Firebase Auth & hydrate cloud hangar automatically when signed in
+  useEffect(() => {
+    if (!isFirebaseConfigured) return;
+
+    const unsubscribe = subscribeToAuth((user) => {
+      setAuthUser(user);
+
+      if (!user) {
+        hydratedUidRef.current = null;
+        cloudReadyRef.current = false;
+        lastSyncedMetaJsonRef.current = '';
+        setCloudSyncState('local');
+        setCloudError(null);
+        return;
+      }
+
+      if (hydratedUidRef.current === user.uid) return;
+      hydratedUidRef.current = user.uid;
+      cloudReadyRef.current = false;
+      setCloudSyncState('loading');
+      setCloudError(null);
+
+      loadCloudHangar(user.uid)
+        .then(async (cloud) => {
+          if (hydratedUidRef.current !== user.uid) return;
+
+          if (cloud.hasCloudData) {
+            lastSyncedMetaJsonRef.current = JSON.stringify({
+              shoppingList: cloud.shoppingList,
+              rsiMeta: cloud.rsiMeta ?? rsiMetaRef.current,
+            });
+            setShips(cloud.ships);
+            setShoppingList(cloud.shoppingList);
+            if (cloud.rsiMeta) setRsiMeta(cloud.rsiMeta);
+            cloudReadyRef.current = true;
+            setCloudSyncState('synced');
+          } else {
+            // Brand-new Firebase account: seed cloud from current local hangar + upload screenshots
+            setCloudSyncState('syncing');
+            const syncedShips = await syncFullHangarToCloud(
+              user.uid,
+              shipsRef.current,
+              shoppingListRef.current,
+              rsiMetaRef.current,
+              false,
+            );
+            if (hydratedUidRef.current !== user.uid) return;
+            lastSyncedMetaJsonRef.current = JSON.stringify({
+              shoppingList: shoppingListRef.current,
+              rsiMeta: rsiMetaRef.current,
+            });
+            setShips(ensureShipSlugs(syncedShips));
+            cloudReadyRef.current = true;
+            setCloudSyncState('synced');
+            setToastMessage('Connected to Firebase! Uploaded your fleet and screenshots to the cloud.');
+          }
+        })
+        .catch((err) => {
+          if (hydratedUidRef.current !== user.uid) return;
+          cloudReadyRef.current = true;
+          setCloudSyncState('error');
+          setCloudError(
+            err instanceof Error
+              ? err.message
+              : 'Could not sync with Firebase. Check your Firestore/Storage rules.',
+          );
+        });
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // Persist shoppingList & rsiMeta changes to Firestore only when changed locally (debounced)
+  useEffect(() => {
+    if (!authUser || !cloudReadyRef.current) return;
+    const serialized = JSON.stringify({ shoppingList, rsiMeta });
+    if (serialized === lastSyncedMetaJsonRef.current) return;
+    const uid = authUser.uid;
+    const timer = window.setTimeout(() => {
+      setCloudSyncState('syncing');
+      saveCloudMeta(uid, shoppingList, rsiMeta)
+        .then(() => {
+          lastSyncedMetaJsonRef.current = serialized;
+          setCloudSyncState('synced');
+          setCloudError(null);
+        })
+        .catch((err) => {
+          setCloudSyncState('error');
+          setCloudError(err instanceof Error ? err.message : 'Failed to save metadata to Firebase.');
+        });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [authUser, shoppingList, rsiMeta]);
+
+  const persistShipsToCloud = useCallback(
+    (targets: TrackedShip[]) => {
+      if (!authUser || targets.length === 0) return;
+      const uid = authUser.uid;
+      setCloudSyncState('syncing');
+      Promise.all(targets.map((s) => saveShipToCloud(uid, s)))
+        .then((uploadedShips) => {
+          // Patch any freshly uploaded Firebase Storage URLs back into local React state
+          const byId = new Map(uploadedShips.map((s) => [s.id, s]));
+          setShips((prev) =>
+            prev.map((s) => {
+              const up = byId.get(s.id);
+              if (!up) return s;
+              if (
+                up.screenshotUrl !== s.screenshotUrl ||
+                up.screenshotStoragePath !== s.screenshotStoragePath ||
+                (s.screenshotDataUrl && !up.screenshotDataUrl)
+              ) {
+                return {
+                  ...s,
+                  screenshotUrl: up.screenshotUrl,
+                  screenshotStoragePath: up.screenshotStoragePath,
+                  screenshotDataUrl: up.screenshotDataUrl,
+                };
+              }
+              return s;
+            }),
+          );
+          setCloudSyncState('synced');
+          setCloudError(null);
+        })
+        .catch((err) => {
+          setCloudSyncState('error');
+          setCloudError(err instanceof Error ? err.message : 'Failed to sync ship to Firebase.');
+        });
+    },
+    [authUser],
+  );
 
   const ensureCatalogCategories = useCallback((categories: ComponentCategory[]) => {
     if (categories.length === 0) return;
@@ -108,11 +286,13 @@ export default function App() {
       ensureCatalogCategories(Array.from(categories));
     }
   }, [ships, stockCache, ensureCatalogCategories]);
+
   const [importModalOpen, setImportModalOpen] = useState(false);
-  const [importInitialTab, setImportInitialTab] = useState<'screenshot' | 'asop' | 'wiki'>('screenshot');
+  const [importInitialTab, setImportInitialTab] = useState<'screenshot' | 'asop' | 'wiki'>(
+    'screenshot',
+  );
   const [rescanTarget, setRescanTarget] = useState<TrackedShip | null>(null);
   const [dataDrawerOpen, setDataDrawerOpen] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const navigate = useCallback((nextRoute: AppRoute, replace = false) => {
     pushAppRoute(nextRoute, replace);
@@ -156,6 +336,10 @@ export default function App() {
   }, [shoppingList]);
 
   useEffect(() => {
+    saveRsiMeta(rsiMeta);
+  }, [rsiMeta]);
+
+  useEffect(() => {
     if (!toastMessage) return;
     const timer = setTimeout(() => setToastMessage(null), 6500);
     return () => clearTimeout(timer);
@@ -164,6 +348,11 @@ export default function App() {
   const activeShoppingCount = useMemo(
     () => shoppingList.filter((it) => it.status !== 'installed').length,
     [shoppingList],
+  );
+
+  const cloudScreenshotCount = useMemo(
+    () => ships.filter((s) => Boolean(s.screenshotUrl || s.screenshotDataUrl)).length,
+    [ships],
   );
 
   const selectedShip = useMemo(() => {
@@ -204,15 +393,19 @@ export default function App() {
   };
 
   const handleSaveShip = (saved: TrackedShip) => {
+    let savedWithSlug = saved;
     setShips((prev) => {
       const exists = prev.some((s) => s.id === saved.id);
       const next = exists ? prev.map((s) => (s.id === saved.id ? saved : s)) : [saved, ...prev];
-      return ensureShipSlugs(next);
+      const normalized = ensureShipSlugs(next);
+      savedWithSlug = normalized.find((s) => s.id === saved.id) || saved;
+      return normalized;
     });
-    reconcileAndNotify(saved);
+    persistShipsToCloud([savedWithSlug]);
+    reconcileAndNotify(savedWithSlug);
     setImportModalOpen(false);
     setRescanTarget(null);
-    navigate({ page: 'ship', slug: saved.slug });
+    navigate({ page: 'ship', slug: savedWithSlug.slug });
   };
 
   const handleSaveLoadoutsBulk = (savedShips: TrackedShip[]) => {
@@ -230,6 +423,7 @@ export default function App() {
       else addedCount++;
     }
 
+    let normalizedSaved: TrackedShip[] = savedShips;
     setShips((prev) => {
       const next = [...prev];
       for (const saved of savedShips) {
@@ -240,8 +434,12 @@ export default function App() {
           next.unshift(saved);
         }
       }
-      return ensureShipSlugs(next);
+      const slugged = ensureShipSlugs(next);
+      const savedIds = new Set(savedShips.map((s) => s.id));
+      normalizedSaved = slugged.filter((s) => savedIds.has(s.id));
+      return slugged;
     });
+    persistShipsToCloud(normalizedSaved);
 
     // Reconcile shopping list across all saved ships
     let currentShopping = shoppingList;
@@ -296,7 +494,14 @@ export default function App() {
     }
 
     if (toInsert.length > 0) {
-      setShips((prev) => ensureShipSlugs([...prev, ...toInsert]));
+      let insertedSlugged: TrackedShip[] = toInsert;
+      setShips((prev) => {
+        const slugged = ensureShipSlugs([...prev, ...toInsert]);
+        const insertedIds = new Set(toInsert.map((s) => s.id));
+        insertedSlugged = slugged.filter((s) => insertedIds.has(s.id));
+        return slugged;
+      });
+      persistShipsToCloud(insertedSlugged);
     }
 
     const addedCount = toInsert.length;
@@ -320,15 +525,104 @@ export default function App() {
     }
   };
 
+  const handleApplyRsiSync = (payload: RsiSyncApplyPayload) => {
+    const matchedById = new Map(payload.markMatched.map((m) => [m.shipId, m.pledge]));
+    const unmarkSet = new Set(payload.unmarkShipIds);
+    const touchedIds = new Set<string>([
+      ...payload.markMatched.map((m) => m.shipId),
+      ...payload.unmarkShipIds,
+      ...payload.addShips.map((s) => s.id),
+    ]);
+
+    let touchedShips: TrackedShip[] = [];
+    setShips((prev) => {
+      const updated = prev.map((ship) => {
+        const pledge = matchedById.get(ship.id);
+        if (pledge) {
+          return { ...ship, rsiPledge: pledge };
+        }
+        if (unmarkSet.has(ship.id)) {
+          const copy = { ...ship };
+          delete copy.rsiPledge;
+          return copy;
+        }
+        return ship;
+      });
+      const merged = ensureShipSlugs([...updated, ...payload.addShips]);
+      touchedShips = merged.filter((s) => touchedIds.has(s.id));
+      return merged;
+    });
+
+    setRsiMeta(payload.rsiMeta);
+    persistShipsToCloud(touchedShips);
+    setRsiModalOpen(false);
+
+    const parts: string[] = [];
+    if (payload.markMatched.length > 0) {
+      parts.push(`${payload.markMatched.length} marked as Pledged`);
+    }
+    if (payload.addShips.length > 0) {
+      parts.push(`${payload.addShips.length} added from RSI Hangar`);
+    }
+    if (payload.unmarkShipIds.length > 0) {
+      parts.push(`${payload.unmarkShipIds.length} unmarked`);
+    }
+    setToastMessage(`RSI Hangar synced (${parts.join(', ') || 'up to date'}).`);
+  };
+
   const handleUpdateShip = (updated: TrackedShip) => {
     setShips((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+    persistShipsToCloud([updated]);
     reconcileAndNotify(updated);
   };
 
   const handleDeleteShip = (shipId: string) => {
+    const target = ships.find((s) => s.id === shipId);
     setShips((prev) => prev.filter((s) => s.id !== shipId));
     setShoppingList((prev) => prev.filter((p) => p.shipId !== shipId));
+    if (authUser && target) {
+      setCloudSyncState('syncing');
+      deleteShipFromCloud(authUser.uid, target)
+        .then(() => {
+          setCloudSyncState('synced');
+          setCloudError(null);
+        })
+        .catch((err) => {
+          setCloudSyncState('error');
+          setCloudError(err instanceof Error ? err.message : 'Failed to delete ship from Firebase.');
+        });
+    }
     navigate({ page: 'fleet' });
+  };
+
+  const handleForcePullFromCloud = async () => {
+    if (!authUser) return;
+    setCloudSyncState('loading');
+    const cloud = await loadCloudHangar(authUser.uid);
+    lastSyncedMetaJsonRef.current = JSON.stringify({
+      shoppingList: cloud.shoppingList,
+      rsiMeta: cloud.rsiMeta ?? rsiMetaRef.current,
+    });
+    setShips(cloud.ships);
+    setShoppingList(cloud.shoppingList);
+    if (cloud.rsiMeta) setRsiMeta(cloud.rsiMeta);
+    setCloudSyncState('synced');
+    setCloudError(null);
+  };
+
+  const handleForcePushToCloud = async () => {
+    if (!authUser) return;
+    setCloudSyncState('syncing');
+    const uploaded = await syncFullHangarToCloud(
+      authUser.uid,
+      ships,
+      shoppingList,
+      rsiMeta,
+      true,
+    );
+    setShips(ensureShipSlugs(uploaded));
+    setCloudSyncState('synced');
+    setCloudError(null);
   };
 
   const handleAddShoppingPlan = (plan: ShoppingListItem) => {
@@ -404,6 +698,7 @@ export default function App() {
         updatedAt: new Date().toISOString(),
       };
       setShips((prev) => prev.map((s) => (s.id === updatedShip.id ? updatedShip : s)));
+      persistShipsToCloud([updatedShip]);
     }
 
     setShoppingList((prev) =>
@@ -466,7 +761,7 @@ export default function App() {
                   Hangar Ledger
                 </div>
                 <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  Star Citizen Insurance & Upgrades
+                  Star Citizen Insurance &amp; Upgrades
                 </div>
               </div>
             </a>
@@ -529,12 +824,50 @@ export default function App() {
             </button>
 
             <button
+              onClick={() => setAuthModalOpen(true)}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 shadow-xs transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+              title={
+                authUser
+                  ? `Signed in as ${authUser.email || authUser.displayName}`
+                  : isFirebaseConfigured
+                    ? 'Sign in to sync with Firebase'
+                    : 'Cloud Sync (Firebase setup)'
+              }
+            >
+              {cloudSyncState === 'loading' || cloudSyncState === 'syncing' ? (
+                <Loader2 className="h-4 w-4 animate-spin text-amber-500" />
+              ) : authUser ? (
+                authUser.photoURL ? (
+                  <img
+                    src={authUser.photoURL}
+                    alt=""
+                    className="h-4 w-4 rounded-full object-cover"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <Cloud className="h-4 w-4 text-emerald-500" />
+                )
+              ) : isFirebaseConfigured ? (
+                <Cloud className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+              ) : (
+                <CloudOff className="h-4 w-4 text-slate-400" />
+              )}
+              <span className="hidden lg:inline">
+                {authUser
+                  ? cloudSyncState === 'syncing'
+                    ? 'Syncing…'
+                    : 'Synced'
+                  : 'Sign In'}
+              </span>
+            </button>
+
+            <button
               onClick={() => setDataDrawerOpen(true)}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-700 shadow-xs transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+              className="inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white p-2.5 text-slate-700 shadow-xs transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
               title="Backup & Stock Cache"
+              aria-label="Backup & Stock Cache"
             >
               <Database className="h-4 w-4 text-slate-500 dark:text-slate-400" />
-              <span className="hidden md:inline">Backup</span>
             </button>
 
             <button
@@ -543,11 +876,11 @@ export default function App() {
                 setImportInitialTab('asop');
                 setImportModalOpen(true);
               }}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
               title="Import multiple ships from ASOP Fleet Manager screenshots"
             >
               <Layers className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-              <span className="hidden md:inline">Import ASOP</span>
+              <span className="hidden lg:inline">ASOP</span>
             </button>
 
             <button
@@ -556,7 +889,7 @@ export default function App() {
                 setImportInitialTab('screenshot');
                 setImportModalOpen(true);
               }}
-              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-3.5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
             >
               <Camera className="h-4 w-4 text-amber-400 dark:text-slate-950" />
               <span className="hidden sm:inline">Add Ship</span>
@@ -628,7 +961,7 @@ export default function App() {
               <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Ship not found</h2>
               <p className="mt-2 text-base text-slate-500 dark:text-slate-400">
                 No ship with URL <code className="font-mono">/ship/{route.slug}</code> is saved in
-                this browser’s hangar.
+                this hangar.
               </p>
               <button
                 onClick={() => navigate({ page: 'fleet' })}
@@ -656,6 +989,7 @@ export default function App() {
               setImportInitialTab('asop');
               setImportModalOpen(true);
             }}
+            onOpenRsiSync={() => setRsiModalOpen(true)}
           />
         )}
       </main>
@@ -678,17 +1012,58 @@ export default function App() {
         />
       )}
 
+      {/* RSI Hangar Sync Modal */}
+      {rsiModalOpen && (
+        <RsiHangarSyncModal
+          existingShips={ships}
+          lastRsiMeta={rsiMeta}
+          onApplySync={handleApplyRsiSync}
+          onClose={() => setRsiModalOpen(false)}
+        />
+      )}
+
+      {/* Firebase Auth & Cloud Sync Modal */}
+      {authModalOpen && (
+        <AuthModal
+          user={authUser}
+          cloudSyncState={cloudSyncState}
+          cloudError={cloudError}
+          shipCount={ships.length}
+          screenshotCount={cloudScreenshotCount}
+          onForcePullFromCloud={handleForcePullFromCloud}
+          onForcePushToCloud={handleForcePushToCloud}
+          onClose={() => setAuthModalOpen(false)}
+        />
+      )}
+
       {/* Local Storage & Stock Cache Drawer */}
       {dataDrawerOpen && (
         <DataDrawer
           ships={ships}
           stockCache={stockCache}
           shoppingList={shoppingList}
+          isCloudSignedIn={Boolean(authUser)}
           onCacheStock={handleCacheStock}
           onImportSnapshot={(importedShips, importedCache, importedShopping) => {
-            setShips(ensureShipSlugs(importedShips));
+            const slugged = ensureShipSlugs(importedShips);
+            setShips(slugged);
             setStockCache((prev) => ({ ...prev, ...importedCache }));
+            const nextShopping = importedShopping ?? shoppingList;
             if (importedShopping) setShoppingList(importedShopping);
+            if (authUser) {
+              setCloudSyncState('syncing');
+              syncFullHangarToCloud(authUser.uid, slugged, nextShopping, rsiMeta, true)
+                .then((uploaded) => {
+                  setShips(ensureShipSlugs(uploaded));
+                  setCloudSyncState('synced');
+                })
+                .catch((err) => {
+                  setCloudSyncState('error');
+                  setCloudError(
+                    err instanceof Error ? err.message : 'Failed to upload imported snapshot.',
+                  );
+                });
+            }
           }}
           onClose={() => setDataDrawerOpen(false)}
         />

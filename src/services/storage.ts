@@ -5,6 +5,14 @@ import { ensureShipSlugs } from './slugs';
 const SHIPS_STORAGE_KEY = 'hangar_ledger_ships_v1';
 const STOCK_CACHE_KEY = 'hangar_ledger_stock_cache_v1';
 const SHOPPING_LIST_KEY = 'hangar_ledger_shopping_v1';
+const RSI_META_KEY = 'hangar_ledger_rsi_meta_v1';
+
+export interface StoredRsiMeta {
+  handle?: string;
+  displayName?: string;
+  lastSyncedAt?: string;
+  pledgeCount?: number;
+}
 
 /**
  * Clean storage abstraction so swapping from LocalStorage to Supabase / Postgres later
@@ -79,6 +87,28 @@ export function loadShoppingList(): ShoppingListItem[] {
 export function saveShoppingList(items: ShoppingListItem[]): void {
   try {
     localStorage.setItem(SHOPPING_LIST_KEY, JSON.stringify(items));
+  } catch {
+    // Ignore quota error
+  }
+}
+
+export function loadRsiMeta(): StoredRsiMeta | undefined {
+  try {
+    const raw = localStorage.getItem(RSI_META_KEY);
+    if (!raw) return undefined;
+    return JSON.parse(raw) as StoredRsiMeta;
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveRsiMeta(meta: StoredRsiMeta | undefined): void {
+  try {
+    if (!meta) {
+      localStorage.removeItem(RSI_META_KEY);
+    } else {
+      localStorage.setItem(RSI_META_KEY, JSON.stringify(meta));
+    }
   } catch {
     // Ignore quota error
   }

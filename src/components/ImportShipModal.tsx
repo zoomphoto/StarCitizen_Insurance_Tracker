@@ -160,7 +160,7 @@ export function ImportShipModal({
   const [totalItems, setTotalItems] = useState<number | undefined>(existingShip?.totalItems);
   const [cooldownTimer, setCooldownTimer] = useState<string | undefined>(existingShip?.cooldownTimer);
   const [screenshotPreview, setScreenshotPreview] = useState<string | undefined>(
-    existingShip?.screenshotDataUrl,
+    existingShip?.screenshotUrl || existingShip?.screenshotDataUrl,
   );
   const [items, setItems] = useState<LoadoutItem[]>(existingShip?.items || []);
   const [matchedStock, setMatchedStock] = useState<ShipStockProfile | undefined>(
@@ -652,6 +652,8 @@ export function ImportShipModal({
       ? undefined
       : targetBase?.notes;
 
+    const isNewDataUrl = Boolean(screenshotPreview && screenshotPreview.startsWith('data:'));
+
     const saved: TrackedShip = {
       id: finalId,
       slug: finalSlug,
@@ -666,7 +668,10 @@ export function ImportShipModal({
       savedAt: targetBase?.savedAt || now,
       updatedAt: now,
       loadoutUpdated: true,
-      screenshotDataUrl: screenshotPreview,
+      screenshotDataUrl: isNewDataUrl ? screenshotPreview : targetBase?.screenshotDataUrl,
+      screenshotUrl: isNewDataUrl ? targetBase?.screenshotUrl : screenshotPreview || targetBase?.screenshotUrl,
+      screenshotStoragePath: targetBase?.screenshotStoragePath,
+      rsiPledge: targetBase?.rsiPledge,
       notes: preservedNotes,
       items: cleanItems,
     };
@@ -897,6 +902,10 @@ export function ImportShipModal({
         ? undefined
         : targetBase?.notes;
 
+      const isNewBulkDataUrl = Boolean(
+        entry.screenshotPreview && entry.screenshotPreview.startsWith('data:'),
+      );
+
       const saved: TrackedShip = {
         id: finalId,
         slug: finalSlug,
@@ -914,7 +923,14 @@ export function ImportShipModal({
         savedAt: targetBase?.savedAt || now,
         updatedAt: now,
         loadoutUpdated: true,
-        screenshotDataUrl: entry.screenshotPreview,
+        screenshotDataUrl: isNewBulkDataUrl
+          ? entry.screenshotPreview
+          : targetBase?.screenshotDataUrl,
+        screenshotUrl: isNewBulkDataUrl
+          ? targetBase?.screenshotUrl
+          : entry.screenshotPreview || targetBase?.screenshotUrl,
+        screenshotStoragePath: targetBase?.screenshotStoragePath,
+        rsiPledge: targetBase?.rsiPledge,
         notes: preservedNotes,
         items: cleanItems,
       };

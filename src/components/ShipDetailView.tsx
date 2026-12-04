@@ -2,6 +2,7 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowUpRight,
+  Award,
   Camera,
   Check,
   CheckCircle2,
@@ -417,10 +418,43 @@ export function ShipDetailView({
                   All Stock
                 </span>
               ) : null}
+              {ship.rsiPledge?.inHangar && (
+                <span
+                  className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-sm font-semibold text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-300"
+                  title={`Pledge: ${ship.rsiPledge.pledgeName}`}
+                >
+                  <Award className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                  RSI Hangar Pledge
+                  {ship.rsiPledge.insurance ? ` · ${ship.rsiPledge.insurance}` : ''}
+                </span>
+              )}
             </div>
             <p className="mt-1.5 text-base text-slate-500 dark:text-slate-400">
               {ship.role} · {ship.manufacturer}
             </p>
+            {ship.rsiPledge?.inHangar && (
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                <span>
+                  Pledge:{' '}
+                  <strong className="font-semibold text-slate-700 dark:text-slate-200">
+                    {ship.rsiPledge.pledgeName}
+                  </strong>
+                </span>
+                {ship.rsiPledge.pledgeDate && <span>· {ship.rsiPledge.pledgeDate}</span>}
+                {ship.rsiPledge.meltValue && <span>· Value: {ship.rsiPledge.meltValue}</span>}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const copy = { ...ship };
+                    delete copy.rsiPledge;
+                    onUpdateShip(copy);
+                  }}
+                  className="font-medium text-slate-400 hover:text-rose-600 hover:underline dark:hover:text-rose-400 cursor-pointer"
+                >
+                  Unlink pledge
+                </button>
+              </div>
+            )}
             {stockProfile?.attachedVehicles && stockProfile.attachedVehicles.length > 0 && (
               <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
                 Includes stock comparison for attached sub-vessel:{' '}
@@ -539,7 +573,7 @@ export function ShipDetailView({
             </div>
           )}
 
-          {ship.screenshotDataUrl && (
+          {(ship.screenshotUrl || ship.screenshotDataUrl) && (
             <button
               onClick={() => setShowScreenshot((v) => !v)}
               className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
@@ -550,10 +584,10 @@ export function ShipDetailView({
           )}
         </div>
 
-        {showScreenshot && ship.screenshotDataUrl && (
+        {showScreenshot && (ship.screenshotUrl || ship.screenshotDataUrl) && (
           <div className="mt-5 overflow-hidden rounded-xl border border-slate-200 bg-slate-950 p-3 dark:border-slate-800">
             <img
-              src={ship.screenshotDataUrl}
+              src={ship.screenshotUrl || ship.screenshotDataUrl}
               alt={`${ship.name} Loadout Estimate`}
               className="mx-auto max-h-[420px] rounded-lg object-contain"
             />

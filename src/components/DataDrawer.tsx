@@ -8,6 +8,7 @@ interface DataDrawerProps {
   ships: TrackedShip[];
   stockCache: Record<string, ShipStockProfile>;
   shoppingList: ShoppingListItem[];
+  isCloudSignedIn?: boolean;
   onCacheStock: (profile: ShipStockProfile) => void;
   onImportSnapshot: (
     ships: TrackedShip[],
@@ -21,6 +22,7 @@ export function DataDrawer({
   ships,
   stockCache,
   shoppingList,
+  isCloudSignedIn = false,
   onCacheStock,
   onImportSnapshot,
   onClose,
@@ -81,10 +83,12 @@ export function DataDrawer({
             </div>
             <div>
               <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                Local Storage & Wiki Stock Cache
+                Backup &amp; Wiki Stock Cache
               </h2>
               <p className="text-sm text-slate-500 dark:text-slate-400">
-                Stored locally in your browser today — ready for Supabase / cloud sync later.
+                {isCloudSignedIn
+                  ? 'Synced online with Firebase Firestore & Storage, plus portable JSON backups.'
+                  : 'Stored locally in your browser — sign in with Firebase to sync online across devices.'}
               </p>
             </div>
           </div>

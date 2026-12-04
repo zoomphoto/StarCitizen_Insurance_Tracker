@@ -66,6 +66,51 @@ export interface LoadoutItem {
   rawType?: string;
 }
 
+export interface RsiPledgeInfo {
+  pledgeId: string;
+  pledgeName: string;
+  shipTitle: string;
+  manufacturer?: string;
+  insurance?: string;
+  pledgeDate?: string;
+  meltValue?: string;
+  syncedAt: string;
+  inHangar: boolean;
+}
+
+export interface RsiHangarPledgeShip {
+  /** Stable key combining pledgeId + index within the pledge */
+  key: string;
+  pledgeId: string;
+  pledgeName: string;
+  shipTitle: string;
+  kind: string;
+  manufacturer?: string;
+  insurance?: string;
+  pledgeDate?: string;
+  meltValue?: string;
+  imageUrl?: string;
+}
+
+export interface RsiSyncProgress {
+  page: number;
+  totalPages?: number;
+  pledgesFound: number;
+  shipsFound: number;
+  status: string;
+}
+
+export interface RsiHangarSyncResult {
+  loggedIn: boolean;
+  handle?: string;
+  displayName?: string;
+  pagesScanned: number;
+  totalPledges: number;
+  ships: RsiHangarPledgeShip[];
+  syncedAt: string;
+  error?: string;
+}
+
 export interface TrackedShip {
   id: string;
   slug: string;
@@ -79,9 +124,16 @@ export interface TrackedShip {
   cooldownTimer?: string;
   savedAt: string;
   updatedAt: string;
-  /** False when added from an ASOP Fleet Manager screen before an insurance Loadout Estimate screen is uploaded. */
+  /** False when added from an ASOP Fleet Manager screen or RSI Hangar sync before an insurance Loadout Estimate screen is uploaded. */
   loadoutUpdated?: boolean;
+  /** Inline base64 preview (local storage / before Firebase Storage upload). */
   screenshotDataUrl?: string;
+  /** Firebase Storage download URL for cloud-synced screenshot. */
+  screenshotUrl?: string;
+  /** Firebase Storage object path (e.g. users/{uid}/screenshots/{shipId}.jpg). */
+  screenshotStoragePath?: string;
+  /** Linked RSI Hangar pledge metadata when synced via Hangar Ledger Connect. */
+  rsiPledge?: RsiPledgeInfo;
   notes?: string;
   items: LoadoutItem[];
 }

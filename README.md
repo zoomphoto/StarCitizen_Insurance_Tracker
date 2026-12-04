@@ -1,14 +1,16 @@
 # Hangar Ledger — Star Citizen Insurance Tracker
 
-A clean, modern React app for tracking your insured Star Citizen ship loadouts, seeing what's **Stock** vs. **Upgraded**, planning in-game upgrades with live shop prices, and auto-checking off your shopping list when you re-insure.
+A clean, modern React app for tracking your insured Star Citizen ship loadouts, syncing pledged ships from your RSI Hangar, storing your fleet & screenshots in Firebase, seeing what's **Stock** vs. **Upgraded**, planning in-game upgrades with live shop prices, and auto-checking off your shopping list when you re-insure.
 
 ## Features
 
-- **Screenshot OCR Import (`Ctrl+V`, Drag & Drop, or Browse):** Glare- and bezel-proof local OCR (`tesseract.js`) plus optional **Gemini 2.5 Flash AI Vision** for dusty/shadowed terminals.
+- **RSI Hangar Connect (`extension/`):** Companion Chrome Extension (Manifest V3) that uses your already-logged-in `robertsspaceindustries.com` session to paginate `/en/account/pledges?page=1..N` on button press, mark matching fleet ships as **Pledged** (with pledge title & insurance), and let you review & add missing pledged ships.
+- **Firebase Cloud Sync (Auth + Firestore + Storage):** Sign in with Google or Email/Password to keep your ships, RSI pledge tags, shopping list, and loadout screenshots synced online across devices.
+- **Screenshot OCR Import (`Ctrl+V`, Drag & Drop, or Browse):** Glare- and bezel-proof local OCR (`tesseract.js`) plus optional **Gemini 2.5 Flash AI Vision** for dusty/shadowed terminals, and batch ASOP Fleet Manager imports.
 - **Live Star Citizen Wiki Integration:** Pulls official stock loadouts (including nested turrets and attached sub-vessels like the Drake Command Module) and live component prices/shop locations directly from `api.star-citizen.wiki`.
 - **In-Game Upgrade Planner & Auto-Updating Shopping List:** Plan upgrades on any slot, view prices and stations grouped **By Station** or **By Ship**, and automatically check items off when you re-insure.
 - **Unique Clean URLs:** Every ship gets its own URL (`/ship/prospector`, `/ship/reclaimer`, `/ship/reclaimer-2`, `/shopping-list`).
-- **Light & Dark Mode + Local JSON Backup:** Zero-flash theme toggle and clean local storage ready for Supabase later.
+- **Light & Dark Mode + Local JSON Backup:** Zero-flash theme toggle, local cache fallback, and portable JSON export/import.
 
 ## Local Development
 
@@ -16,6 +18,27 @@ A clean, modern React app for tracking your insured Star Citizen ship loadouts, 
 npm install
 npm run dev
 ```
+
+## RSI Hangar Connect (Companion Chrome Extension)
+
+Browsers block websites from reading authenticated `robertsspaceindustries.com` pages directly due to CORS. The companion extension in `extension/` bridges your live Chrome RSI session to Hangar Ledger without ever touching your RSI password:
+
+1. Open `chrome://extensions` in Chrome (or Edge/Brave) and turn on **Developer mode**.
+2. Click **Load unpacked** and select the `extension` folder inside this repository.
+3. Make sure you are signed into [RSI My Hangar](https://robertsspaceindustries.com/en/account/pledges) in the same Chrome profile.
+4. Open Hangar Ledger (locally or on GitHub Pages) and click **RSI Hangar** in the top navigation bar, then click **Pull & Paginate RSI Hangar**.
+
+## Firebase Setup (Cloud Data & Screenshots)
+
+1. Open the [Firebase Console](https://console.firebase.google.com/) and select your project (or create one).
+2. Add a **Web App** in **Project Settings → Your apps** and copy the Firebase config values.
+3. Enable these Firebase services:
+   - **Authentication → Sign-in method:** Enable **Google** and **Email/Password**.
+   - **Authentication → Settings → Authorized domains:** Add your GitHub Pages domain (e.g. `<your-username>.github.io`). `localhost` is authorized by default.
+   - **Firestore Database:** Create a database and paste the rules from `firebase/firestore.rules`.
+   - **Storage:** Enable Firebase Storage and paste the rules from `firebase/storage.rules`.
+4. **For local development:** Copy `.env.example` to `.env.local` and fill in the `VITE_FIREBASE_*` values.
+5. **For GitHub Pages deployment:** In your GitHub repo, go to **Settings → Secrets and variables → Actions** and add the 6 `VITE_FIREBASE_*` keys from `.env.example` (as Repository Variables or Secrets).
 
 ## Packaging & Deploying to GitHub Pages
 
