@@ -1,6 +1,7 @@
 import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
+  Ban,
   Camera,
   CheckCircle2,
   Cloud,
@@ -10,11 +11,13 @@ import {
   Loader2,
   Moon,
   Shield,
+  ShieldCheck,
   ShoppingCart,
   Sun,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AdminPanel } from './components/AdminPanel';
 import { AuthModal, type CloudSyncState } from './components/AuthModal';
 import { DataDrawer } from './components/DataDrawer';
 import { FleetOverview } from './components/FleetOverview';
@@ -25,11 +28,14 @@ import {
 } from './components/RsiHangarSyncModal';
 import { ShipDetailView } from './components/ShipDetailView';
 import { ShoppingListView } from './components/ShoppingListView';
+import { verifyAdminAccess } from './services/admin';
 import {
   deleteShipFromCloud,
+  getCloudUserProfile,
   loadCloudHangar,
   saveCloudMeta,
   saveShipToCloud,
+  syncCloudUserProfile,
   syncFullHangarToCloud,
   type CloudRsiMeta,
 } from './services/cloudSync';
@@ -37,7 +43,7 @@ import {
   ensureCategoriesLoaded,
   getCachedComponentCatalog,
 } from './services/componentCatalog';
-import { isFirebaseConfigured, subscribeToAuth } from './services/firebase';
+import { isAdminUser, isFirebaseConfigured, subscribeToAuth } from './services/firebase';
 import {
   buildAppUrl,
   parseCurrentRoute,
@@ -62,6 +68,7 @@ import {
   shipsMatchSameModel,
 } from './services/wikiApi';
 import type {
+  CloudUserProfile,
   ComponentCatalogByCategory,
   ComponentCategory,
   ShipStockProfile,
@@ -99,11 +106,17 @@ export default function App() {
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [cloudSyncState, setCloudSyncState] = useState<CloudSyncState>('local');
   const [cloudError, setCloudError] = useState<string | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [adminRulesNeedDeploy, setAdminRulesNeedDeploy] = useState(false);
+  const [isAccountBlocked, setIsAccountBlocked] = useState(false);
+  const [blockedReason, setBlockedReason] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const hydratedUidRef = useRef<string | null>(null);
   const cloudReadyRef = useRef(false);
   const lastSyncedMetaJsonRef = useRef<string>('');
+  const userProfileRef = useRef<CloudUserProfile | null>(null);
+  const lastSyncedProfileSigRef = useRef<string>('');
 
   // Refs to read latest local state during first-time sign-in migration without stale closures
   const shipsRef = useRef(ships);
@@ -130,6 +143,12 @@ export default function App() {
         hydratedUidRef.current = null;
         cloudReadyRef.current = false;
         lastSyncedMetaJsonRef.current = '';
+        lastSyncedProfileSigRef.current = '';
+        userProfileRef.current = null;
+        setIsAdmin(false);
+        setAdminRulesNeedDeploy(false);
+        setIsAccountBlocked(false);
+        setBlockedReason(null);
         setCloudSyncState('local');
         setCloudError(null);
         return;
@@ -138,62 +157,175 @@ export default function App() {
       if (hydratedUidRef.current === user.uid) return;
       hydratedUidRef.current = user.uid;
       cloudReadyRef.current = false;
+      userProfileRef.current = null;
+      lastSyncedProfileSigRef.current = '';
+      setIsAccountBlocked(false);
+      setBlockedReason(null);
+      setIsAdmin(isAdminUser(user));
+      setAdminRulesNeedDeploy(false);
       setCloudSyncState('loading');
       setCloudError(null);
 
-      loadCloudHangar(user.uid)
-        .then(async (cloud) => {
+      // Verify admin permissions against Firestore security rules in parallel
+      verifyAdminAccess(user)
+        .then((access) => {
           if (hydratedUidRef.current !== user.uid) return;
-
-          if (cloud.hasCloudData) {
-            lastSyncedMetaJsonRef.current = JSON.stringify({
-              shoppingList: cloud.shoppingList,
-              rsiMeta: cloud.rsiMeta ?? rsiMetaRef.current,
-            });
-            setShips(cloud.ships);
-            setShoppingList(cloud.shoppingList);
-            if (cloud.rsiMeta) setRsiMeta(cloud.rsiMeta);
-            cloudReadyRef.current = true;
-            setCloudSyncState('synced');
-          } else {
-            // Brand-new Firebase account: seed cloud from current local hangar + upload screenshots
-            setCloudSyncState('syncing');
-            const syncedShips = await syncFullHangarToCloud(
-              user.uid,
-              shipsRef.current,
-              shoppingListRef.current,
-              rsiMetaRef.current,
-              false,
-            );
-            if (hydratedUidRef.current !== user.uid) return;
-            lastSyncedMetaJsonRef.current = JSON.stringify({
-              shoppingList: shoppingListRef.current,
-              rsiMeta: rsiMetaRef.current,
-            });
-            setShips(ensureShipSlugs(syncedShips));
-            cloudReadyRef.current = true;
-            setCloudSyncState('synced');
-            setToastMessage('Connected to Firebase! Uploaded your fleet and screenshots to the cloud.');
-          }
+          setIsAdmin(access.isAdmin || isAdminUser(user, userProfileRef.current?.role));
+          setAdminRulesNeedDeploy(access.rulesNeedDeploy);
         })
-        .catch((err) => {
-          if (hydratedUidRef.current !== user.uid) return;
-          cloudReadyRef.current = true;
+        .catch(() => {
+          // Non-fatal
+        });
+
+      const hydrateUser = async () => {
+        let profile: CloudUserProfile | null = null;
+        try {
+          profile = await getCloudUserProfile(user.uid);
+        } catch {
+          // Non-fatal if older rules without root `users/{uid}` are still deployed
+        }
+
+        if (hydratedUidRef.current !== user.uid) return;
+        userProfileRef.current = profile;
+        if (profile?.role === 'admin') {
+          setIsAdmin(true);
+        }
+
+        if (profile?.blocked) {
+          setIsAccountBlocked(true);
+          setBlockedReason(profile.blockedReason ?? null);
+          cloudReadyRef.current = false;
           setCloudSyncState('error');
           setCloudError(
-            err instanceof Error
-              ? err.message
-              : 'Could not sync with Firebase. Check your Firestore/Storage rules.',
+            profile.blockedReason
+              ? `Account blocked: ${profile.blockedReason}`
+              : 'Your cloud account has been blocked by an administrator.',
           );
-        });
+          return;
+        }
+
+        const cloud = await loadCloudHangar(user.uid);
+        if (hydratedUidRef.current !== user.uid) return;
+
+        let activeShips = cloud.ships;
+        let activeShopping = cloud.shoppingList;
+        let activeRsiMeta = cloud.rsiMeta ?? rsiMetaRef.current;
+
+        if (cloud.hasCloudData) {
+          lastSyncedMetaJsonRef.current = JSON.stringify({
+            shoppingList: cloud.shoppingList,
+            rsiMeta: activeRsiMeta,
+          });
+          setShips(cloud.ships);
+          setShoppingList(cloud.shoppingList);
+          if (cloud.rsiMeta) setRsiMeta(cloud.rsiMeta);
+          cloudReadyRef.current = true;
+          setCloudSyncState('synced');
+        } else {
+          // Brand-new Firebase account: seed cloud from current local hangar + upload screenshots
+          setCloudSyncState('syncing');
+          const syncedShips = await syncFullHangarToCloud(
+            user.uid,
+            shipsRef.current,
+            shoppingListRef.current,
+            rsiMetaRef.current,
+            false,
+          );
+          if (hydratedUidRef.current !== user.uid) return;
+          activeShips = ensureShipSlugs(syncedShips);
+          activeShopping = shoppingListRef.current;
+          activeRsiMeta = rsiMetaRef.current;
+          lastSyncedMetaJsonRef.current = JSON.stringify({
+            shoppingList: activeShopping,
+            rsiMeta: activeRsiMeta,
+          });
+          setShips(activeShips);
+          cloudReadyRef.current = true;
+          setCloudSyncState('synced');
+          setToastMessage('Connected to Firebase! Uploaded your fleet and screenshots to the cloud.');
+        }
+
+        // Upsert root user profile & live summary stats for the Admin Panel
+        try {
+          const check = await syncCloudUserProfile(
+            user,
+            activeShips,
+            activeShopping,
+            activeRsiMeta,
+            profile,
+          );
+          if (hydratedUidRef.current !== user.uid) return;
+          userProfileRef.current = check.profile;
+          lastSyncedProfileSigRef.current = JSON.stringify({
+            ships: activeShips.length,
+            updated: activeShips.filter((s) => s.loadoutUpdated !== false).length,
+            pledged: activeShips.filter((s) => Boolean(s.rsiPledge?.inHangar)).length,
+            shots: activeShips.filter((s) => Boolean(s.screenshotUrl || s.screenshotDataUrl)).length,
+            shopping: activeShopping.filter((it) => it.status !== 'installed').length,
+            handle: activeRsiMeta?.handle ?? null,
+          });
+        } catch {
+          // Non-fatal until updated Firestore rules are deployed
+        }
+      };
+
+      hydrateUser().catch((err) => {
+        if (hydratedUidRef.current !== user.uid) return;
+        cloudReadyRef.current = true;
+        setCloudSyncState('error');
+        setCloudError(
+          err instanceof Error
+            ? err.message
+            : 'Could not sync with Firebase. Check your Firestore/Storage rules.',
+        );
+      });
     });
 
     return () => unsubscribe();
   }, []);
 
+  // Keep `users/{uid}` aggregate counts up to date when ships/shopping/RSI meta change
+  useEffect(() => {
+    if (!authUser || !cloudReadyRef.current || isAccountBlocked) return;
+    const sig = JSON.stringify({
+      ships: ships.length,
+      updated: ships.filter((s) => s.loadoutUpdated !== false).length,
+      pledged: ships.filter((s) => Boolean(s.rsiPledge?.inHangar)).length,
+      shots: ships.filter((s) => Boolean(s.screenshotUrl || s.screenshotDataUrl)).length,
+      shopping: shoppingList.filter((it) => it.status !== 'installed').length,
+      handle: rsiMeta?.handle ?? null,
+    });
+    if (sig === lastSyncedProfileSigRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      syncCloudUserProfile(authUser, ships, shoppingList, rsiMeta, userProfileRef.current)
+        .then((check) => {
+          userProfileRef.current = check.profile;
+          if (check.blocked) {
+            setIsAccountBlocked(true);
+            setBlockedReason(check.blockedReason ?? null);
+            cloudReadyRef.current = false;
+            setCloudSyncState('error');
+            setCloudError(
+              check.blockedReason
+                ? `Account blocked: ${check.blockedReason}`
+                : 'Your cloud account has been blocked by an administrator.',
+            );
+          } else {
+            lastSyncedProfileSigRef.current = sig;
+          }
+        })
+        .catch(() => {
+          // Non-fatal
+        });
+    }, 800);
+
+    return () => window.clearTimeout(timer);
+  }, [authUser, isAccountBlocked, ships, shoppingList, rsiMeta]);
+
   // Persist shoppingList & rsiMeta changes to Firestore only when changed locally (debounced)
   useEffect(() => {
-    if (!authUser || !cloudReadyRef.current) return;
+    if (!authUser || !cloudReadyRef.current || isAccountBlocked) return;
     const serialized = JSON.stringify({ shoppingList, rsiMeta });
     if (serialized === lastSyncedMetaJsonRef.current) return;
     const uid = authUser.uid;
@@ -211,11 +343,11 @@ export default function App() {
         });
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [authUser, shoppingList, rsiMeta]);
+  }, [authUser, isAccountBlocked, shoppingList, rsiMeta]);
 
   const persistShipsToCloud = useCallback(
     (targets: TrackedShip[]) => {
-      if (!authUser || targets.length === 0) return;
+      if (!authUser || isAccountBlocked || targets.length === 0) return;
       const uid = authUser.uid;
       setCloudSyncState('syncing');
       Promise.all(targets.map((s) => saveShipToCloud(uid, s)))
@@ -249,7 +381,7 @@ export default function App() {
           setCloudError(err instanceof Error ? err.message : 'Failed to sync ship to Firebase.');
         });
     },
-    [authUser],
+    [authUser, isAccountBlocked],
   );
 
   const ensureCatalogCategories = useCallback((categories: ComponentCategory[]) => {
@@ -365,6 +497,8 @@ export default function App() {
   useEffect(() => {
     if (route.page === 'shopping') {
       document.title = 'Shopping List — Hangar Ledger';
+    } else if (route.page === 'admin') {
+      document.title = 'Admin Panel — Hangar Ledger';
     } else if (route.page === 'ship' && selectedShip) {
       const label = selectedShip.nickname
         ? `${selectedShip.name} (${selectedShip.nickname})`
@@ -580,7 +714,7 @@ export default function App() {
     const target = ships.find((s) => s.id === shipId);
     setShips((prev) => prev.filter((s) => s.id !== shipId));
     setShoppingList((prev) => prev.filter((p) => p.shipId !== shipId));
-    if (authUser && target) {
+    if (authUser && !isAccountBlocked && target) {
       setCloudSyncState('syncing');
       deleteShipFromCloud(authUser.uid, target)
         .then(() => {
@@ -596,7 +730,7 @@ export default function App() {
   };
 
   const handleForcePullFromCloud = async () => {
-    if (!authUser) return;
+    if (!authUser || isAccountBlocked) return;
     setCloudSyncState('loading');
     const cloud = await loadCloudHangar(authUser.uid);
     lastSyncedMetaJsonRef.current = JSON.stringify({
@@ -611,7 +745,7 @@ export default function App() {
   };
 
   const handleForcePushToCloud = async () => {
-    if (!authUser) return;
+    if (!authUser || isAccountBlocked) return;
     setCloudSyncState('syncing');
     const uploaded = await syncFullHangarToCloud(
       authUser.uid,
@@ -620,7 +754,11 @@ export default function App() {
       rsiMeta,
       true,
     );
-    setShips(ensureShipSlugs(uploaded));
+    const slugged = ensureShipSlugs(uploaded);
+    setShips(slugged);
+    await syncCloudUserProfile(authUser, slugged, shoppingList, rsiMeta, userProfileRef.current).catch(
+      () => {},
+    );
     setCloudSyncState('synced');
     setCloudError(null);
   };
@@ -776,7 +914,7 @@ export default function App() {
                   navigate({ page: 'fleet' });
                 }}
                 className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition cursor-pointer ${
-                  route.page !== 'shopping'
+                  route.page === 'fleet' || route.page === 'ship'
                     ? 'bg-white text-slate-900 shadow-2xs dark:bg-slate-900 dark:text-white'
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                 }`}
@@ -806,6 +944,25 @@ export default function App() {
                   </span>
                 )}
               </a>
+
+              {authUser && isAdmin && (
+                <a
+                  href={buildAppUrl({ page: 'admin' })}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    navigate({ page: 'admin' });
+                  }}
+                  className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition cursor-pointer ${
+                    route.page === 'admin'
+                      ? 'bg-white text-amber-700 shadow-2xs dark:bg-slate-900 dark:text-amber-400'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                  }`}
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                  <span>Admin</span>
+                </a>
+              )}
             </nav>
           </div>
 
@@ -854,9 +1011,11 @@ export default function App() {
               )}
               <span className="hidden lg:inline">
                 {authUser
-                  ? cloudSyncState === 'syncing'
-                    ? 'Syncing…'
-                    : 'Synced'
+                  ? isAccountBlocked
+                    ? 'Blocked'
+                    : cloudSyncState === 'syncing'
+                      ? 'Syncing…'
+                      : 'Synced'
                   : 'Sign In'}
               </span>
             </button>
@@ -898,6 +1057,27 @@ export default function App() {
         </div>
       </header>
 
+      {/* Blocked Account Notice */}
+      {authUser && isAccountBlocked && (
+        <div className="mx-auto max-w-6xl px-4 pt-5 sm:px-6 lg:px-8">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-5 py-3.5 text-sm font-medium text-rose-900 shadow-xs dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-200">
+            <div className="flex items-center gap-2.5">
+              <Ban className="h-5 w-5 shrink-0 text-rose-600 dark:text-rose-400" />
+              <span>
+                Your cloud account ({authUser.email}) has been blocked by an administrator.
+                {blockedReason ? ` Reason: ${blockedReason}` : ''} Cloud sync is disabled.
+              </span>
+            </div>
+            <button
+              onClick={() => setAuthModalOpen(true)}
+              className="rounded-xl border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100 dark:border-rose-500/40 dark:bg-slate-900 dark:text-rose-200 cursor-pointer"
+            >
+              Account Details
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Auto-Reconcile Toast Banner */}
       {toastMessage && (
         <div className="mx-auto max-w-6xl px-4 pt-5 sm:px-6 lg:px-8">
@@ -918,7 +1098,46 @@ export default function App() {
 
       {/* Main Content */}
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
-        {route.page === 'shopping' ? (
+        {route.page === 'admin' ? (
+          authUser && isAdmin ? (
+            <AdminPanel
+              currentUser={authUser}
+              rulesNeedDeploy={adminRulesNeedDeploy}
+              onNotify={(msg) => setToastMessage(msg)}
+            />
+          ) : (
+            <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center shadow-xs dark:border-slate-800 dark:bg-slate-900">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400">
+                <ShieldCheck className="h-6 w-6" />
+              </div>
+              <h2 className="mt-4 text-2xl font-bold text-slate-900 dark:text-white">
+                Admin Access Required
+              </h2>
+              <p className="mx-auto mt-2 max-w-md text-sm text-slate-500 dark:text-slate-400">
+                {authUser
+                  ? `Signed in as ${authUser.email || authUser.uid}, which does not have administrator permissions.`
+                  : 'Sign in with an administrator account to access fleet statistics and user management.'}
+              </p>
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                {!authUser && (
+                  <button
+                    onClick={() => setAuthModalOpen(true)}
+                    className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+                  >
+                    Sign In
+                  </button>
+                )}
+                <button
+                  onClick={() => navigate({ page: 'fleet' })}
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                  Back to Fleet
+                </button>
+              </div>
+            </div>
+          )
+        ) : route.page === 'shopping' ? (
           <ShoppingListView
             items={shoppingList}
             onTogglePurchased={handleTogglePurchased}
@@ -1028,10 +1247,14 @@ export default function App() {
           user={authUser}
           cloudSyncState={cloudSyncState}
           cloudError={cloudError}
+          isAdmin={isAdmin}
+          isBlocked={isAccountBlocked}
+          blockedReason={blockedReason}
           shipCount={ships.length}
           screenshotCount={cloudScreenshotCount}
           onForcePullFromCloud={handleForcePullFromCloud}
           onForcePushToCloud={handleForcePushToCloud}
+          onOpenAdmin={() => navigate({ page: 'admin' })}
           onClose={() => setAuthModalOpen(false)}
         />
       )}
@@ -1042,7 +1265,7 @@ export default function App() {
           ships={ships}
           stockCache={stockCache}
           shoppingList={shoppingList}
-          isCloudSignedIn={Boolean(authUser)}
+          isCloudSignedIn={Boolean(authUser && !isAccountBlocked)}
           onCacheStock={handleCacheStock}
           onImportSnapshot={(importedShips, importedCache, importedShopping) => {
             const slugged = ensureShipSlugs(importedShips);
@@ -1050,7 +1273,7 @@ export default function App() {
             setStockCache((prev) => ({ ...prev, ...importedCache }));
             const nextShopping = importedShopping ?? shoppingList;
             if (importedShopping) setShoppingList(importedShopping);
-            if (authUser) {
+            if (authUser && !isAccountBlocked) {
               setCloudSyncState('syncing');
               syncFullHangarToCloud(authUser.uid, slugged, nextShopping, rsiMeta, true)
                 .then((uploaded) => {

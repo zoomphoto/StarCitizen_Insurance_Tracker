@@ -1,3 +1,4 @@
+import type { User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -13,7 +14,7 @@ import {
   ref,
   uploadBytes,
 } from 'firebase/storage';
-import type { ShoppingListItem, TrackedShip } from '../types';
+import type { CloudUserProfile, ShoppingListItem, TrackedShip } from '../types';
 import { getFirebaseServices } from './firebase';
 import { ensureShipSlugs } from './slugs';
 
@@ -280,4 +281,115 @@ export async function syncFullHangarToCloud(
 
   await saveCloudMeta(uid, shoppingList, rsiMeta);
   return processedShips;
+}
+
+export interface UserProfileBlockCheck {
+  blocked: boolean;
+  blockedReason?: string | null;
+  profile: CloudUserProfile | null;
+}
+
+/**
+ * Reads a user's root profile document (`users/{uid}`) to inspect block status & metadata.
+ */
+export async function getCloudUserProfile(uid: string): Promise<CloudUserProfile | null> {
+  const services = getFirebaseServices();
+  if (!services) return null;
+
+  const userRef = doc(services.db, 'users', uid);
+  const snap = await getDoc(userRef);
+  if (!snap.exists()) return null;
+
+  const data = snap.data() as Partial<CloudUserProfile>;
+  return {
+    uid: data.uid || uid,
+    email: data.email ?? null,
+    displayName: data.displayName ?? null,
+    photoURL: data.photoURL ?? null,
+    emailVerified: Boolean(data.emailVerified),
+    providerIds: Array.isArray(data.providerIds) ? data.providerIds : [],
+    shipCount: typeof data.shipCount === 'number' ? data.shipCount : 0,
+    updatedShipCount: typeof data.updatedShipCount === 'number' ? data.updatedShipCount : 0,
+    pledgedShipCount: typeof data.pledgedShipCount === 'number' ? data.pledgedShipCount : 0,
+    screenshotCount: typeof data.screenshotCount === 'number' ? data.screenshotCount : 0,
+    shoppingItemCount: typeof data.shoppingItemCount === 'number' ? data.shoppingItemCount : 0,
+    rsiHandle: data.rsiHandle ?? null,
+    createdAt: data.createdAt || new Date().toISOString(),
+    lastSeenAt: data.lastSeenAt || data.createdAt || new Date().toISOString(),
+    lastSyncedAt: data.lastSyncedAt,
+    blocked: Boolean(data.blocked),
+    blockedAt: data.blockedAt ?? null,
+    blockedReason: data.blockedReason ?? null,
+    blockedBy: data.blockedBy ?? null,
+    adminNotes: data.adminNotes ?? null,
+    deletedAt: data.deletedAt ?? null,
+    role: data.role === 'admin' ? 'admin' : data.role === 'user' ? 'user' : undefined,
+  };
+}
+
+/**
+ * Upserts the signed-in user's root profile doc (`users/{uid}`) with current identity & fleet counts.
+ * Never touches admin-managed fields (`blocked`, `adminNotes`, etc.) so Firestore rules stay strict.
+ * Returns `{ blocked: true }` without writing if the account is currently blocked.
+ */
+export async function syncCloudUserProfile(
+  user: User,
+  ships: TrackedShip[],
+  shoppingList: ShoppingListItem[],
+  rsiMeta?: CloudRsiMeta,
+  existingProfile?: CloudUserProfile | null,
+): Promise<UserProfileBlockCheck> {
+  const services = getFirebaseServices();
+  if (!services) {
+    return { blocked: false, blockedReason: null, profile: null };
+  }
+
+  const current =
+    existingProfile !== undefined ? existingProfile : await getCloudUserProfile(user.uid);
+  if (current?.blocked) {
+    return {
+      blocked: true,
+      blockedReason: current.blockedReason ?? null,
+      profile: current,
+    };
+  }
+
+  const now = new Date().toISOString();
+  const createdAt =
+    current?.createdAt ||
+    (user.metadata?.creationTime ? new Date(user.metadata.creationTime).toISOString() : now);
+
+  const providerIds = user.providerData
+    .map((p) => p?.providerId)
+    .filter((id): id is string => Boolean(id));
+
+  const payload = {
+    uid: user.uid,
+    email: user.email ?? null,
+    displayName: user.displayName ?? null,
+    photoURL: user.photoURL ?? null,
+    emailVerified: Boolean(user.emailVerified),
+    providerIds,
+    shipCount: ships.length,
+    updatedShipCount: ships.filter((s) => s.loadoutUpdated !== false).length,
+    pledgedShipCount: ships.filter((s) => Boolean(s.rsiPledge?.inHangar)).length,
+    screenshotCount: ships.filter((s) => Boolean(s.screenshotUrl || s.screenshotDataUrl)).length,
+    shoppingItemCount: shoppingList.filter((it) => it.status !== 'installed').length,
+    rsiHandle: rsiMeta?.handle ?? null,
+    createdAt,
+    lastSeenAt: now,
+    lastSyncedAt: now,
+  };
+
+  const userRef = doc(services.db, 'users', user.uid);
+  await setDoc(userRef, payload, { merge: true });
+
+  return {
+    blocked: false,
+    blockedReason: null,
+    profile: {
+      ...(current ?? {}),
+      ...payload,
+    },
+  };
 }

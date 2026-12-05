@@ -249,3 +249,30 @@ export interface ShoppingListItem {
   installedAt?: string;
 }
 
+export interface CloudUserProfile {
+  uid: string;
+  email: string | null;
+  displayName: string | null;
+  photoURL: string | null;
+  emailVerified: boolean;
+  providerIds: string[];
+  role?: 'user' | 'admin';
+  shipCount: number;
+  updatedShipCount: number;
+  pledgedShipCount: number;
+  screenshotCount: number;
+  shoppingItemCount: number;
+  rsiHandle?: string | null;
+  createdAt: string;
+  lastSeenAt: string;
+  lastSyncedAt?: string;
+  /** Admin-only protected fields (enforced in Firestore rules) */
+  blocked?: boolean;
+  blockedAt?: string | null;
+  blockedReason?: string | null;
+  blockedBy?: string | null;
+  adminNotes?: string | null;
+  deletedAt?: string | null;
+}
+
+

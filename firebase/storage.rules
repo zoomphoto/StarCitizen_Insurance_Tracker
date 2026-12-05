@@ -3,8 +3,8 @@ rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
     // Copy this file to firebase/storage.local.rules (gitignored) and replace
-    // with your allowed Google / Firebase Auth email address(es).
-    function isAllowedUser() {
+    // with your admin Google / Firebase Auth email address(es).
+    function isAdmin() {
       return request.auth != null
         && request.auth.token.email_verified == true
         && request.auth.token.email in [
@@ -12,15 +12,23 @@ service firebase.storage {
         ];
     }
 
-    // Only allowlisted authenticated users can read/write/delete their own ship screenshots
-    // Max screenshot upload size: 10 MB, image files only
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function isUserBlocked(userId) {
+      return firestore.exists(/databases/(default)/documents/users/$(userId))
+        && firestore.get(/databases/(default)/documents/users/$(userId)).data.get('blocked', false) == true;
+    }
+
+    // Signed-in non-blocked users can manage their own screenshots; admins can inspect/clean up any user's screenshots.
+    // Max screenshot upload size: 10 MB, image files only.
     match /users/{userId}/screenshots/{fileName} {
-      allow read: if isAllowedUser() && request.auth.uid == userId;
-      allow write: if isAllowedUser()
-                   && request.auth.uid == userId
+      allow read: if isAdmin() || (isOwner(userId) && !isUserBlocked(userId));
+      allow write: if (isAdmin() || (isOwner(userId) && !isUserBlocked(userId)))
                    && request.resource.size < 10 * 1024 * 1024
                    && request.resource.contentType.matches('image/.*');
-      allow delete: if isAllowedUser() && request.auth.uid == userId;
+      allow delete: if isAdmin() || (isOwner(userId) && !isUserBlocked(userId));
     }
 
     // Deny everything else by default

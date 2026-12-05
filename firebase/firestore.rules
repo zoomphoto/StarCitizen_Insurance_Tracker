@@ -3,8 +3,8 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     // Copy this file to firebase/firestore.local.rules (gitignored) and replace
-    // with your allowed Google / Firebase Auth email address(es).
-    function isAllowedUser() {
+    // with your admin Google / Firebase Auth email address(es).
+    function isAdmin() {
       return request.auth != null
         && request.auth.token.email_verified == true
         && request.auth.token.email in [
@@ -12,9 +12,73 @@ service cloud.firestore {
         ];
     }
 
-    // Only allowlisted authenticated users can read/write their own hangar data
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function userDocPath(userId) {
+      return /databases/$(database)/documents/users/$(userId);
+    }
+
+    function isUserBlocked(userId) {
+      return exists(userDocPath(userId))
+        && get(userDocPath(userId)).data.get('blocked', false) == true;
+    }
+
+    function hasAdminFieldsOnCreate() {
+      return request.resource.data.keys().hasAny([
+        'blocked',
+        'blockedAt',
+        'blockedReason',
+        'blockedBy',
+        'adminNotes',
+        'deletedAt',
+        'role'
+      ]);
+    }
+
+    function modifiesAdminFieldsOnUpdate() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny([
+        'blocked',
+        'blockedAt',
+        'blockedReason',
+        'blockedBy',
+        'adminNotes',
+        'deletedAt',
+        'role'
+      ]);
+    }
+
+    // Root user profile documents (stats, user directory, and block status)
+    match /users/{userId} {
+      allow read: if isAdmin() || isOwner(userId);
+      allow create: if isAdmin()
+        || (isOwner(userId) && !hasAdminFieldsOnCreate());
+      allow update: if isAdmin()
+        || (isOwner(userId)
+            && resource.data.get('blocked', false) != true
+            && !modifiesAdminFieldsOnUpdate());
+      allow delete: if isAdmin();
+    }
+
+    // User hangar subcollections (ships, meta/state)
     match /users/{userId}/{document=**} {
-      allow read, write: if isAllowedUser() && request.auth.uid == userId;
+      allow read, write: if isAdmin()
+        || (isOwner(userId) && !isUserBlocked(userId));
+    }
+
+    // Collection-group read access for admins (stats & discovering legacy user hangars)
+    match /{path=**}/ships/{shipId} {
+      allow read: if isAdmin();
+    }
+
+    match /{path=**}/meta/{metaId} {
+      allow read: if isAdmin();
+    }
+
+    // Admin access probe / future admin config
+    match /admin/{document=**} {
+      allow read, write: if isAdmin();
     }
 
     // Deny everything else by default

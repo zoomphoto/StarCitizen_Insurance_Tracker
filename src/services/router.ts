@@ -1,7 +1,8 @@
 export type AppRoute =
   | { page: 'fleet' }
   | { page: 'shopping' }
-  | { page: 'ship'; slug: string };
+  | { page: 'ship'; slug: string }
+  | { page: 'admin' };
 
 /**
  * Computes the base pathname prefix cleanly for both local dev ('/')
@@ -11,7 +12,7 @@ function getBasePrefix(): string {
   // Check if running on GitHub Pages (e.g. username.github.io/repo-name/...)
   if (typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io')) {
     const parts = window.location.pathname.split('/').filter(Boolean);
-    if (parts.length > 0 && parts[0] !== 'ship' && parts[0] !== 'shopping-list') {
+    if (parts.length > 0 && parts[0] !== 'ship' && parts[0] !== 'shopping-list' && parts[0] !== 'admin') {
       return `/${parts[0]}`;
     }
   }
@@ -21,6 +22,7 @@ function getBasePrefix(): string {
 export function buildAppUrl(route: AppRoute): string {
   const prefix = getBasePrefix();
   if (route.page === 'shopping') return `${prefix}/shopping-list`;
+  if (route.page === 'admin') return `${prefix}/admin`;
   if (route.page === 'ship') return `${prefix}/ship/${encodeURIComponent(route.slug)}`;
   return prefix ? `${prefix}/` : '/';
 }
@@ -36,6 +38,10 @@ export function parseCurrentRoute(): AppRoute {
 
   if (path === '/shopping-list') {
     return { page: 'shopping' };
+  }
+
+  if (path === '/admin') {
+    return { page: 'admin' };
   }
 
   const shipMatch = path.match(/^\/ship\/([^/]+)$/);

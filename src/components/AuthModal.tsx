@@ -1,6 +1,7 @@
 import type { User } from 'firebase/auth';
 import {
   AlertCircle,
+  Ban,
   CheckCircle2,
   Cloud,
   CloudOff,
@@ -8,6 +9,7 @@ import {
   LogOut,
   Mail,
   RefreshCw,
+  ShieldCheck,
   UploadCloud,
   X,
 } from 'lucide-react';
@@ -29,10 +31,14 @@ interface AuthModalProps {
   user: User | null;
   cloudSyncState: CloudSyncState;
   cloudError: string | null;
+  isAdmin?: boolean;
+  blockedReason?: string | null;
+  isBlocked?: boolean;
   shipCount: number;
   screenshotCount: number;
   onForcePullFromCloud: () => Promise<void>;
   onForcePushToCloud: () => Promise<void>;
+  onOpenAdmin?: () => void;
   onClose: () => void;
 }
 
@@ -42,10 +48,14 @@ export function AuthModal({
   user,
   cloudSyncState,
   cloudError,
+  isAdmin = false,
+  blockedReason = null,
+  isBlocked = false,
   shipCount,
   screenshotCount,
   onForcePullFromCloud,
   onForcePushToCloud,
+  onOpenAdmin,
   onClose,
 }: AuthModalProps) {
   const [tab, setTab] = useState<AuthTab>('signin');
@@ -231,14 +241,50 @@ export function AuthModal({
                   </div>
                 )}
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-base font-bold text-slate-900 dark:text-white">
-                    {user.displayName || 'Hangar Pilot'}
+                  <div className="flex items-center gap-2">
+                    <div className="truncate text-base font-bold text-slate-900 dark:text-white">
+                      {user.displayName || 'Hangar Pilot'}
+                    </div>
+                    {isAdmin && (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                        <ShieldCheck className="h-3 w-3" />
+                        Admin
+                      </span>
+                    )}
                   </div>
                   <div className="truncate text-sm text-slate-500 dark:text-slate-400">
                     {user.email}
                   </div>
                 </div>
               </div>
+
+              {isBlocked && (
+                <div className="flex items-start gap-2.5 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
+                  <Ban className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                  <div>
+                    <div className="font-bold">Cloud Sync Disabled</div>
+                    <p className="mt-0.5 text-xs">
+                      {blockedReason
+                        ? `Your account has been blocked by an administrator: ${blockedReason}`
+                        : 'Your account has been blocked by an administrator. Contact the site admin for assistance.'}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {isAdmin && onOpenAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenAdmin();
+                  }}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/25 cursor-pointer"
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                  Open Admin Panel
+                </button>
+              )}
 
               {/* Cloud Sync Summary */}
               <div className="rounded-2xl border border-slate-200 p-4 dark:border-slate-800">
@@ -286,7 +332,7 @@ export function AuthModal({
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || isBlocked}
                   onClick={() =>
                     void handleAction(
                       onForcePullFromCloud,
@@ -300,7 +346,7 @@ export function AuthModal({
                 </button>
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || isBlocked}
                   onClick={() =>
                     void handleAction(
                       onForcePushToCloud,
