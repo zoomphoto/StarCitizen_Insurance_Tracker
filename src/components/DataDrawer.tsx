@@ -63,7 +63,7 @@ export function DataDrawer({
     setRefreshingId(uuid);
     setStatusMsg(null);
     try {
-      const updated = await fetchVehicleStockByUuid(uuid);
+      const updated = await fetchVehicleStockByUuid(uuid, true);
       onCacheStock(updated);
       setStatusMsg(`Refreshed ${updated.name} stock data from Star Citizen Wiki.`);
     } catch {
@@ -160,7 +160,8 @@ export function DataDrawer({
                       {profile.name}
                     </div>
                     <div className="font-mono text-xs tabular-nums text-fd-khaki-dark dark:text-fd-khaki">
-                      {profile.stockComponents.length} stock components · Updated{' '}
+                      {profile.stockComponents.length} stock components
+                      {profile.gameVersion ? ` · ${profile.gameVersion}` : ''} · Updated{' '}
                       {new Date(profile.fetchedAt).toLocaleDateString()}
                     </div>
                   </div>

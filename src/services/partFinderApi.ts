@@ -14,6 +14,7 @@ import type {
   VehicleStockEntry,
   VehicleStockSlotItem,
 } from '../types';
+import { applyWikiVersionToParams, applyWikiVersionToUrl } from './apiConfig';
 import { formatComponentType, resolveComponentInfo } from './componentCatalog';
 import { compareLoadoutToStock, namesMatch } from './diffEngine';
 import {
@@ -178,6 +179,16 @@ interface RawWikiItemDetail {
 }
 
 const partDetailCache = new Map<string, PartDetail>();
+
+export function clearPartDetailCache(): number {
+  const size = partDetailCache.size;
+  partDetailCache.clear();
+  return size;
+}
+
+export function getPartDetailCacheSize(): number {
+  return partDetailCache.size;
+}
 
 function formatNum(val: number, decimals = 0): string {
   if (!Number.isFinite(val)) return '—';
@@ -396,7 +407,7 @@ export async function fetchPartDetail(spec: ComponentSpec): Promise<PartDetail> 
   let raw: RawWikiItemDetail | null = null;
 
   if (spec.uuid) {
-    const res = await fetch(`${API_BASE}/items/${encodeURIComponent(spec.uuid)}`);
+    const res = await fetch(applyWikiVersionToUrl(`${API_BASE}/items/${encodeURIComponent(spec.uuid)}`));
     if (res.ok) {
       const json = await res.json();
       if (json?.data) raw = json.data as RawWikiItemDetail;
@@ -410,6 +421,7 @@ export async function fetchPartDetail(spec: ComponentSpec): Promise<PartDetail> 
     params.set('filter[name]', spec.name);
     if (spec.size != null && spec.size >= 0) params.set('filter[size]', String(spec.size));
     params.set('limit', '10');
+    applyWikiVersionToParams(params);
 
     const res = await fetch(`${API_BASE}/items?${params.toString()}`);
     if (res.ok) {
@@ -469,6 +481,7 @@ interface RawCompatPort {
 interface RawCompatVehicle {
   uuid?: string;
   name?: string;
+  version?: string;
   class_name?: string;
   role?: string;
   career?: string;
@@ -612,7 +625,60 @@ function extractVehiclePortData(ports: RawCompatPort[] | null | undefined): {
 }
 
 let memoryVehicleCompat: VehicleCompatibilityEntry[] | null = null;
+let memoryVehicleCompatFetchedAt: number | null = null;
+let memoryVehicleCompatVersion: string | undefined = undefined;
 let inflightVehicleCompat: Promise<VehicleCompatibilityEntry[]> | null = null;
+
+export interface VehicleCompatibilityCacheMeta {
+  count: number;
+  fetchedAt: number | null;
+  gameVersion?: string;
+  isExpired: boolean;
+}
+
+export function getVehicleCompatibilityCacheMeta(): VehicleCompatibilityCacheMeta {
+  if (memoryVehicleCompat && memoryVehicleCompatFetchedAt != null) {
+    return {
+      count: memoryVehicleCompat.length,
+      fetchedAt: memoryVehicleCompatFetchedAt,
+      gameVersion: memoryVehicleCompatVersion,
+      isExpired: Date.now() - memoryVehicleCompatFetchedAt >= VEHICLE_COMPAT_TTL_MS,
+    };
+  }
+  try {
+    const raw = localStorage.getItem(VEHICLE_COMPAT_STORAGE_KEY);
+    if (!raw) {
+      return { count: 0, fetchedAt: null, isExpired: true };
+    }
+    const parsed = JSON.parse(raw) as {
+      fetchedAt?: number;
+      gameVersion?: string;
+      vehicles?: VehicleCompatibilityEntry[];
+    };
+    const count = Array.isArray(parsed?.vehicles) ? parsed.vehicles.length : 0;
+    const fetchedAt = typeof parsed?.fetchedAt === 'number' ? parsed.fetchedAt : null;
+    return {
+      count,
+      fetchedAt,
+      gameVersion: typeof parsed?.gameVersion === 'string' ? parsed.gameVersion : undefined,
+      isExpired: !fetchedAt || Date.now() - fetchedAt >= VEHICLE_COMPAT_TTL_MS,
+    };
+  } catch {
+    return { count: 0, fetchedAt: null, isExpired: true };
+  }
+}
+
+export function clearVehicleCompatibilityCache(): void {
+  memoryVehicleCompat = null;
+  memoryVehicleCompatFetchedAt = null;
+  memoryVehicleCompatVersion = undefined;
+  try {
+    localStorage.removeItem(LEGACY_VEHICLE_COMPAT_STORAGE_KEY);
+    localStorage.removeItem(VEHICLE_COMPAT_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 export function getCachedVehicleCompatibilityIndex(): VehicleCompatibilityEntry[] {
   if (memoryVehicleCompat) return memoryVehicleCompat;
@@ -621,6 +687,7 @@ export function getCachedVehicleCompatibilityIndex(): VehicleCompatibilityEntry[
     if (!raw) return [];
     const parsed = JSON.parse(raw) as {
       fetchedAt?: number;
+      gameVersion?: string;
       vehicles?: VehicleCompatibilityEntry[];
     };
     if (
@@ -631,6 +698,9 @@ export function getCachedVehicleCompatibilityIndex(): VehicleCompatibilityEntry[
       Date.now() - parsed.fetchedAt < VEHICLE_COMPAT_TTL_MS
     ) {
       memoryVehicleCompat = parsed.vehicles;
+      memoryVehicleCompatFetchedAt = parsed.fetchedAt;
+      memoryVehicleCompatVersion =
+        typeof parsed.gameVersion === 'string' ? parsed.gameVersion : undefined;
       return parsed.vehicles;
     }
   } catch {
@@ -650,19 +720,24 @@ export async function fetchVehicleCompatibilityIndex(
 
   inflightVehicleCompat = (async () => {
     try {
+      const fetchInit: RequestInit | undefined = forceRefresh ? { cache: 'no-store' } : undefined;
       const firstRes = await fetch(
-        `${API_BASE}/vehicles?page[size]=50&page[number]=1&include=ports`,
+        applyWikiVersionToUrl(`${API_BASE}/vehicles?page[size]=50&page[number]=1&include=ports`),
+        fetchInit,
       );
       if (!firstRes.ok) throw new Error(`Wiki vehicles API error (${firstRes.status})`);
       const firstJson = await firstRes.json();
-      const lastPage = Math.min(15, Number(firstJson?.meta?.last_page) || 1);
+      const lastPage = Math.min(25, Number(firstJson?.meta?.last_page) || 1);
       const allRaw: RawCompatVehicle[] = Array.isArray(firstJson.data) ? [...firstJson.data] : [];
 
       if (lastPage > 1) {
         const pageNums = Array.from({ length: lastPage - 1 }, (_, i) => i + 2);
         const rest = await Promise.all(
           pageNums.map((p) =>
-            fetch(`${API_BASE}/vehicles?page[size]=50&page[number]=${p}&include=ports`)
+            fetch(
+              applyWikiVersionToUrl(`${API_BASE}/vehicles?page[size]=50&page[number]=${p}&include=ports`),
+              fetchInit,
+            )
               .then((r) => (r.ok ? r.json() : { data: [] }))
               .catch(() => ({ data: [] })),
           ),
@@ -671,6 +746,8 @@ export async function fetchVehicleCompatibilityIndex(
           if (Array.isArray(page?.data)) allRaw.push(...page.data);
         }
       }
+
+      const detectedVersion = allRaw.find((v) => typeof v?.version === 'string' && v.version.trim())?.version?.trim();
 
       // Deduplicate by displayName, preferring shortest canonical class_name (base variant)
       const byDisplay = new Map<string, VehicleCompatibilityEntry>();
@@ -710,13 +787,16 @@ export async function fetchVehicleCompatibilityIndex(
       const list = Array.from(byDisplay.values()).sort((a, b) =>
         a.displayName.localeCompare(b.displayName),
       );
+      const fetchedAt = Date.now();
       memoryVehicleCompat = list;
+      memoryVehicleCompatFetchedAt = fetchedAt;
+      memoryVehicleCompatVersion = detectedVersion;
 
       try {
         localStorage.removeItem(LEGACY_VEHICLE_COMPAT_STORAGE_KEY);
         localStorage.setItem(
           VEHICLE_COMPAT_STORAGE_KEY,
-          JSON.stringify({ fetchedAt: Date.now(), vehicles: list }),
+          JSON.stringify({ fetchedAt, gameVersion: detectedVersion, vehicles: list }),
         );
       } catch {
         // Ignore storage quota errors

@@ -76,6 +76,12 @@ service cloud.firestore {
       allow read: if isAdmin();
     }
 
+    // Global public app configuration (e.g., Star Citizen patch version & cache invalidation epoch)
+    match /appConfig/{document=**} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
     // Admin access probe / future admin config
     match /admin/{document=**} {
       allow read, write: if isAdmin();

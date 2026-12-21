@@ -5,6 +5,7 @@ import type {
   LoadoutItem,
   StockComponent,
 } from '../types';
+import { applyWikiVersionToUrl } from './apiConfig';
 
 const API_BASE = 'https://api.star-citizen.wiki/api';
 const CATALOG_STORAGE_KEY = 'hangar_ledger_component_catalog_v2';
@@ -34,6 +35,11 @@ export const PART_FINDER_CATEGORIES: ComponentCategory[] = [
   ...PART_FINDER_EXTENDED_CATEGORIES,
 ];
 
+export const ALL_COMPONENT_CATALOG_CATEGORIES: ComponentCategory[] = [
+  ...PART_FINDER_CATEGORIES,
+  'Container',
+];
+
 const CATEGORY_TO_WIKI_TYPES: Partial<Record<ComponentCategory, string[]>> = {
   'Shield Generator': ['Shield'],
   'Quantum Drive': ['QuantumDrive'],
@@ -54,11 +60,13 @@ const CATEGORY_TO_WIKI_TYPES: Partial<Record<ComponentCategory, string[]>> = {
 interface PersistedCatalog {
   version: number;
   fetchedAt: Partial<Record<ComponentCategory, number>>;
+  gameVersions?: Partial<Record<ComponentCategory, string>>;
   categories: ComponentCatalogByCategory;
 }
 
 const memoryCatalog: ComponentCatalogByCategory = {};
 const memoryFetchedAt: Partial<Record<ComponentCategory, number>> = {};
+const memoryGameVersions: Partial<Record<ComponentCategory, string>> = {};
 const inflightFetches = new Map<ComponentCategory, Promise<ComponentSpec[]>>();
 let hydratedFromStorage = false;
 
@@ -86,6 +94,15 @@ function hydrateFromStorage(): void {
         }
       }
     }
+    if (parsed.gameVersions && typeof parsed.gameVersions === 'object') {
+      for (const [cat, ver] of Object.entries(parsed.gameVersions) as Array<
+        [ComponentCategory, string]
+      >) {
+        if (typeof ver === 'string' && ver.trim()) {
+          memoryGameVersions[cat] = ver.trim();
+        }
+      }
+    }
   } catch {
     // Ignore malformed localStorage cache
   }
@@ -94,8 +111,9 @@ function hydrateFromStorage(): void {
 function persistToStorage(): void {
   try {
     const payload: PersistedCatalog = {
-      version: 1,
+      version: 2,
       fetchedAt: memoryFetchedAt,
+      gameVersions: memoryGameVersions,
       categories: memoryCatalog,
     };
     localStorage.setItem(CATALOG_STORAGE_KEY, JSON.stringify(payload));
@@ -109,9 +127,106 @@ export function getCachedComponentCatalog(): ComponentCatalogByCategory {
   return { ...memoryCatalog };
 }
 
+export interface CategoryCacheStatus {
+  category: ComponentCategory;
+  count: number;
+  fetchedAt: number | null;
+  gameVersion?: string;
+  isExpired: boolean;
+}
+
+export interface ComponentCatalogCacheMeta {
+  totalItems: number;
+  categoriesLoaded: number;
+  totalCategories: number;
+  oldestFetchedAt: number | null;
+  newestFetchedAt: number | null;
+  gameVersion?: string;
+  categories: CategoryCacheStatus[];
+}
+
+export function getComponentCatalogCacheMeta(): ComponentCatalogCacheMeta {
+  hydrateFromStorage();
+  const now = Date.now();
+  let totalItems = 0;
+  let categoriesLoaded = 0;
+  let oldestFetchedAt: number | null = null;
+  let newestFetchedAt: number | null = null;
+  const versionCounts = new Map<string, number>();
+
+  const categories: CategoryCacheStatus[] = ALL_COMPONENT_CATALOG_CATEGORIES.map((category) => {
+    const list = memoryCatalog[category] || [];
+    const ts = memoryFetchedAt[category] ?? null;
+    const ver = memoryGameVersions[category];
+    if (list.length > 0) {
+      totalItems += list.length;
+      categoriesLoaded++;
+    }
+    if (ts != null) {
+      oldestFetchedAt = oldestFetchedAt == null ? ts : Math.min(oldestFetchedAt, ts);
+      newestFetchedAt = newestFetchedAt == null ? ts : Math.max(newestFetchedAt, ts);
+    }
+    if (ver) {
+      versionCounts.set(ver, (versionCounts.get(ver) || 0) + 1);
+    }
+    return {
+      category,
+      count: list.length,
+      fetchedAt: ts,
+      gameVersion: ver,
+      isExpired: !ts || list.length === 0 || now - ts > CATALOG_TTL_MS,
+    };
+  });
+
+  let gameVersion: string | undefined;
+  let topCount = 0;
+  for (const [ver, cnt] of versionCounts.entries()) {
+    if (cnt > topCount) {
+      topCount = cnt;
+      gameVersion = ver;
+    }
+  }
+
+  return {
+    totalItems,
+    categoriesLoaded,
+    totalCategories: ALL_COMPONENT_CATALOG_CATEGORIES.length,
+    oldestFetchedAt,
+    newestFetchedAt,
+    gameVersion,
+    categories,
+  };
+}
+
+export function clearComponentCatalogCache(category?: ComponentCategory): void {
+  hydrateFromStorage();
+  if (category) {
+    delete memoryCatalog[category];
+    delete memoryFetchedAt[category];
+    delete memoryGameVersions[category];
+    persistToStorage();
+    return;
+  }
+  for (const key of Object.keys(memoryCatalog) as ComponentCategory[]) {
+    delete memoryCatalog[key];
+  }
+  for (const key of Object.keys(memoryFetchedAt) as ComponentCategory[]) {
+    delete memoryFetchedAt[key];
+  }
+  for (const key of Object.keys(memoryGameVersions) as ComponentCategory[]) {
+    delete memoryGameVersions[key];
+  }
+  try {
+    localStorage.removeItem(CATALOG_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 interface RawWikiCatalogItem {
   uuid?: string;
   name?: string;
+  version?: string;
   size?: number;
   grade?: string | number | null;
   class?: string | null;
@@ -127,18 +242,29 @@ function isInternalDebugName(name: string): boolean {
   return false;
 }
 
-async function fetchSingleWikiType(wikiType: string, category: ComponentCategory): Promise<ComponentSpec[]> {
+async function fetchSingleWikiType(
+  wikiType: string,
+  category: ComponentCategory,
+  forceRefresh = false,
+): Promise<{ specs: ComponentSpec[]; gameVersion?: string }> {
   const specs: ComponentSpec[] = [];
-  const maxPages = 5;
+  let gameVersion: string | undefined;
+  const maxPages = 6;
+  const fetchInit: RequestInit | undefined = forceRefresh ? { cache: 'no-store' } : undefined;
 
   for (let page = 1; page <= maxPages; page++) {
-    const url = `${API_BASE}/items?filter[type]=${encodeURIComponent(wikiType)}&limit=200&page=${page}`;
-    const res = await fetch(url);
+    const url = applyWikiVersionToUrl(
+      `${API_BASE}/items?filter[type]=${encodeURIComponent(wikiType)}&limit=200&page=${page}`,
+    );
+    const res = await fetch(url, fetchInit);
     if (!res.ok) break;
     const json = await res.json();
     const rows: RawWikiCatalogItem[] = Array.isArray(json.data) ? json.data : [];
 
     for (const row of rows) {
+      if (!gameVersion && typeof row.version === 'string' && row.version.trim()) {
+        gameVersion = row.version.trim();
+      }
       if (!row.name || isInternalDebugName(row.name)) continue;
       const itemClass =
         typeof row.class === 'string' && row.class.trim().length > 0 ? row.class.trim() : undefined;
@@ -163,19 +289,27 @@ async function fetchSingleWikiType(wikiType: string, category: ComponentCategory
     if (page >= lastPage) break;
   }
 
-  return specs;
+  return { specs, gameVersion };
 }
 
-async function fetchCategorySpecs(category: ComponentCategory): Promise<ComponentSpec[]> {
+async function fetchCategorySpecs(
+  category: ComponentCategory,
+  forceRefresh = false,
+): Promise<ComponentSpec[]> {
   const wikiTypes = CATEGORY_TO_WIKI_TYPES[category];
   if (!wikiTypes || wikiTypes.length === 0) return [];
 
-  const existingPromise = inflightFetches.get(category);
-  if (existingPromise) return existingPromise;
+  if (!forceRefresh) {
+    const existingPromise = inflightFetches.get(category);
+    if (existingPromise) return existingPromise;
+  }
 
   const task = (async () => {
-    const batches = await Promise.all(wikiTypes.map((wt) => fetchSingleWikiType(wt, category)));
-    const combined = batches.flat();
+    const batches = await Promise.all(
+      wikiTypes.map((wt) => fetchSingleWikiType(wt, category, forceRefresh)),
+    );
+    const combined = batches.flatMap((b) => b.specs);
+    const detectedVersion = batches.find((b) => b.gameVersion)?.gameVersion;
 
     // Deduplicate by lowercase name + size while preferring entries with uuid/itemClass/grade/manufacturer
     const byKey = new Map<string, ComponentSpec>();
@@ -201,6 +335,9 @@ async function fetchCategorySpecs(category: ComponentCategory): Promise<Componen
     if (deduped.length > 0) {
       memoryCatalog[category] = deduped;
       memoryFetchedAt[category] = Date.now();
+      if (detectedVersion) {
+        memoryGameVersions[category] = detectedVersion;
+      }
       persistToStorage();
     }
     return deduped;
@@ -218,19 +355,53 @@ async function fetchCategorySpecs(category: ComponentCategory): Promise<Componen
  */
 export async function ensureCategoriesLoaded(
   categories: ComponentCategory[],
+  forceRefresh = false,
 ): Promise<ComponentCatalogByCategory> {
   hydrateFromStorage();
   const now = Date.now();
   const unique = Array.from(new Set(categories)).filter((c) => Boolean(CATEGORY_TO_WIKI_TYPES[c]));
 
-  const toFetch = unique.filter((cat) => {
-    const cached = memoryCatalog[cat];
-    const ts = memoryFetchedAt[cat] || 0;
-    return !cached || cached.length === 0 || now - ts > CATALOG_TTL_MS;
-  });
+  const toFetch = forceRefresh
+    ? unique
+    : unique.filter((cat) => {
+        const cached = memoryCatalog[cat];
+        const ts = memoryFetchedAt[cat] || 0;
+        return !cached || cached.length === 0 || now - ts > CATALOG_TTL_MS;
+      });
 
   if (toFetch.length > 0) {
-    await Promise.allSettled(toFetch.map((cat) => fetchCategorySpecs(cat)));
+    await Promise.allSettled(toFetch.map((cat) => fetchCategorySpecs(cat, forceRefresh)));
+  }
+
+  return { ...memoryCatalog };
+}
+
+export async function refreshComponentCategory(
+  category: ComponentCategory,
+): Promise<ComponentCatalogByCategory> {
+  hydrateFromStorage();
+  await fetchCategorySpecs(category, true);
+  return { ...memoryCatalog };
+}
+
+export async function refreshAllComponentCategories(
+  onProgress?: (completed: number, total: number, currentCategory: ComponentCategory) => void,
+): Promise<ComponentCatalogByCategory> {
+  hydrateFromStorage();
+  const total = ALL_COMPONENT_CATALOG_CATEGORIES.length;
+  let completed = 0;
+
+  // Fetch in small batches of 3 to stay fast and polite to api.star-citizen.wiki
+  const BATCH_SIZE = 3;
+  for (let i = 0; i < total; i += BATCH_SIZE) {
+    const batch = ALL_COMPONENT_CATALOG_CATEGORIES.slice(i, i + BATCH_SIZE);
+    await Promise.allSettled(
+      batch.map(async (cat) => {
+        await fetchCategorySpecs(cat, true);
+        completed += 1;
+        onProgress?.(completed, total, cat);
+      }),
+    );
   }
 
   return { ...memoryCatalog };

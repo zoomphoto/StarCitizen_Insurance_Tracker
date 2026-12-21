@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Database,
   Download,
   ExternalLink,
   Eye,
@@ -40,13 +41,20 @@ import {
   type AdminUserRecord,
 } from '../services/admin';
 import { firebaseProjectId } from '../services/firebase';
-import type { TrackedShip } from '../types';
+import type { ComponentCatalogByCategory, ShipStockProfile, TrackedShip } from '../types';
+import { AdminApiDataPanel } from './AdminApiDataPanel';
 
 interface AdminPanelProps {
   currentUser: User;
   rulesNeedDeploy?: boolean;
+  fleetShips: TrackedShip[];
+  stockCache: Record<string, ShipStockProfile>;
+  onUpdateStockCache: (updates: Record<string, ShipStockProfile>) => void;
+  onUpdateComponentCatalog: (catalog: ComponentCatalogByCategory) => void;
   onNotify: (message: string) => void;
 }
+
+type AdminTab = 'users' | 'api-data';
 
 type UserFilter = 'all' | 'active' | 'blocked' | 'with-ships';
 type SortKey = 'ships' | 'lastSeen' | 'joined' | 'email';
@@ -79,8 +87,16 @@ function formatExactDate(iso?: string): string | undefined {
 export function AdminPanel({
   currentUser,
   rulesNeedDeploy = false,
+  fleetShips,
+  stockCache,
+  onUpdateStockCache,
+  onUpdateComponentCatalog,
   onNotify,
 }: AdminPanelProps) {
+  const [activeTab, setActiveTab] = useState<AdminTab>('users');
+  const [apiLiveVersion, setApiLiveVersion] = useState<string | undefined>(undefined);
+  const [apiHasStaleCaches, setApiHasStaleCaches] = useState(false);
+
   const [data, setData] = useState<AdminDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -416,26 +432,105 @@ export function AdminPanel({
               Firebase Auth
             </a>
           )}
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            disabled={!data || data.users.length === 0}
-            className="inline-flex items-center gap-2 rounded-[4px] border border-fd-olive/50 bg-fd-olive/12 px-3.5 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-olive transition hover:bg-fd-olive hover:text-fd-cream disabled:opacity-50 dark:border-fd-olive-light/50 dark:bg-fd-olive/30 dark:text-fd-cream cursor-pointer"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Export CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => void loadDashboard()}
-            disabled={loading || refreshing}
-            className="inline-flex items-center gap-2 rounded-[4px] bg-fd-vermilion px-4 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream shadow-xs transition hover:bg-fd-vermilion-hover disabled:opacity-50 cursor-pointer"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading || refreshing ? 'animate-spin' : ''}`} />
-            Refresh Stats
-          </button>
+          {activeTab === 'users' && (
+            <>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                disabled={!data || data.users.length === 0}
+                className="inline-flex items-center gap-2 rounded-[4px] border border-fd-olive/50 bg-fd-olive/12 px-3.5 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-olive transition hover:bg-fd-olive hover:text-fd-cream disabled:opacity-50 dark:border-fd-olive-light/50 dark:bg-fd-olive/30 dark:text-fd-cream cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => void loadDashboard()}
+                disabled={loading || refreshing}
+                className="inline-flex items-center gap-2 rounded-[4px] bg-fd-vermilion px-4 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream shadow-xs transition hover:bg-fd-vermilion-hover disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loading || refreshing ? 'animate-spin' : ''}`}
+                />
+                Refresh Stats
+              </button>
+            </>
+          )}
         </div>
       </div>
+
+      {/* Admin Section Switcher */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3 dark:border-fd-steel">
+        <button
+          type="button"
+          onClick={() => setActiveTab('users')}
+          className={`inline-flex items-center gap-2 rounded-[4px] px-4 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] transition cursor-pointer ${
+            activeTab === 'users'
+              ? 'bg-fd-charcoal text-fd-cream shadow-xs dark:bg-fd-vermilion dark:text-fd-cream'
+              : 'border border-slate-200 bg-fd-cream-card text-slate-600 hover:border-fd-olive hover:text-fd-charcoal dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki dark:hover:text-fd-cream'
+          }`}
+        >
+          <Users className="h-4 w-4" />
+          Users &amp; Fleet
+          {stats && (
+            <span
+              className={`rounded-[2px] px-1.5 py-0.5 font-mono text-[11px] ${
+                activeTab === 'users'
+                  ? 'bg-white/20 text-fd-cream'
+                  : 'bg-slate-100 text-slate-700 dark:bg-fd-steel dark:text-fd-cream'
+              }`}
+            >
+              {stats.totalUsers}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('api-data')}
+          className={`inline-flex items-center gap-2 rounded-[4px] px-4 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] transition cursor-pointer ${
+            activeTab === 'api-data'
+              ? 'bg-fd-charcoal text-fd-cream shadow-xs dark:bg-fd-vermilion dark:text-fd-cream'
+              : 'border border-slate-200 bg-fd-cream-card text-slate-600 hover:border-fd-olive hover:text-fd-charcoal dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki dark:hover:text-fd-cream'
+          }`}
+        >
+          <Database className="h-4 w-4" />
+          API Data &amp; Patches
+          {apiLiveVersion && (
+            <span
+              className={`rounded-[2px] px-1.5 py-0.5 font-mono text-[10px] ${
+                activeTab === 'api-data'
+                  ? 'bg-white/20 text-fd-cream'
+                  : 'bg-fd-olive/15 text-fd-olive dark:bg-fd-olive/35 dark:text-fd-cream'
+              }`}
+            >
+              {apiLiveVersion.split('-')[0]}
+            </span>
+          )}
+          {apiHasStaleCaches && (
+            <span
+              className="h-2 w-2 rounded-full bg-amber-500"
+              title="Some cached datasets are behind the target patch version"
+            />
+          )}
+        </button>
+      </div>
+
+      {activeTab === 'api-data' ? (
+        <AdminApiDataPanel
+          currentUser={currentUser}
+          fleetShips={fleetShips}
+          stockCache={stockCache}
+          onUpdateStockCache={onUpdateStockCache}
+          onUpdateComponentCatalog={onUpdateComponentCatalog}
+          onNotify={onNotify}
+          onLiveVersionDetected={(info) => {
+            setApiLiveVersion(info.liveDefaultVersion);
+            setApiHasStaleCaches(info.hasStaleCaches);
+          }}
+        />
+      ) : (
+        <>
 
       {/* Email Verification Warning */}
       {!currentUser.emailVerified && (
@@ -1000,6 +1095,8 @@ export function AdminPanel({
           </div>
         </>
       ) : null}
+        </>
+      )}
 
       {/* Inspect User Fleet Modal */}
       {inspectUser && (

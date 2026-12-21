@@ -1,0 +1,1383 @@
+import type { User } from 'firebase/auth';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Cpu,
+  Database,
+  ExternalLink,
+  HardDrive,
+  Info,
+  Layers,
+  Loader2,
+  Package,
+  Radio,
+  RefreshCw,
+  Rocket,
+  Search,
+  Sparkles,
+  Trash2,
+  Wrench,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  fetchGlobalApiSyncConfig,
+  fetchWikiGameVersions,
+  getLocalApiSyncConfig,
+  saveGlobalApiSyncConfig,
+  setLocalApiSyncConfig,
+} from '../services/apiConfig';
+import {
+  clearAllLocalApiCaches,
+  getApiCacheSnapshot,
+  refreshStockBaselinesBatch,
+  syncAllApiDatasets,
+  type ApiCacheSnapshot,
+  type FullApiSyncProgress,
+} from '../services/apiSyncManager';
+import {
+  clearComponentCatalogCache,
+  getCachedComponentCatalog,
+  refreshAllComponentCategories,
+  refreshComponentCategory,
+} from '../services/componentCatalog';
+import {
+  clearPartDetailCache,
+  clearVehicleCompatibilityCache,
+  fetchVehicleCompatibilityIndex,
+} from '../services/partFinderApi';
+import {
+  clearUpgradeCatalogCache,
+  clearVehiclesCatalogCache,
+  fetchAllVehiclesCatalog,
+  fetchVehicleStockByUuid,
+} from '../services/wikiApi';
+import type {
+  ComponentCatalogByCategory,
+  ComponentCategory,
+  GlobalApiSyncConfig,
+  ShipStockProfile,
+  TrackedShip,
+  WikiGameVersion,
+} from '../types';
+
+interface AdminApiDataPanelProps {
+  currentUser: User;
+  fleetShips: TrackedShip[];
+  stockCache: Record<string, ShipStockProfile>;
+  onUpdateStockCache: (updates: Record<string, ShipStockProfile>) => void;
+  onUpdateComponentCatalog: (catalog: ComponentCatalogByCategory) => void;
+  onNotify: (message: string) => void;
+  onLiveVersionDetected?: (info: {
+    liveDefaultVersion?: string;
+    hasStaleCaches: boolean;
+  }) => void;
+}
+
+function formatTimeAgo(tsOrIso?: number | string | null): string {
+  if (!tsOrIso) return 'Never';
+  const ts = typeof tsOrIso === 'number' ? tsOrIso : Date.parse(tsOrIso);
+  if (Number.isNaN(ts) || ts <= 0) return 'Never';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days}d ago`;
+  return new Date(ts).toLocaleDateString();
+}
+
+function formatReleaseDate(iso?: string): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+function shortPatchLabel(code?: string): string {
+  if (!code) return 'Unknown';
+  return code;
+}
+
+export function AdminApiDataPanel({
+  currentUser,
+  fleetShips,
+  stockCache,
+  onUpdateStockCache,
+  onUpdateComponentCatalog,
+  onNotify,
+  onLiveVersionDetected,
+}: AdminApiDataPanelProps) {
+  const [versions, setVersions] = useState<WikiGameVersion[]>([]);
+  const [checkingVersions, setCheckingVersions] = useState(true);
+  const [versionsError, setVersionsError] = useState<string | null>(null);
+  const [versionsCheckedAt, setVersionsCheckedAt] = useState<number | null>(null);
+
+  const [apiConfig, setApiConfig] = useState<GlobalApiSyncConfig>(() => getLocalApiSyncConfig());
+  const [appConfigRulesNeedDeploy, setAppConfigRulesNeedDeploy] = useState(false);
+  const [snapshotTick, setSnapshotTick] = useState(0);
+
+  // Busy states
+  const [fullSyncProgress, setFullSyncProgress] = useState<FullApiSyncProgress | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [batchStatusMsg, setBatchStatusMsg] = useState<string | null>(null);
+  const [pushingGlobal, setPushingGlobal] = useState(false);
+  const [patchNotesDraft, setPatchNotesDraft] = useState('');
+
+  // Expandable sections
+  const [componentsExpanded, setComponentsExpanded] = useState(true);
+  const [baselinesExpanded, setBaselinesExpanded] = useState(false);
+  const [versionsListExpanded, setVersionsListExpanded] = useState(false);
+  const [baselineSearch, setBaselineSearch] = useState('');
+
+  const snapshot: ApiCacheSnapshot = useMemo(() => {
+    void snapshotTick;
+    return getApiCacheSnapshot(stockCache);
+  }, [stockCache, snapshotTick]);
+
+  const refreshSnapshot = useCallback(() => {
+    setSnapshotTick((t) => t + 1);
+  }, []);
+
+  const checkLiveVersions = useCallback(async (showToast = false) => {
+    setCheckingVersions(true);
+    setVersionsError(null);
+    try {
+      const list = await fetchWikiGameVersions();
+      setVersions(list);
+      setVersionsCheckedAt(Date.now());
+      if (showToast) {
+        const def = list.find((v) => v.isDefault) || list[0];
+        onNotify(
+          def
+            ? `Star Citizen Wiki API is currently serving ${def.code} (${list.length} versions available).`
+            : 'Checked api.star-citizen.wiki game versions.',
+        );
+      }
+    } catch (err) {
+      setVersionsError(
+        err instanceof Error ? err.message : 'Could not reach api.star-citizen.wiki.',
+      );
+    } finally {
+      setCheckingVersions(false);
+    }
+  }, [onNotify]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchWikiGameVersions()
+      .then((list) => {
+        if (cancelled) return;
+        setVersions(list);
+        setVersionsCheckedAt(Date.now());
+        setVersionsError(null);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setVersionsError(
+          err instanceof Error ? err.message : 'Could not reach api.star-citizen.wiki.',
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingVersions(false);
+      });
+
+    fetchGlobalApiSyncConfig(true)
+      .then((res) => {
+        if (cancelled) return;
+        setApiConfig(res.config);
+        setPatchNotesDraft(res.config.notes || '');
+        setAppConfigRulesNeedDeploy(res.appConfigRulesNeedDeploy);
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const liveDefaultVersion = useMemo(
+    () => versions.find((v) => v.isDefault) || versions[0] || null,
+    [versions],
+  );
+
+  const effectiveTargetVersion = apiConfig.pinnedVersion || liveDefaultVersion?.code;
+
+  // Detect any dataset whose cached version lags behind the target patch version
+  const driftReasons = useMemo(() => {
+    if (!effectiveTargetVersion) return [];
+    const reasons: string[] = [];
+    if (
+      snapshot.vehicles.count > 0 &&
+      snapshot.vehicles.gameVersion &&
+      snapshot.vehicles.gameVersion !== effectiveTargetVersion
+    ) {
+      reasons.push(`Ships Index (${snapshot.vehicles.gameVersion})`);
+    }
+    if (
+      snapshot.compatibility.count > 0 &&
+      snapshot.compatibility.gameVersion &&
+      snapshot.compatibility.gameVersion !== effectiveTargetVersion
+    ) {
+      reasons.push(`Ship Ports Index (${snapshot.compatibility.gameVersion})`);
+    }
+    if (
+      snapshot.components.totalItems > 0 &&
+      snapshot.components.gameVersion &&
+      snapshot.components.gameVersion !== effectiveTargetVersion
+    ) {
+      reasons.push(`Components Catalog (${snapshot.components.gameVersion})`);
+    }
+    const staleBaselineCount = Object.values(stockCache).filter(
+      (p) => !p.gameVersion || p.gameVersion !== effectiveTargetVersion,
+    ).length;
+    if (staleBaselineCount > 0) {
+      reasons.push(`${staleBaselineCount} Ship Stock Baseline${staleBaselineCount === 1 ? '' : 's'}`);
+    }
+    return reasons;
+  }, [effectiveTargetVersion, snapshot, stockCache]);
+
+  useEffect(() => {
+    onLiveVersionDetected?.({
+      liveDefaultVersion: liveDefaultVersion?.code,
+      hasStaleCaches: driftReasons.length > 0,
+    });
+  }, [liveDefaultVersion, driftReasons.length, onLiveVersionDetected]);
+
+  const isAnyBusy = fullSyncProgress !== null || busyKey !== null || pushingGlobal;
+
+  const handleSelectTargetVersion = async (nextPinned: string | null) => {
+    const updatedLocal = setLocalApiSyncConfig({
+      ...apiConfig,
+      pinnedVersion: nextPinned,
+    });
+    setApiConfig(updatedLocal);
+    // Clear volatile memory caches immediately when switching target version
+    clearUpgradeCatalogCache();
+    clearPartDetailCache();
+    refreshSnapshot();
+    onNotify(
+      nextPinned
+        ? `Target API version switched to ${nextPinned}. Click "Sync All API Data" to pull this patch.`
+        : 'Target API version set to Auto (always latest Star Citizen Wiki live version).',
+    );
+  };
+
+  const handleSyncAll = async (alsoPushToAllUsers = false) => {
+    setBatchStatusMsg(null);
+    setFullSyncProgress({
+      stepIndex: 1,
+      totalSteps: 4,
+      label: 'Starting Full API Sync',
+      detail: 'Preparing to pull latest ships, ports, components, and stock baselines…',
+      percent: 4,
+    });
+
+    try {
+      const result = await syncAllApiDatasets({
+        stockCache,
+        fleetShips,
+        onProgress: (prog) => setFullSyncProgress(prog),
+      });
+
+      onUpdateComponentCatalog(result.componentCatalog);
+      onUpdateStockCache(result.updatedStockProfiles);
+      refreshSnapshot();
+
+      const activeVer = result.detectedVersion || effectiveTargetVersion;
+      const nextConfig: GlobalApiSyncConfig = {
+        ...apiConfig,
+        detectedApiVersion: activeVer,
+        cacheEpoch: alsoPushToAllUsers ? apiConfig.cacheEpoch + 1 : apiConfig.cacheEpoch,
+        lastSyncedAt: new Date().toISOString(),
+        lastSyncedBy: currentUser.email || currentUser.uid,
+        notes: patchNotesDraft.trim() || apiConfig.notes,
+      };
+
+      const saved = await saveGlobalApiSyncConfig(nextConfig);
+      setApiConfig(saved.config);
+      setAppConfigRulesNeedDeploy(saved.appConfigRulesNeedDeploy);
+
+      const failSuffix = result.stockFailed > 0 ? ` (${result.stockFailed} ship baselines failed)` : '';
+      const pushSuffix = alsoPushToAllUsers
+        ? ` · Published Epoch #${saved.config.cacheEpoch} to all users`
+        : '';
+      const summary = `Synced ${result.vehiclesCount} ships, ${result.compatCount} port maps, ${result.componentsCount} components, and ${result.stockSucceeded} stock baselines${
+        activeVer ? ` (${activeVer})` : ''
+      }${failSuffix}${pushSuffix}.`;
+      setBatchStatusMsg(summary);
+      onNotify(summary);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Full API sync failed.';
+      setBatchStatusMsg(`Error: ${msg}`);
+      onNotify(msg);
+    } finally {
+      setFullSyncProgress(null);
+    }
+  };
+
+  const handlePushGlobalRefresh = async () => {
+    setPushingGlobal(true);
+    setBatchStatusMsg(null);
+    try {
+      const nextEpoch = (apiConfig.cacheEpoch || 1) + 1;
+      const nextConfig: GlobalApiSyncConfig = {
+        ...apiConfig,
+        cacheEpoch: nextEpoch,
+        detectedApiVersion: effectiveTargetVersion || apiConfig.detectedApiVersion,
+        lastSyncedAt: new Date().toISOString(),
+        lastSyncedBy: currentUser.email || currentUser.uid,
+        notes: patchNotesDraft.trim() || undefined,
+      };
+      const res = await saveGlobalApiSyncConfig(nextConfig);
+      setApiConfig(res.config);
+      setAppConfigRulesNeedDeploy(res.appConfigRulesNeedDeploy);
+      if (res.savedTo === 'appConfig') {
+        const msg = `Published cache refresh Epoch #${nextEpoch} (${
+          res.config.pinnedVersion || liveDefaultVersion?.code || 'Auto'
+        }). All users will automatically refresh stale caches on their next visit.`;
+        setBatchStatusMsg(msg);
+        onNotify(msg);
+      } else if (res.appConfigRulesNeedDeploy) {
+        const msg = `Saved Epoch #${nextEpoch} locally/admin-only. Deploy updated Firestore rules (npm run deploy:firebase:all) so all users receive automatic cache invalidation.`;
+        setBatchStatusMsg(msg);
+        onNotify(msg);
+      } else {
+        onNotify(`Saved Epoch #${nextEpoch} locally.`);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to publish refresh epoch.');
+    } finally {
+      setPushingGlobal(false);
+    }
+  };
+
+  const handleRefreshVehicles = async () => {
+    setBusyKey('vehicles');
+    setBatchStatusMsg(null);
+    try {
+      const list = await fetchAllVehiclesCatalog(true);
+      refreshSnapshot();
+      onNotify(`Refreshed Ships Index (${list.length} ships) from api.star-citizen.wiki.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to refresh Ships Index.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleClearVehicles = () => {
+    clearVehiclesCatalogCache();
+    refreshSnapshot();
+    onNotify('Cleared Ships Index cache.');
+  };
+
+  const handleRefreshCompat = async () => {
+    setBusyKey('compat');
+    setBatchStatusMsg(null);
+    try {
+      const list = await fetchVehicleCompatibilityIndex(true);
+      refreshSnapshot();
+      onNotify(`Refreshed Ship Ports & Compatibility Index (${list.length} ships).`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to refresh Ship Ports Index.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleClearCompat = () => {
+    clearVehicleCompatibilityCache();
+    refreshSnapshot();
+    onNotify('Cleared Ship Ports & Compatibility cache.');
+  };
+
+  const handleFlushMemoryCaches = () => {
+    const upCleared = clearUpgradeCatalogCache();
+    const pdCleared = clearPartDetailCache();
+    refreshSnapshot();
+    onNotify(
+      `Flushed in-memory caches (${upCleared} upgrade catalog & ${pdCleared} part detail entries).`,
+    );
+  };
+
+  const handleRefreshAllComponents = async () => {
+    setBusyKey('components-all');
+    setBatchStatusMsg('Refreshing all 14 component categories…');
+    try {
+      clearUpgradeCatalogCache();
+      clearPartDetailCache();
+      const updated = await refreshAllComponentCategories((done, total, cat) => {
+        setBatchStatusMsg(`Refreshing components: ${cat} (${done}/${total})…`);
+      });
+      onUpdateComponentCatalog(updated);
+      refreshSnapshot();
+      const totalItems = Object.values(updated).reduce((sum, list) => sum + (list?.length || 0), 0);
+      const msg = `Refreshed all 14 component categories (${totalItems.toLocaleString()} items).`;
+      setBatchStatusMsg(msg);
+      onNotify(msg);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to refresh components.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleRefreshSingleCategory = async (category: ComponentCategory) => {
+    setBusyKey(`cat:${category}`);
+    try {
+      clearUpgradeCatalogCache();
+      clearPartDetailCache();
+      const updated = await refreshComponentCategory(category);
+      onUpdateComponentCatalog(updated);
+      refreshSnapshot();
+      const count = updated[category]?.length || 0;
+      onNotify(`Refreshed ${category} (${count} components) from api.star-citizen.wiki.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : `Failed to refresh ${category}.`);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleClearAllComponents = () => {
+    clearComponentCatalogCache();
+    clearUpgradeCatalogCache();
+    clearPartDetailCache();
+    onUpdateComponentCatalog(getCachedComponentCatalog());
+    refreshSnapshot();
+    onNotify('Cleared all cached component categories.');
+  };
+
+  const handleRefreshAllBaselines = async (includeFleetMissing = false) => {
+    setBusyKey('baselines-all');
+    const targets = [
+      ...Object.values(stockCache).map((p) => ({ uuid: p.uuid, name: p.name })),
+      ...(includeFleetMissing
+        ? fleetShips.map((s) => ({ uuid: s.shipUuid, name: s.name }))
+        : []),
+    ];
+    if (targets.length === 0) {
+      setBusyKey(null);
+      onNotify('No ship stock baselines to refresh.');
+      return;
+    }
+
+    setBatchStatusMsg(`Refreshing ${targets.length} ship stock baselines…`);
+    try {
+      const res = await refreshStockBaselinesBatch(targets, (done, total, name) => {
+        setBatchStatusMsg(`Refreshing stock baseline: ${name} (${done}/${total})…`);
+      });
+      onUpdateStockCache(res.updatedProfiles);
+      refreshSnapshot();
+      const msg = `Refreshed ${res.succeeded} ship stock baseline${
+        res.succeeded === 1 ? '' : 's'
+      }${res.failed.length > 0 ? ` (${res.failed.length} failed)` : ''}.`;
+      setBatchStatusMsg(msg);
+      onNotify(msg);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to refresh stock baselines.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleRefreshSingleBaseline = async (profile: ShipStockProfile) => {
+    setBusyKey(`stock:${profile.uuid}`);
+    try {
+      const fresh = await fetchVehicleStockByUuid(profile.uuid, true);
+      onUpdateStockCache({ [fresh.uuid]: fresh });
+      refreshSnapshot();
+      onNotify(
+        `Refreshed ${fresh.name} stock baseline (${fresh.stockComponents.length} components${
+          fresh.gameVersion ? ` · ${fresh.gameVersion}` : ''
+        }).`,
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : `Failed to refresh ${profile.name}.`);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleClearAllLocalCaches = () => {
+    clearAllLocalApiCaches();
+    onUpdateComponentCatalog(getCachedComponentCatalog());
+    refreshSnapshot();
+    setBatchStatusMsg(
+      'Cleared all local ships, ports, component, and detail caches. Next lookup or Sync All will pull fresh data.',
+    );
+    onNotify('Cleared all local API caches.');
+  };
+
+  const cachedBaselinesList = useMemo(() => {
+    const q = baselineSearch.trim().toLowerCase();
+    return Object.values(stockCache)
+      .filter((p) => {
+        if (!q) return true;
+        return (
+          p.name.toLowerCase().includes(q) ||
+          (p.manufacturer || '').toLowerCase().includes(q) ||
+          (p.gameVersion || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [stockCache, baselineSearch]);
+
+  const missingFleetBaselineCount = useMemo(() => {
+    return fleetShips.filter((s) => !s.shipUuid || !stockCache[s.shipUuid]).length;
+  }, [fleetShips, stockCache]);
+
+  const staleBaselineCount = useMemo(() => {
+    if (!effectiveTargetVersion) return 0;
+    return Object.values(stockCache).filter(
+      (p) => !p.gameVersion || p.gameVersion !== effectiveTargetVersion,
+    ).length;
+  }, [stockCache, effectiveTargetVersion]);
+
+  return (
+    <div className="space-y-6">
+      {/* Live Patch & Version Status Command Card */}
+      <div className="relative overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card p-6 shadow-xs dark:border-fd-steel dark:bg-fd-carbon">
+        <div className="absolute inset-x-0 top-0 flex h-[2px]">
+          <div className="w-28 bg-fd-olive" />
+          <div className="w-16 bg-fd-vermilion" />
+        </div>
+
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[4px] border border-fd-olive/40 bg-fd-olive/15 text-fd-olive dark:border-fd-olive-light/40 dark:bg-fd-olive/30 dark:text-fd-cream">
+                <Database className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="font-display text-lg font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
+                  Star Citizen Wiki API &amp; Patch Sync
+                </h2>
+                <p className="font-mono text-xs text-fd-khaki-dark dark:text-fd-khaki">
+                  Source:{' '}
+                  <a
+                    href="https://api.star-citizen.wiki/api/game-versions"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 underline hover:text-fd-vermilion"
+                  >
+                    api.star-citizen.wiki
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                  {versionsCheckedAt && <> · Checked {formatTimeAgo(versionsCheckedAt)}</>}
+                </p>
+              </div>
+            </div>
+
+            <p className="max-w-2xl text-xs leading-relaxed text-slate-600 dark:text-fd-khaki">
+              Check which Star Citizen patch the Wiki API is serving, force-refresh ships, port
+              compatibility maps, all 14 component categories, and stock loadouts, or publish a
+              global cache refresh so every user picks up weekly patches immediately.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void checkLiveVersions(true)}
+              disabled={checkingVersions || isAnyBusy}
+              className="inline-flex items-center gap-2 rounded-[4px] border border-slate-200 bg-fd-cream px-3.5 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-charcoal transition hover:border-fd-olive disabled:opacity-50 dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${checkingVersions ? 'animate-spin' : ''}`} />
+              Check for New Patch
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleSyncAll(false)}
+              disabled={isAnyBusy}
+              className="inline-flex items-center gap-2 rounded-[4px] bg-fd-vermilion px-4 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream shadow-xs transition hover:bg-fd-vermilion-hover disabled:opacity-50 cursor-pointer"
+            >
+              {fullSyncProgress ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              Sync All API Data
+            </button>
+          </div>
+        </div>
+
+        {/* Version Status Strip */}
+        <div className="mt-5 grid grid-cols-1 gap-3 md:grid-cols-3">
+          {/* Live Wiki Default Version */}
+          <div className="rounded-[4px] border border-slate-200 bg-fd-cream p-4 dark:border-fd-steel dark:bg-fd-charcoal/80">
+            <div className="flex items-center justify-between">
+              <span className="font-display text-[11px] font-bold uppercase tracking-[0.06em] text-fd-khaki-dark dark:text-fd-khaki">
+                Wiki API Live Default
+              </span>
+              {liveDefaultVersion && (
+                <span className="rounded-[2px] bg-fd-olive/15 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-fd-olive dark:bg-fd-olive/40 dark:text-fd-cream">
+                  {liveDefaultVersion.channel}
+                </span>
+              )}
+            </div>
+            <div className="mt-2 font-mono text-sm font-bold text-fd-charcoal dark:text-fd-cream">
+              {checkingVersions && !liveDefaultVersion ? (
+                <span className="inline-flex items-center gap-2 text-xs text-fd-khaki">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Checking API…
+                </span>
+              ) : versionsError ? (
+                <span className="text-xs text-rose-600 dark:text-rose-400">{versionsError}</span>
+              ) : (
+                liveDefaultVersion?.code || 'Unknown'
+              )}
+            </div>
+            <div className="mt-1 font-mono text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
+              {liveDefaultVersion?.releasedAt
+                ? `Released ${formatReleaseDate(liveDefaultVersion.releasedAt)}`
+                : 'Live data feed'}
+            </div>
+          </div>
+
+          {/* Active Target Version Selector */}
+          <div className="rounded-[4px] border border-slate-200 bg-fd-cream p-4 dark:border-fd-steel dark:bg-fd-charcoal/80">
+            <label
+              htmlFor="admin-wiki-version-select"
+              className="block font-display text-[11px] font-bold uppercase tracking-[0.06em] text-fd-khaki-dark dark:text-fd-khaki"
+            >
+              Active Target Version
+            </label>
+            <select
+              id="admin-wiki-version-select"
+              value={apiConfig.pinnedVersion || ''}
+              disabled={isAnyBusy}
+              onChange={(e) => void handleSelectTargetVersion(e.target.value || null)}
+              className="mt-1.5 w-full rounded-[4px] border border-slate-300 bg-fd-cream-card px-2.5 py-1.5 font-mono text-xs font-semibold text-fd-charcoal focus:border-fd-vermilion focus:outline-none dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream"
+            >
+              <option value="">
+                Auto — Latest Live ({liveDefaultVersion?.code || 'API Default'})
+              </option>
+              {versions.map((v) => (
+                <option key={v.code} value={v.code}>
+                  {v.code} {v.isDefault ? '(Default)' : ''} — {formatReleaseDate(v.releasedAt)}
+                </option>
+              ))}
+            </select>
+            <div className="mt-1.5 font-mono text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
+              {apiConfig.pinnedVersion
+                ? 'Pinned to specific build via ?version='
+                : 'Follows API default automatically'}
+            </div>
+          </div>
+
+          {/* Global Client Cache Epoch */}
+          <div className="rounded-[4px] border border-slate-200 bg-fd-cream p-4 dark:border-fd-steel dark:bg-fd-charcoal/80">
+            <div className="flex items-center justify-between">
+              <span className="font-display text-[11px] font-bold uppercase tracking-[0.06em] text-fd-khaki-dark dark:text-fd-khaki">
+                Global Client Cache Epoch
+              </span>
+              <span className="rounded-[2px] bg-fd-vermilion/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-fd-vermilion dark:text-fd-cream">
+                Epoch #{apiConfig.cacheEpoch}
+              </span>
+            </div>
+            <div className="mt-2 font-mono text-xs font-semibold text-fd-charcoal dark:text-fd-cream">
+              {apiConfig.lastSyncedAt
+                ? `Last pushed ${formatTimeAgo(apiConfig.lastSyncedAt)}`
+                : 'Not yet published'}
+            </div>
+            <div className="mt-1 truncate font-mono text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
+              {apiConfig.detectedApiVersion
+                ? `Last synced: ${apiConfig.detectedApiVersion}`
+                : 'Push to auto-clear all users’ stale caches'}
+            </div>
+          </div>
+        </div>
+
+        {/* Informational note about newly released RSI patches */}
+        <div className="mt-4 flex items-start gap-2.5 rounded-[4px] border border-slate-200 bg-fd-cream-subtle/60 px-3.5 py-2.5 text-xs text-slate-700 dark:border-fd-steel dark:bg-fd-steel/40 dark:text-fd-khaki">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-fd-olive dark:text-fd-olive-pale" />
+          <span>
+            <strong className="text-fd-charcoal dark:text-fd-cream">Patch timing note:</strong>{' '}
+            FleetDock pulls live game data from{' '}
+            <code className="font-mono">api.star-citizen.wiki</code>. When CIG drops a new major or
+            weekly patch (e.g., Alpha 5.0), click <strong>Check for New Patch</strong> above — as
+            soon as the Wiki ingests the new build it appears in the version list, and one click on{' '}
+            <strong>Sync All &amp; Push to Users</strong> updates every dataset across the app.
+          </span>
+        </div>
+
+        {/* Drift Warning or Up-to-date Banner */}
+        {effectiveTargetVersion && driftReasons.length > 0 ? (
+          <div className="mt-4 flex flex-col gap-3 rounded-[4px] border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between dark:border-amber-500/35 dark:bg-amber-500/12 dark:text-amber-200">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <div>
+                <div className="font-semibold">
+                  Cached data is behind target patch{' '}
+                  <code className="font-mono">{effectiveTargetVersion}</code>
+                </div>
+                <p className="mt-0.5 opacity-90">Outdated: {driftReasons.join(' · ')}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={isAnyBusy}
+              onClick={() => void handleSyncAll(true)}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-[4px] bg-amber-600 px-3.5 py-2 font-display text-xs font-bold uppercase tracking-[0.05em] text-white transition hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Sync All &amp; Push
+            </button>
+          </div>
+        ) : effectiveTargetVersion &&
+          snapshot.vehicles.count > 0 &&
+          snapshot.components.totalItems > 0 ? (
+          <div className="mt-4 flex items-center gap-2.5 rounded-[4px] border border-fd-olive/40 bg-fd-olive/10 px-4 py-2.5 text-xs font-medium text-fd-charcoal dark:border-fd-olive-light/40 dark:bg-fd-olive/25 dark:text-fd-cream">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-fd-olive dark:text-fd-olive-pale" />
+            <span>
+              Cached ships, compatibility ports, components, and baselines match target patch{' '}
+              <code className="font-mono font-bold">{effectiveTargetVersion}</code>.
+            </span>
+          </div>
+        ) : null}
+
+        {/* Full Sync Progress Bar */}
+        {fullSyncProgress && (
+          <div className="mt-4 space-y-2 rounded-[4px] border border-fd-vermilion/35 bg-fd-vermilion/8 p-4 dark:bg-fd-vermilion/15">
+            <div className="flex items-center justify-between text-xs">
+              <span className="inline-flex items-center gap-2 font-display font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-fd-vermilion" />
+                Step {fullSyncProgress.stepIndex}/{fullSyncProgress.totalSteps}:{' '}
+                {fullSyncProgress.label}
+              </span>
+              <span className="font-mono font-bold tabular-nums text-fd-vermilion dark:text-fd-cream">
+                {fullSyncProgress.percent}%
+              </span>
+            </div>
+            <div className="h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-fd-steel">
+              <div
+                className="h-full rounded-full bg-fd-vermilion transition-all duration-300"
+                style={{ width: `${Math.min(100, Math.max(4, fullSyncProgress.percent))}%` }}
+              />
+            </div>
+            {fullSyncProgress.detail && (
+              <div className="font-mono text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
+                {fullSyncProgress.detail}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Live Status Message */}
+        {batchStatusMsg && !fullSyncProgress && (
+          <div className="mt-4 rounded-[4px] border border-fd-olive/40 border-l-4 border-l-fd-olive bg-fd-olive/10 px-4 py-2.5 text-xs font-medium text-fd-charcoal dark:text-fd-cream">
+            {batchStatusMsg}
+          </div>
+        )}
+
+        {/* Global Push & Maintenance Row */}
+        <div className="mt-5 flex flex-col gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:items-center sm:justify-between dark:border-fd-steel">
+          <div className="flex flex-1 flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={patchNotesDraft}
+              onChange={(e) => setPatchNotesDraft(e.target.value)}
+              placeholder="Optional patch note (e.g. Updated for Alpha 5.0 live)…"
+              className="w-full max-w-sm rounded-[4px] border border-slate-200 bg-fd-cream px-3 py-1.5 text-xs text-fd-charcoal focus:border-fd-olive focus:outline-none dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream"
+            />
+            <button
+              type="button"
+              disabled={isAnyBusy}
+              onClick={() => void handlePushGlobalRefresh()}
+              className="inline-flex items-center gap-1.5 rounded-[4px] border border-fd-olive/60 bg-fd-olive/15 px-3.5 py-1.5 font-display text-xs font-bold uppercase tracking-[0.05em] text-fd-olive transition hover:bg-fd-olive hover:text-fd-cream disabled:opacity-50 dark:border-fd-olive-light/50 dark:bg-fd-olive/35 dark:text-fd-cream cursor-pointer"
+              title="Increment global cache epoch in Firestore so all users automatically refresh stale data"
+            >
+              {pushingGlobal ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Radio className="h-3.5 w-3.5" />
+              )}
+              Push Refresh to All Users
+            </button>
+          </div>
+
+          <button
+            type="button"
+            disabled={isAnyBusy}
+            onClick={handleClearAllLocalCaches}
+            className="inline-flex items-center gap-1.5 rounded-[4px] border border-rose-200 bg-rose-50 px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.05em] text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:bg-rose-500/20 cursor-pointer"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Clear All Local Caches
+          </button>
+        </div>
+
+        {/* Optional rules notice for public appConfig read */}
+        {appConfigRulesNeedDeploy && (
+          <div className="mt-3 rounded-[4px] border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+            <strong>Deploy Firestore rules for global user sync:</strong> Local &amp; admin sync is
+            working now, and to propagate global cache invalidation to all visitors automatically,
+            run <code className="font-mono font-semibold">npm run deploy:firebase:all</code> to
+            enable public read access on <code className="font-mono">appConfig/wikiData</code>.
+          </div>
+        )}
+      </div>
+
+      {/* Individual API Dataset Cards */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        {/* 1. Ships Index */}
+        <div className="flex flex-col justify-between rounded-[6px] border border-slate-200 bg-fd-cream-card p-5 shadow-xs dark:border-fd-steel dark:bg-fd-carbon">
+          <div>
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-[4px] bg-sky-100 text-sky-700 dark:bg-sky-500/15 dark:text-sky-400">
+                  <Rocket className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="font-display text-sm font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
+                    Ships Index
+                  </h3>
+                  <p className="text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
+                    ASOP OCR, RSI Sync &amp; Search
+                  </p>
+                </div>
+              </div>
+              {snapshot.vehicles.gameVersion && (
+                <span className="rounded-[2px] bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:bg-fd-steel dark:text-fd-khaki">
+                  {shortPatchLabel(snapshot.vehicles.gameVersion)}
+                </span>
+              )}
+            </div>
+
+            <div className="mt-4 flex items-baseline justify-between">
+              <div className="font-mono text-2xl font-bold tabular-nums text-fd-charcoal dark:text-fd-cream">
+                {snapshot.vehicles.count.toLocaleString()}
+                <span className="ml-1.5 font-sans text-xs font-normal text-fd-khaki-dark dark:text-fd-khaki">
+                  ships cached
+                </span>
+              </div>
+              <span className="font-mono text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
+                {formatTimeAgo(snapshot.vehicles.fetchedAt)}
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-fd-khaki">
+              Endpoint: <code className="font-mono">/api/vehicles</code> · 7-day TTL
+            </p>
+          </div>
+
+          <div className="mt-4 flex items-center gap-2 border-t border-slate-200/70 pt-3 dark:border-fd-steel">
+            <button
+              type="button"
+              disabled={isAnyBusy}
+              onClick={() => void handleRefreshVehicles()}
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-[4px] bg-fd-olive px-3 py-1.5 font-display text-xs font-bold uppercase tracking-[0.05em] text-fd-cream transition hover:bg-fd-olive-soft disabled:opacity-50 cursor-pointer"
+            >
+              {busyKey === 'vehicles' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              Refresh Ships
+            </button>
+            <button
+              type="button"
+              disabled={isAnyBusy || snapshot.vehicles.count === 0}
+              onClick={handleClearVehicles}
+              className="rounded-[4px] border border-slate-200 p-1.5 text-slate-500 hover:border-rose-300 hover:text-rose-600 disabled:opacity-40 dark:border-fd-steel dark:text-fd-khaki dark:hover:text-rose-400 cursor-pointer"
+              title="Clear Ships Index cache"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* 2. Ship Ports & Compatibility Index */}
+        <div className="flex flex-col justify-between rounded-[6px] border border-slate-200 bg-fd-cream-card p-5 shadow-xs dark:border-fd-steel dark:bg-fd-carbon">
+          <div>
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-[4px] bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400">
+                  <Wrench className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="font-display text-sm font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
+                    Ship Ports &amp; Hardpoints
+                  </h3>
+                  <p className="text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
+                    Part Finder Fitment &amp; Stock Ships
+                  </p>
+                </div>
+              </div>
+              {snapshot.compatibility.gameVersion && (
+                <span className="rounded-[2px] bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:bg-fd-steel dark:text-fd-khaki">
+                  {shortPatchLabel(snapshot.compatibility.gameVersion)}
+                </span>
+              )}
+            </div>
+
+            <div className="mt-4 flex items-baseline justify-between">
+              <div className="font-mono text-2xl font-bold tabular-nums text-fd-charcoal dark:text-fd-cream">
+                {snapshot.compatibility.count.toLocaleString()}
+                <span className="ml-1.5 font-sans text-xs font-normal text-fd-khaki-dark dark:text-fd-khaki">
+                  port maps
+                </span>
+              </div>
+              <span className="font-mono text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
+                {formatTimeAgo(snapshot.compatibility.fetchedAt)}
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-fd-khaki">
+              Endpoint: <code className="font-mono">/api/vehicles?include=ports</code> · 7-day TTL
+            </p>
+          </div>
+
+          <div className="mt-4 flex items-center gap-2 border-t border-slate-200/70 pt-3 dark:border-fd-steel">
+            <button
+              type="button"
+              disabled={isAnyBusy}
+              onClick={() => void handleRefreshCompat()}
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-[4px] bg-fd-olive px-3 py-1.5 font-display text-xs font-bold uppercase tracking-[0.05em] text-fd-cream transition hover:bg-fd-olive-soft disabled:opacity-50 cursor-pointer"
+            >
+              {busyKey === 'compat' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              Refresh Ports
+            </button>
+            <button
+              type="button"
+              disabled={isAnyBusy || snapshot.compatibility.count === 0}
+              onClick={handleClearCompat}
+              className="rounded-[4px] border border-slate-200 p-1.5 text-slate-500 hover:border-rose-300 hover:text-rose-600 disabled:opacity-40 dark:border-fd-steel dark:text-fd-khaki dark:hover:text-rose-400 cursor-pointer"
+              title="Clear Ship Ports Index cache"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* 3. In-Memory Detail & UEX Shop Prices */}
+        <div className="flex flex-col justify-between rounded-[6px] border border-slate-200 bg-fd-cream-card p-5 shadow-xs dark:border-fd-steel dark:bg-fd-carbon">
+          <div>
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-[4px] bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-400">
+                <HardDrive className="h-4 w-4" />
+              </div>
+              <div>
+                <h3 className="font-display text-sm font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
+                  Stats &amp; Shop Price Cache
+                </h3>
+                <p className="text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
+                  Upgrade Planner &amp; Part Details (Session)
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4 flex items-baseline gap-4">
+              <div>
+                <div className="font-mono text-2xl font-bold tabular-nums text-fd-charcoal dark:text-fd-cream">
+                  {snapshot.memoryCaches.upgradeCatalogEntries +
+                    snapshot.memoryCaches.partDetailEntries}
+                </div>
+                <div className="text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
+                  {snapshot.memoryCaches.upgradeCatalogEntries} upgrade queries ·{' '}
+                  {snapshot.memoryCaches.partDetailEntries} part details
+                </div>
+              </div>
+            </div>
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-fd-khaki">
+              Flushes cached item stats &amp; UEX aUEC shop prices immediately.
+            </p>
+          </div>
+
+          <div className="mt-4 flex items-center gap-2 border-t border-slate-200/70 pt-3 dark:border-fd-steel">
+            <button
+              type="button"
+              disabled={isAnyBusy}
+              onClick={handleFlushMemoryCaches}
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-[4px] border border-slate-200 bg-fd-cream px-3 py-1.5 font-display text-xs font-bold uppercase tracking-[0.05em] text-fd-charcoal transition hover:border-fd-olive disabled:opacity-50 dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Flush Stats &amp; Prices Cache
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* 4. Components Catalog (All 14 Categories — Granular Per-Category Refresh) */}
+      <div className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card shadow-xs dark:border-fd-steel dark:bg-fd-carbon">
+        <div className="flex flex-col gap-3 border-b border-slate-200 p-5 sm:flex-row sm:items-center sm:justify-between dark:border-fd-steel">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[4px] bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400">
+              <Cpu className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-display text-base font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
+                  Components Catalog
+                </h3>
+                <span className="rounded-[2px] bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-slate-700 dark:bg-fd-steel dark:text-fd-cream">
+                  {snapshot.components.totalItems.toLocaleString()} items ·{' '}
+                  {snapshot.components.categoriesLoaded}/{snapshot.components.totalCategories}{' '}
+                  categories
+                </span>
+                {snapshot.components.gameVersion && (
+                  <span className="rounded-[2px] bg-fd-olive/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-fd-olive dark:bg-fd-olive/35 dark:text-fd-cream">
+                    {snapshot.components.gameVersion}
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-xs text-fd-khaki-dark dark:text-fd-khaki">
+                Powers OCR normalization, Grade/Class badges, and Part Finder search. Update all or
+                refresh any individual component type below.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={isAnyBusy}
+              onClick={() => void handleRefreshAllComponents()}
+              className="inline-flex items-center gap-1.5 rounded-[4px] bg-fd-olive px-3.5 py-2 font-display text-xs font-bold uppercase tracking-[0.05em] text-fd-cream transition hover:bg-fd-olive-soft disabled:opacity-50 cursor-pointer"
+            >
+              {busyKey === 'components-all' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              Refresh All 14
+            </button>
+            <button
+              type="button"
+              disabled={isAnyBusy || snapshot.components.totalItems === 0}
+              onClick={handleClearAllComponents}
+              className="inline-flex items-center gap-1.5 rounded-[4px] border border-slate-200 px-3 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-slate-600 hover:border-rose-300 hover:text-rose-600 disabled:opacity-40 dark:border-fd-steel dark:text-fd-khaki dark:hover:text-rose-400 cursor-pointer"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Clear
+            </button>
+            <button
+              type="button"
+              onClick={() => setComponentsExpanded((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-[4px] border border-slate-200 bg-fd-cream px-2.5 py-2 text-xs font-semibold text-fd-charcoal dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
+            >
+              {componentsExpanded ? (
+                <>
+                  Hide <ChevronUp className="h-3.5 w-3.5" />
+                </>
+              ) : (
+                <>
+                  Categories <ChevronDown className="h-3.5 w-3.5" />
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {componentsExpanded && (
+          <div className="grid grid-cols-1 gap-2.5 p-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {snapshot.components.categories.map((cat) => {
+              const isOutdated =
+                Boolean(effectiveTargetVersion) &&
+                Boolean(cat.gameVersion) &&
+                cat.gameVersion !== effectiveTargetVersion;
+              const isRefreshingThis = busyKey === `cat:${cat.category}`;
+              return (
+                <div
+                  key={cat.category}
+                  className={`flex items-center justify-between gap-2 rounded-[4px] border px-3.5 py-2.5 ${
+                    isOutdated
+                      ? 'border-amber-300 bg-amber-50/50 dark:border-amber-500/40 dark:bg-amber-500/10'
+                      : 'border-slate-200 bg-fd-cream/80 dark:border-fd-steel dark:bg-fd-charcoal/70'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-display text-xs font-bold uppercase tracking-[0.03em] text-fd-charcoal dark:text-fd-cream">
+                      {cat.category}
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
+                      <span className="font-semibold tabular-nums text-fd-charcoal dark:text-fd-cream">
+                        {cat.count}
+                      </span>
+                      <span>·</span>
+                      <span>{formatTimeAgo(cat.fetchedAt)}</span>
+                    </div>
+                    {cat.gameVersion && (
+                      <div
+                        className={`mt-0.5 truncate font-mono text-[10px] ${
+                          isOutdated
+                            ? 'font-semibold text-amber-700 dark:text-amber-300'
+                            : 'text-fd-khaki-dark dark:text-fd-khaki'
+                        }`}
+                      >
+                        {cat.gameVersion}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isAnyBusy}
+                    onClick={() => void handleRefreshSingleCategory(cat.category)}
+                    className="shrink-0 rounded-[4px] border border-slate-200 bg-fd-cream-card p-2 text-fd-charcoal transition hover:border-fd-olive hover:text-fd-olive disabled:opacity-40 dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream dark:hover:border-fd-olive-light cursor-pointer"
+                    title={`Refresh ${cat.category} from Star Citizen Wiki`}
+                  >
+                    {isRefreshingThis ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-fd-vermilion" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* 5. Cached Ship Stock Baselines */}
+      <div className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card shadow-xs dark:border-fd-steel dark:bg-fd-carbon">
+        <div className="flex flex-col gap-3 border-b border-slate-200 p-5 sm:flex-row sm:items-center sm:justify-between dark:border-fd-steel">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[4px] bg-fd-vermilion/15 text-fd-vermilion">
+              <Layers className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-display text-base font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
+                  Ship Stock Baselines
+                </h3>
+                <span className="rounded-[2px] bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-slate-700 dark:bg-fd-steel dark:text-fd-cream">
+                  {snapshot.stockBaselines.count} cached
+                </span>
+                {staleBaselineCount > 0 && (
+                  <span className="rounded-[2px] bg-amber-100 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                    {staleBaselineCount} outdated / pre-tag
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-xs text-fd-khaki-dark dark:text-fd-khaki">
+                Stock factory loadouts used to diff Stock vs Upgraded components on every ship.
+                Refresh after balance patches change default ship equipment.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={isAnyBusy}
+              onClick={() => void handleRefreshAllBaselines(false)}
+              className="inline-flex items-center gap-1.5 rounded-[4px] bg-fd-olive px-3.5 py-2 font-display text-xs font-bold uppercase tracking-[0.05em] text-fd-cream transition hover:bg-fd-olive-soft disabled:opacity-50 cursor-pointer"
+            >
+              {busyKey === 'baselines-all' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              Refresh All ({snapshot.stockBaselines.count})
+            </button>
+            {missingFleetBaselineCount > 0 && (
+              <button
+                type="button"
+                disabled={isAnyBusy}
+                onClick={() => void handleRefreshAllBaselines(true)}
+                className="inline-flex items-center gap-1.5 rounded-[4px] border border-fd-olive/50 bg-fd-olive/12 px-3 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-olive transition hover:bg-fd-olive hover:text-fd-cream disabled:opacity-50 dark:border-fd-olive-light/50 dark:bg-fd-olive/30 dark:text-fd-cream cursor-pointer"
+              >
+                <Package className="h-3.5 w-3.5" />
+                + {missingFleetBaselineCount} Missing Fleet
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setBaselinesExpanded((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-[4px] border border-slate-200 bg-fd-cream px-2.5 py-2 text-xs font-semibold text-fd-charcoal dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
+            >
+              {baselinesExpanded ? (
+                <>
+                  Hide <ChevronUp className="h-3.5 w-3.5" />
+                </>
+              ) : (
+                <>
+                  Inspect ({snapshot.stockBaselines.count}) <ChevronDown className="h-3.5 w-3.5" />
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {baselinesExpanded && (
+          <div className="space-y-3 p-5">
+            {Object.keys(stockCache).length > 5 && (
+              <div className="relative max-w-sm">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-fd-khaki" />
+                <input
+                  type="text"
+                  value={baselineSearch}
+                  onChange={(e) => setBaselineSearch(e.target.value)}
+                  placeholder="Filter cached ships…"
+                  className="w-full rounded-[4px] border border-slate-200 bg-fd-cream py-1.5 pr-3 pl-9 text-xs text-fd-charcoal focus:border-fd-olive focus:outline-none dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream"
+                />
+              </div>
+            )}
+
+            {cachedBaselinesList.length === 0 ? (
+              <div className="rounded-[4px] border border-dashed border-slate-200 py-6 text-center text-xs text-fd-khaki dark:border-fd-steel">
+                No cached ship stock baselines match your filter.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-200/70 rounded-[4px] border border-slate-200 dark:divide-fd-steel dark:border-fd-steel">
+                {cachedBaselinesList.map((profile) => {
+                  const isOutdated =
+                    Boolean(effectiveTargetVersion) &&
+                    (!profile.gameVersion || profile.gameVersion !== effectiveTargetVersion);
+                  const isRefreshingThis = busyKey === `stock:${profile.uuid}`;
+                  return (
+                    <div
+                      key={profile.uuid}
+                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-display font-bold uppercase tracking-[0.03em] text-fd-charcoal dark:text-fd-cream">
+                            {profile.name}
+                          </span>
+                          <span
+                            className={`rounded-[2px] px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                              isOutdated
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                                : 'bg-fd-olive/15 text-fd-olive dark:bg-fd-olive/35 dark:text-fd-cream'
+                            }`}
+                          >
+                            {profile.gameVersion || 'Pre-versioned cache'}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 font-mono text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
+                          {profile.manufacturer} · {profile.stockComponents.length} stock items ·
+                          Updated {formatTimeAgo(profile.fetchedAt)}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isAnyBusy}
+                        onClick={() => void handleRefreshSingleBaseline(profile)}
+                        className="inline-flex items-center gap-1.5 rounded-[4px] border border-slate-200 bg-fd-cream px-2.5 py-1.5 font-display text-[11px] font-semibold uppercase tracking-[0.04em] text-fd-charcoal hover:border-fd-olive disabled:opacity-40 dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
+                      >
+                        {isRefreshingThis ? (
+                          <Loader2 className="h-3 w-3 animate-spin text-fd-vermilion" />
+                        ) : (
+                          <RefreshCw className="h-3 w-3" />
+                        )}
+                        Refresh
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 6. Available Star Citizen Wiki Game Versions Reference */}
+      <div className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card shadow-xs dark:border-fd-steel dark:bg-fd-carbon">
+        <button
+          type="button"
+          onClick={() => setVersionsListExpanded((v) => !v)}
+          className="flex w-full items-center justify-between px-5 py-4 text-left hover:bg-fd-cream-subtle/50 dark:hover:bg-fd-steel/35 cursor-pointer"
+        >
+          <div>
+            <h3 className="font-display text-sm font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
+              Available Game Versions on Star Citizen Wiki ({versions.length})
+            </h3>
+            <p className="text-xs text-fd-khaki-dark dark:text-fd-khaki">
+              Inspect every patch build currently indexed by api.star-citizen.wiki.
+            </p>
+          </div>
+          {versionsListExpanded ? (
+            <ChevronUp className="h-4 w-4 text-fd-khaki" />
+          ) : (
+            <ChevronDown className="h-4 w-4 text-fd-khaki" />
+          )}
+        </button>
+
+        {versionsListExpanded && (
+          <div className="border-t border-slate-200 dark:border-fd-steel">
+            {versions.length === 0 ? (
+              <div className="px-5 py-6 text-center text-xs text-fd-khaki">
+                {checkingVersions
+                  ? 'Fetching available game versions…'
+                  : 'No game versions returned by api.star-citizen.wiki.'}
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-fd-cream/80 font-display text-[11px] uppercase tracking-[0.05em] text-fd-khaki-dark dark:border-fd-steel dark:bg-fd-charcoal/70 dark:text-fd-khaki">
+                      <th className="px-5 py-2.5">Version Code</th>
+                      <th className="px-4 py-2.5">Channel</th>
+                      <th className="px-4 py-2.5">Released</th>
+                      <th className="px-5 py-2.5 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/60 dark:divide-fd-steel">
+                    {versions.map((v) => {
+                      const isPinned = apiConfig.pinnedVersion === v.code;
+                      return (
+                        <tr key={v.code}>
+                          <td className="px-5 py-2.5 font-mono font-semibold text-fd-charcoal dark:text-fd-cream">
+                            <span>{v.code}</span>
+                            {v.isDefault && (
+                              <span className="ml-2 rounded-[2px] bg-fd-olive/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-fd-olive dark:bg-fd-olive/40 dark:text-fd-cream">
+                                API Default
+                              </span>
+                            )}
+                            {isPinned && (
+                              <span className="ml-2 rounded-[2px] bg-fd-vermilion/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-fd-vermilion dark:text-fd-cream">
+                                Pinned
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono uppercase text-fd-khaki-dark dark:text-fd-khaki">
+                            {v.channel}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-fd-khaki-dark dark:text-fd-khaki">
+                            {formatReleaseDate(v.releasedAt)}
+                          </td>
+                          <td className="px-5 py-2.5 text-right">
+                            {isPinned ? (
+                              <button
+                                type="button"
+                                disabled={isAnyBusy}
+                                onClick={() => void handleSelectTargetVersion(null)}
+                                className="rounded-[4px] border border-slate-200 px-2.5 py-1 font-display text-[11px] font-semibold uppercase text-slate-600 hover:border-fd-olive dark:border-fd-steel dark:text-fd-khaki cursor-pointer"
+                              >
+                                Reset to Auto
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isAnyBusy}
+                                onClick={() => void handleSelectTargetVersion(v.code)}
+                                className="rounded-[4px] border border-fd-olive/40 bg-fd-olive/10 px-2.5 py-1 font-display text-[11px] font-semibold uppercase text-fd-olive hover:bg-fd-olive hover:text-fd-cream dark:border-fd-olive-light/40 dark:bg-fd-olive/30 dark:text-fd-cream cursor-pointer"
+                              >
+                                Pin Version
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

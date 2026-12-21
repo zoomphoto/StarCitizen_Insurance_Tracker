@@ -7,6 +7,7 @@ import type {
   StockComponent,
   WikiSearchResult,
 } from '../types';
+import { applyWikiVersionToParams, applyWikiVersionToUrl } from './apiConfig';
 
 const API_BASE = 'https://api.star-citizen.wiki/api';
 
@@ -127,6 +128,7 @@ interface RawWikiPort {
 interface RawWikiVehicle {
   uuid: string;
   name: string;
+  version?: string;
   class_name?: string;
   game_name?: string;
   role?: string;
@@ -237,7 +239,59 @@ function formatWikiVehicleDisplayName(name: string, manufacturerCode?: string): 
 const VEHICLE_CATALOG_STORAGE_KEY = 'hangar_ledger_vehicle_catalog_v1';
 const VEHICLE_CATALOG_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 let memoryVehicleCatalog: WikiVehicleSummary[] | null = null;
+let memoryVehicleCatalogFetchedAt: number | null = null;
+let memoryVehicleCatalogVersion: string | undefined = undefined;
 let inflightVehicleCatalog: Promise<WikiVehicleSummary[]> | null = null;
+
+export interface VehiclesCatalogCacheMeta {
+  count: number;
+  fetchedAt: number | null;
+  gameVersion?: string;
+  isExpired: boolean;
+}
+
+export function getVehiclesCatalogCacheMeta(): VehiclesCatalogCacheMeta {
+  if (memoryVehicleCatalog && memoryVehicleCatalogFetchedAt != null) {
+    return {
+      count: memoryVehicleCatalog.length,
+      fetchedAt: memoryVehicleCatalogFetchedAt,
+      gameVersion: memoryVehicleCatalogVersion,
+      isExpired: Date.now() - memoryVehicleCatalogFetchedAt >= VEHICLE_CATALOG_TTL_MS,
+    };
+  }
+  try {
+    const raw = localStorage.getItem(VEHICLE_CATALOG_STORAGE_KEY);
+    if (!raw) {
+      return { count: 0, fetchedAt: null, isExpired: true };
+    }
+    const parsed = JSON.parse(raw) as {
+      fetchedAt?: number;
+      gameVersion?: string;
+      vehicles?: WikiVehicleSummary[];
+    };
+    const count = Array.isArray(parsed?.vehicles) ? parsed.vehicles.length : 0;
+    const fetchedAt = typeof parsed?.fetchedAt === 'number' ? parsed.fetchedAt : null;
+    return {
+      count,
+      fetchedAt,
+      gameVersion: typeof parsed?.gameVersion === 'string' ? parsed.gameVersion : undefined,
+      isExpired: !fetchedAt || Date.now() - fetchedAt >= VEHICLE_CATALOG_TTL_MS,
+    };
+  } catch {
+    return { count: 0, fetchedAt: null, isExpired: true };
+  }
+}
+
+export function clearVehiclesCatalogCache(): void {
+  memoryVehicleCatalog = null;
+  memoryVehicleCatalogFetchedAt = null;
+  memoryVehicleCatalogVersion = undefined;
+  try {
+    localStorage.removeItem(VEHICLE_CATALOG_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 export function getCachedVehiclesCatalog(): WikiVehicleSummary[] {
   if (memoryVehicleCatalog) return memoryVehicleCatalog;
@@ -252,6 +306,9 @@ export function getCachedVehiclesCatalog(): WikiVehicleSummary[] {
       Date.now() - parsed.fetchedAt < VEHICLE_CATALOG_TTL_MS
     ) {
       memoryVehicleCatalog = parsed.vehicles;
+      memoryVehicleCatalogFetchedAt = parsed.fetchedAt;
+      memoryVehicleCatalogVersion =
+        typeof parsed.gameVersion === 'string' ? parsed.gameVersion : undefined;
       return parsed.vehicles;
     }
   } catch {
@@ -261,27 +318,33 @@ export function getCachedVehiclesCatalog(): WikiVehicleSummary[] {
 }
 
 /**
- * Fetches and caches the full Star Citizen Wiki vehicle index (~300 ships)
+ * Fetches and caches the full Star Citizen Wiki vehicle index (~300+ ships)
  * for accurate ASOP Fleet Manager OCR matching & manufacturer/role enrichment.
  */
-export async function fetchAllVehiclesCatalog(): Promise<WikiVehicleSummary[]> {
-  const cached = getCachedVehiclesCatalog();
-  if (cached.length > 0) return cached;
+export async function fetchAllVehiclesCatalog(
+  forceRefresh = false,
+): Promise<WikiVehicleSummary[]> {
+  if (!forceRefresh) {
+    const cached = getCachedVehiclesCatalog();
+    if (cached.length > 0) return cached;
+  }
   if (inflightVehicleCatalog) return inflightVehicleCatalog;
 
   inflightVehicleCatalog = (async () => {
     try {
-      const firstRes = await fetch(`${API_BASE}/vehicles?page[size]=50&page[number]=1`);
+      const fetchInit: RequestInit | undefined = forceRefresh ? { cache: 'no-store' } : undefined;
+      const firstUrl = applyWikiVersionToUrl(`${API_BASE}/vehicles?page[size]=50&page[number]=1`);
+      const firstRes = await fetch(firstUrl, fetchInit);
       if (!firstRes.ok) throw new Error(`Wiki vehicles API error (${firstRes.status})`);
       const firstJson = await firstRes.json();
-      const lastPage = Math.min(15, Number(firstJson?.meta?.last_page) || 1);
+      const lastPage = Math.min(25, Number(firstJson?.meta?.last_page) || 1);
       const allRaw: RawWikiVehicle[] = Array.isArray(firstJson.data) ? [...firstJson.data] : [];
 
       if (lastPage > 1) {
         const pageNums = Array.from({ length: lastPage - 1 }, (_, i) => i + 2);
         const restPages = await Promise.all(
           pageNums.map((p) =>
-            fetch(`${API_BASE}/vehicles?page[size]=50&page[number]=${p}`)
+            fetch(applyWikiVersionToUrl(`${API_BASE}/vehicles?page[size]=50&page[number]=${p}`), fetchInit)
               .then((r) => (r.ok ? r.json() : { data: [] }))
               .catch(() => ({ data: [] })),
           ),
@@ -290,6 +353,8 @@ export async function fetchAllVehiclesCatalog(): Promise<WikiVehicleSummary[]> {
           if (Array.isArray(page?.data)) allRaw.push(...page.data);
         }
       }
+
+      const detectedVersion = allRaw.find((v) => typeof v?.version === 'string' && v.version.trim())?.version?.trim();
 
       // Deduplicate by displayName, preferring the canonical base variant (shortest class_name)
       const byDisplay = new Map<string, WikiVehicleSummary>();
@@ -315,11 +380,14 @@ export async function fetchAllVehiclesCatalog(): Promise<WikiVehicleSummary[]> {
       }
 
       const list = Array.from(byDisplay.values());
+      const fetchedAt = Date.now();
       memoryVehicleCatalog = list;
+      memoryVehicleCatalogFetchedAt = fetchedAt;
+      memoryVehicleCatalogVersion = detectedVersion;
       try {
         localStorage.setItem(
           VEHICLE_CATALOG_STORAGE_KEY,
-          JSON.stringify({ fetchedAt: Date.now(), vehicles: list }),
+          JSON.stringify({ fetchedAt, gameVersion: detectedVersion, vehicles: list }),
         );
       } catch {
         // Ignore storage quota errors
@@ -430,7 +498,7 @@ export async function searchVehicles(query: string): Promise<WikiSearchResult[]>
   if (!trimmed) return [];
 
   const tryFetch = async (term: string): Promise<RawWikiVehicle[]> => {
-    const url = `${API_BASE}/vehicles?filter[name]=${encodeURIComponent(term)}&limit=25`;
+    const url = applyWikiVersionToUrl(`${API_BASE}/vehicles?filter[name]=${encodeURIComponent(term)}&limit=25`);
     const res = await fetch(url);
     if (!res.ok) throw new Error(`Wiki API error (${res.status})`);
     const json = await res.json();
@@ -454,9 +522,13 @@ export async function searchVehicles(query: string): Promise<WikiSearchResult[]>
   }));
 }
 
-export async function fetchVehicleStockByUuid(uuid: string): Promise<ShipStockProfile> {
-  const url = `${API_BASE}/vehicles/${encodeURIComponent(uuid)}?include=ports`;
-  const res = await fetch(url);
+export async function fetchVehicleStockByUuid(
+  uuid: string,
+  forceRefresh = false,
+): Promise<ShipStockProfile> {
+  const fetchInit: RequestInit | undefined = forceRefresh ? { cache: 'no-store' } : undefined;
+  const url = applyWikiVersionToUrl(`${API_BASE}/vehicles/${encodeURIComponent(uuid)}?include=ports`);
+  const res = await fetch(url, fetchInit);
   if (!res.ok) throw new Error(`Failed to fetch ship stock data (${res.status})`);
   const json = await res.json();
   const vehicle: RawWikiVehicle = json.data;
@@ -468,7 +540,10 @@ export async function fetchVehicleStockByUuid(uuid: string): Promise<ShipStockPr
   // Fetch attached sub-vehicles (e.g. Drake Ironclad Command Module) once each
   for (const attached of mainExtracted.attachedVehicles) {
     try {
-      const subRes = await fetch(`${API_BASE}/vehicles/${encodeURIComponent(attached.uuid)}?include=ports`);
+      const subRes = await fetch(
+        applyWikiVersionToUrl(`${API_BASE}/vehicles/${encodeURIComponent(attached.uuid)}?include=ports`),
+        fetchInit,
+      );
       if (!subRes.ok) continue;
       const subJson = await subRes.json();
       const subVehicle: RawWikiVehicle = subJson.data;
@@ -501,6 +576,7 @@ export async function fetchVehicleStockByUuid(uuid: string): Promise<ShipStockPr
     career: vehicle.career,
     size: sizeLabel,
     fetchedAt: new Date().toISOString(),
+    gameVersion: typeof vehicle.version === 'string' && vehicle.version.trim() ? vehicle.version.trim() : undefined,
     attachedVehicles: attachedNames.length > 0 ? attachedNames : undefined,
     stockComponents: allComponents,
   };
@@ -916,9 +992,19 @@ function isInternalDebugItemName(name: string): boolean {
 
 const catalogCache = new Map<string, CatalogItem[]>();
 
+export function clearUpgradeCatalogCache(): number {
+  const size = catalogCache.size;
+  catalogCache.clear();
+  return size;
+}
+
+export function getUpgradeCatalogCacheSize(): number {
+  return catalogCache.size;
+}
+
 export async function fetchUpgradeCatalog(
   category: ComponentCategory,
-  options?: { size?: number; query?: string },
+  options?: { size?: number; query?: string; forceRefresh?: boolean },
 ): Promise<CatalogItem[]> {
   const wikiType = CATEGORY_TO_WIKI_ITEM_TYPE[category];
   if (!wikiType) return [];
@@ -926,8 +1012,10 @@ export async function fetchUpgradeCatalog(
   const size = options?.size;
   const query = options?.query?.trim() || '';
   const cacheKey = `${wikiType}::${size ?? 'all'}::${query.toLowerCase()}`;
-  const cached = catalogCache.get(cacheKey);
-  if (cached) return cached;
+  if (!options?.forceRefresh) {
+    const cached = catalogCache.get(cacheKey);
+    if (cached) return cached;
+  }
 
   const rawItems: RawWikiItem[] = [];
   const maxPages = 4;
@@ -939,8 +1027,9 @@ export async function fetchUpgradeCatalog(
     if (query.length >= 2) params.set('filter[name]', query);
     params.set('limit', '100');
     params.set('page', String(page));
+    applyWikiVersionToParams(params);
 
-    const res = await fetch(`${API_BASE}/items?${params.toString()}`);
+    const res = await fetch(`${API_BASE}/items?${params.toString()}`, options?.forceRefresh ? { cache: 'no-store' } : undefined);
     if (!res.ok) {
       if (page === 1) throw new Error(`Wiki Items API error (${res.status})`);
       break;
@@ -990,6 +1079,7 @@ export async function fetchCatalogItemByName(
     params.set('filter[type]', wikiType);
     params.set('filter[name]', term);
     params.set('limit', '10');
+    applyWikiVersionToParams(params);
 
     const res = await fetch(`${API_BASE}/items?${params.toString()}`);
     if (!res.ok) return [];

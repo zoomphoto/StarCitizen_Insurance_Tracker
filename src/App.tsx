@@ -35,6 +35,12 @@ import { ShipDetailView } from './components/ShipDetailView';
 import { ShoppingListView } from './components/ShoppingListView';
 import { verifyAdminAccess } from './services/admin';
 import {
+  fetchGlobalApiSyncConfig,
+  getAppliedCacheEpoch,
+  setAppliedCacheEpoch,
+} from './services/apiConfig';
+import { clearAllLocalApiCaches, refreshStockBaselinesBatch } from './services/apiSyncManager';
+import {
   deleteShipFromCloud,
   deleteShipsFromCloud,
   getCloudUserProfile,
@@ -126,14 +132,59 @@ export default function App() {
 
   // Refs to read latest local state during first-time sign-in migration without stale closures
   const shipsRef = useRef(ships);
+  const stockCacheRef = useRef(stockCache);
   const shoppingListRef = useRef(shoppingList);
   const rsiMetaRef = useRef(rsiMeta);
 
   useEffect(() => {
     shipsRef.current = ships;
+    stockCacheRef.current = stockCache;
     shoppingListRef.current = shoppingList;
     rsiMetaRef.current = rsiMeta;
-  }, [ships, shoppingList, rsiMeta]);
+  }, [ships, stockCache, shoppingList, rsiMeta]);
+
+  // Check global admin API sync config on startup so every user picks up newly pushed Star Citizen patches
+  useEffect(() => {
+    let cancelled = false;
+    fetchGlobalApiSyncConfig(false)
+      .then((res) => {
+        if (cancelled) return;
+        const appliedEpoch = getAppliedCacheEpoch();
+        if (res.config.cacheEpoch <= Math.max(1, appliedEpoch)) {
+          if (appliedEpoch === 0) {
+            setAppliedCacheEpoch(res.config.cacheEpoch);
+          }
+          return;
+        }
+        clearAllLocalApiCaches();
+        setAppliedCacheEpoch(res.config.cacheEpoch);
+        setComponentCatalog({});
+
+        const targets = Object.values(stockCacheRef.current).map((p) => ({
+          uuid: p.uuid,
+          name: p.name,
+        }));
+        if (targets.length > 0) {
+          refreshStockBaselinesBatch(targets)
+            .then((batchRes) => {
+              if (cancelled) return;
+              if (Object.keys(batchRes.updatedProfiles).length > 0) {
+                setStockCache((prev) => ({ ...prev, ...batchRes.updatedProfiles }));
+              }
+            })
+            .catch(() => {
+              // Non-fatal if offline
+            });
+        }
+      })
+      .catch(() => {
+        // Non-fatal if offline or rules not yet deployed
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // RSI Hangar sync modal state (header button hidden for now; re-add button to trigger)
   const [rsiModalOpen, setRsiModalOpen] = useState(false);
@@ -971,7 +1022,7 @@ export default function App() {
 
   const handleSyncStock = async (ship: TrackedShip) => {
     const profile = ship.shipUuid
-      ? await fetchVehicleStockByUuid(ship.shipUuid)
+      ? await fetchVehicleStockByUuid(ship.shipUuid, true)
       : await findAndFetchVehicleStock(ship.name);
     if (!profile) {
       throw new Error(`Could not find "${ship.name}" on api.star-citizen.wiki.`);
@@ -1269,6 +1320,12 @@ export default function App() {
             <AdminPanel
               currentUser={authUser}
               rulesNeedDeploy={adminRulesNeedDeploy}
+              fleetShips={ships}
+              stockCache={stockCache}
+              onUpdateStockCache={(updates) =>
+                setStockCache((prev) => ({ ...prev, ...updates }))
+              }
+              onUpdateComponentCatalog={(updated) => setComponentCatalog(updated)}
               onNotify={(msg) => setToastMessage(msg)}
             />
           ) : (

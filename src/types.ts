@@ -121,8 +121,28 @@ export interface ShipStockProfile {
   career?: string;
   size?: string;
   fetchedAt: string;
+  gameVersion?: string;
   attachedVehicles?: string[];
   stockComponents: StockComponent[];
+}
+
+export interface WikiGameVersion {
+  code: string;
+  channel: string;
+  releasedAt?: string;
+  isDefault: boolean;
+}
+
+export interface GlobalApiSyncConfig {
+  /** Null/empty means Auto (always use api.star-citizen.wiki default live version). */
+  pinnedVersion: string | null;
+  /** Monotonic integer incremented by admin to force all clients to invalidate stale local caches. */
+  cacheEpoch: number;
+  /** Last detected live version from api.star-citizen.wiki when synced. */
+  detectedApiVersion?: string;
+  lastSyncedAt?: string;
+  lastSyncedBy?: string;
+  notes?: string;
 }
 
 export interface LoadoutItem {
