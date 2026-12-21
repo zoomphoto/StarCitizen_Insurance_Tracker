@@ -30,11 +30,65 @@ export interface StockComponent {
 }
 
 export interface ComponentSpec {
+  uuid?: string;
   name: string;
   category: ComponentCategory;
   size?: number;
   grade?: string;
   itemClass?: string;
+  manufacturer?: string;
+}
+
+export interface PartStatItem {
+  label: string;
+  value: string;
+  hint?: string;
+}
+
+export interface PartDetail {
+  uuid?: string;
+  name: string;
+  category: ComponentCategory;
+  rawType?: string;
+  size?: number;
+  grade?: string;
+  itemClass?: string;
+  manufacturer?: string;
+  description?: string;
+  imageUrl?: string;
+  webUrl?: string;
+  isLootable?: boolean;
+  isCraftable?: boolean;
+  shops: ShopLocation[];
+  lowestPrice?: number;
+  stats: PartStatItem[];
+}
+
+export interface VehicleStockSlotItem {
+  name: string;
+  size?: number;
+  grade?: string;
+  itemClass?: string;
+}
+
+export interface VehiclePortSlot {
+  category: ComponentCategory;
+  minSize: number;
+  maxSize: number;
+  count: number;
+  stockItems: VehicleStockSlotItem[];
+  sourceShip?: string;
+}
+
+export interface VehicleCompatibilityEntry {
+  uuid: string;
+  name: string;
+  displayName: string;
+  className: string;
+  manufacturer: string;
+  manufacturerCode: string;
+  role: string;
+  slots: VehiclePortSlot[];
 }
 
 export type ComponentCatalogByCategory = Partial<Record<ComponentCategory, ComponentSpec[]>>;
@@ -210,6 +264,74 @@ export interface ShopLocation {
   gameVersion?: string;
 }
 
+export interface CatalogItemStats {
+  // Shared
+  health?: number;
+  mass?: number;
+  powerDraw?: number;
+  coolantDraw?: number;
+  irSignature?: number;
+  emMax?: number;
+  // Quantum Drive
+  qtSpeedMm?: number; // Mm/s (for human-friendly display & min-filter input)
+  qtSpeedFormatted?: string;
+  qtTravelTime10Gm?: number; // seconds
+  qtTravelTime10GmFormatted?: string;
+  qtSpoolTime?: number; // seconds
+  qtCooldownTime?: number; // seconds
+  qtFuelEfficiency?: number; // Gm/SCU
+  // Shield Generator
+  shieldHealth?: number;
+  shieldRegen?: number;
+  shieldDamageDelay?: number;
+  shieldDownedDelay?: number;
+  // Cooler
+  coolantGen?: number;
+  // Power Plant
+  powerGen?: number;
+  // Weapon
+  weaponType?: string;
+  burstDps?: number;
+  sustainedDps?: number;
+  alphaDamage?: number;
+  rpm?: number;
+  ammoSpeed?: number;
+  weaponRange?: number;
+  // Radar
+  radarCooldown?: number;
+  radarSensIr?: number;
+  radarSensEm?: number;
+  radarSensCs?: number;
+  // Jump Module
+  jumpAlignRate?: number;
+  jumpTuneRate?: number;
+  jumpFuelEff?: number;
+  // Mining Laser
+  miningPowerMax?: number;
+  miningExtractPower?: number;
+  miningMaxRange?: number;
+  miningModuleSlots?: number;
+  miningResistance?: number;
+  miningInstability?: number;
+  // Mining Module
+  miningModType?: string;
+  miningModCharges?: number;
+  miningModDuration?: number;
+  miningModPower?: number;
+  // Missile
+  missileSignalType?: string;
+  missileDamage?: number;
+  missileSpeed?: number;
+  missileLockTime?: number;
+  missileRange?: number;
+  // Missile Rack
+  rackMissileCount?: number;
+  rackMissileSize?: number;
+  // Turret
+  turretMounts?: number;
+  turretMaxSize?: number;
+}
+
 export interface CatalogItem {
   uuid: string;
   name: string;
@@ -220,8 +342,10 @@ export interface CatalogItem {
   itemClass?: string;
   manufacturer?: string;
   isLootable?: boolean;
+  isCraftable?: boolean;
   shops: ShopLocation[];
   lowestPrice?: number;
+  stats: CatalogItemStats;
 }
 
 export type ShoppingItemStatus = 'planned' | 'purchased' | 'installed';

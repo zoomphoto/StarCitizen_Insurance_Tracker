@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Cloud,
   CloudOff,
+  Cpu,
   Database,
   Layers,
   Loader2,
@@ -22,6 +23,7 @@ import { AuthModal, type CloudSyncState } from './components/AuthModal';
 import { DataDrawer } from './components/DataDrawer';
 import { FleetOverview } from './components/FleetOverview';
 import { ImportShipModal } from './components/ImportShipModal';
+import { PartFinderView } from './components/PartFinderView';
 import {
   RsiHangarSyncModal,
   type RsiSyncApplyPayload,
@@ -497,6 +499,8 @@ export default function App() {
   useEffect(() => {
     if (route.page === 'shopping') {
       document.title = 'Shopping List — Hangar Ledger';
+    } else if (route.page === 'parts') {
+      document.title = 'Part Finder — Hangar Ledger';
     } else if (route.page === 'admin') {
       document.title = 'Admin Panel — Hangar Ledger';
     } else if (route.page === 'ship' && selectedShip) {
@@ -857,6 +861,65 @@ export default function App() {
     setShoppingList((prev) => prev.filter((p) => p.status !== 'installed'));
   };
 
+  const handleEquipPartOnShip = (payload: {
+    shipId: string;
+    partName: string;
+    category: ComponentCategory;
+    quantity: number;
+    replacesItemId?: string;
+  }) => {
+    const targetShip = ships.find((s) => s.id === payload.shipId);
+    if (!targetShip) return;
+
+    const qtyToInstall = Math.max(1, payload.quantity);
+    const nextItems = [...targetShip.items];
+
+    if (payload.replacesItemId) {
+      const idx = nextItems.findIndex((it) => it.id === payload.replacesItemId);
+      if (idx >= 0) {
+        const existing = nextItems[idx];
+        if (existing.quantity > qtyToInstall) {
+          nextItems[idx] = { ...existing, quantity: existing.quantity - qtyToInstall };
+        } else {
+          nextItems.splice(idx, 1);
+        }
+      }
+    }
+
+    // Merge if this exact part is already in the ship's items
+    const sameIdx = nextItems.findIndex(
+      (it) =>
+        it.category === payload.category &&
+        it.name.trim().toLowerCase() === payload.partName.trim().toLowerCase(),
+    );
+    if (sameIdx >= 0) {
+      nextItems[sameIdx] = {
+        ...nextItems[sameIdx],
+        quantity: nextItems[sameIdx].quantity + qtyToInstall,
+      };
+    } else {
+      nextItems.unshift({
+        id: `equipped-${Date.now()}`,
+        name: payload.partName,
+        quantity: qtyToInstall,
+        category: payload.category,
+        rawType: payload.category,
+      });
+    }
+
+    const updatedShip: TrackedShip = {
+      ...targetShip,
+      items: nextItems,
+      updatedAt: new Date().toISOString(),
+    };
+    setShips((prev) => prev.map((s) => (s.id === updatedShip.id ? updatedShip : s)));
+    persistShipsToCloud([updatedShip]);
+    reconcileAndNotify(updatedShip);
+    setToastMessage(
+      `Equipped ${qtyToInstall}× ${payload.partName} on ${targetShip.name}.`,
+    );
+  };
+
   const handleSyncStock = async (ship: TrackedShip) => {
     const profile = ship.shipUuid
       ? await fetchVehicleStockByUuid(ship.shipUuid)
@@ -943,6 +1006,23 @@ export default function App() {
                     {activeShoppingCount}
                   </span>
                 )}
+              </a>
+
+              <a
+                href={buildAppUrl({ page: 'parts' })}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  navigate({ page: 'parts' });
+                }}
+                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition cursor-pointer ${
+                  route.page === 'parts'
+                    ? 'bg-white text-slate-900 shadow-2xs dark:bg-slate-900 dark:text-white'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                }`}
+              >
+                <Cpu className="h-4 w-4" />
+                <span>Part Finder</span>
               </a>
 
               {authUser && isAdmin && (
@@ -1137,6 +1217,15 @@ export default function App() {
               </div>
             </div>
           )
+        ) : route.page === 'parts' ? (
+          <PartFinderView
+            ships={ships}
+            stockCache={stockCache}
+            componentCatalog={componentCatalog}
+            onEnsureCatalogCategories={ensureCatalogCategories}
+            onSelectShip={(slug) => navigate({ page: 'ship', slug })}
+            onEquipPartOnShip={handleEquipPartOnShip}
+          />
         ) : route.page === 'shopping' ? (
           <ShoppingListView
             items={shoppingList}

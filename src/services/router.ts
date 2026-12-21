@@ -1,6 +1,7 @@
 export type AppRoute =
   | { page: 'fleet' }
   | { page: 'shopping' }
+  | { page: 'parts' }
   | { page: 'ship'; slug: string }
   | { page: 'admin' };
 
@@ -12,7 +13,13 @@ function getBasePrefix(): string {
   // Check if running on GitHub Pages (e.g. username.github.io/repo-name/...)
   if (typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io')) {
     const parts = window.location.pathname.split('/').filter(Boolean);
-    if (parts.length > 0 && parts[0] !== 'ship' && parts[0] !== 'shopping-list' && parts[0] !== 'admin') {
+    if (
+      parts.length > 0 &&
+      parts[0] !== 'ship' &&
+      parts[0] !== 'shopping-list' &&
+      parts[0] !== 'parts' &&
+      parts[0] !== 'admin'
+    ) {
       return `/${parts[0]}`;
     }
   }
@@ -22,6 +29,7 @@ function getBasePrefix(): string {
 export function buildAppUrl(route: AppRoute): string {
   const prefix = getBasePrefix();
   if (route.page === 'shopping') return `${prefix}/shopping-list`;
+  if (route.page === 'parts') return `${prefix}/parts`;
   if (route.page === 'admin') return `${prefix}/admin`;
   if (route.page === 'ship') return `${prefix}/ship/${encodeURIComponent(route.slug)}`;
   return prefix ? `${prefix}/` : '/';
@@ -38,6 +46,10 @@ export function parseCurrentRoute(): AppRoute {
 
   if (path === '/shopping-list') {
     return { page: 'shopping' };
+  }
+
+  if (path === '/parts') {
+    return { page: 'parts' };
   }
 
   if (path === '/admin') {

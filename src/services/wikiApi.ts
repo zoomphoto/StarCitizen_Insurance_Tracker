@@ -1,5 +1,6 @@
 import type {
   CatalogItem,
+  CatalogItemStats,
   ComponentCategory,
   ShipStockProfile,
   ShopLocation,
@@ -571,13 +572,346 @@ interface RawWikiItem {
   name: string;
   type?: string;
   size?: number;
-  grade?: string;
-  class?: string;
+  mass?: number | null;
+  grade?: string | number | null;
+  class?: string | null;
   is_lootable?: boolean;
-  manufacturer?: { name?: string; code?: string };
+  is_craftable?: boolean;
+  manufacturer?: { name?: string; code?: string } | null;
   uex_prices?: {
     purchase?: RawUexPurchase[];
   } | null;
+  durability?: { health?: number | null } | null;
+  emission?: { ir?: number | null; em_min?: number | null; em_max?: number | null } | null;
+  resource_network?: {
+    usage?: {
+      power?: { min?: number | null; max?: number | null } | null;
+      coolant?: { min?: number | null; max?: number | null } | null;
+    } | null;
+    generation?: {
+      coolant?: number | null;
+      power?: number | null;
+    } | null;
+  } | null;
+  quantum_drive?: {
+    fuel_efficiency?: number | null;
+    travel_time_10gm?: { seconds?: number | null; formatted?: string | null } | null;
+    standard_jump?: {
+      drive_speed?: number | null;
+      drive_speed_formatted?: string | null;
+      spool_up_time?: number | null;
+      cooldown_time?: number | null;
+    } | null;
+  } | null;
+  shield?: {
+    max_health?: number | null;
+    max_shield_health?: number | null;
+    regen_rate?: number | null;
+    max_shield_regen?: number | null;
+    regen_delay?: { damage?: number | null; downed?: number | null } | null;
+  } | null;
+  cooler?: {
+    cooling_rate?: number | null;
+    coolant_segment_generation?: number | null;
+  } | null;
+  power_plant?: {
+    power_output?: number | null;
+    power_segment_generation?: number | null;
+  } | null;
+  vehicle_weapon?: {
+    type?: string | null;
+    rpm?: number | null;
+    range?: number | null;
+    damage_per_shot?: number | null;
+    damage?: {
+      burst?: number | null;
+      sustained_60s?: number | null;
+      alpha_total?: number | null;
+    } | null;
+  } | null;
+  ammunition?: {
+    speed?: number | null;
+    range?: number | null;
+  } | null;
+  radar?: {
+    cooldown?: number | null;
+    sensitivity?: {
+      infrared?: number | null;
+      electromagnetic?: number | null;
+      cross_section?: number | null;
+    } | null;
+  } | null;
+  jump_drive?: {
+    alignment_rate?: number | null;
+    tuning_rate?: number | null;
+    fuel_usage_efficiency_multiplier?: number | null;
+  } | null;
+  mining_laser?: {
+    laser_power?: { max?: number | null } | null;
+    power_transfer?: number | null;
+    extraction_throughput?: number | null;
+    maximum_range?: number | null;
+    module_slots?: number | null;
+    modifier_map?: {
+      resistance?: number | null;
+      laser_instability?: number | null;
+    } | null;
+  } | null;
+  mining_modifier?: {
+    type?: string | null;
+    charges?: number | null;
+    duration?: number | null;
+    power_modifier?: number | null;
+  } | null;
+  missile?: {
+    signal_type?: string | null;
+    damage_total?: number | null;
+    speed?: number | null;
+    lock_time?: number | null;
+    lock_range_max?: number | null;
+    flight?: { range?: number | null; speed?: number | null } | null;
+  } | null;
+  missile_rack?: {
+    missile_count?: number | null;
+    missile_size?: number | null;
+  } | null;
+  turret?: {
+    mounts?: number | null;
+    max_size?: number | null;
+  } | null;
+}
+
+function numVal(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+}
+
+function posVal(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined;
+}
+
+function extractCatalogStats(it: RawWikiItem): CatalogItemStats {
+  const stats: CatalogItemStats = {};
+
+  const health = posVal(it.durability?.health);
+  if (health != null) stats.health = health;
+
+  const mass = posVal(it.mass);
+  if (mass != null) stats.mass = mass;
+
+  const powerDraw = posVal(it.resource_network?.usage?.power?.max);
+  if (powerDraw != null) stats.powerDraw = powerDraw;
+
+  const coolantDraw = posVal(it.resource_network?.usage?.coolant?.max);
+  if (coolantDraw != null) stats.coolantDraw = coolantDraw;
+
+  const irSig = posVal(it.emission?.ir);
+  if (irSig != null) stats.irSignature = irSig;
+
+  const emMax = posVal(it.emission?.em_max);
+  if (emMax != null) stats.emMax = emMax;
+
+  // Quantum Drive
+  if (it.quantum_drive) {
+    const sj = it.quantum_drive.standard_jump;
+    const rawSpeed = posVal(sj?.drive_speed);
+    if (rawSpeed != null) {
+      stats.qtSpeedMm = Math.round((rawSpeed / 1_000_000) * 10) / 10;
+    }
+    if (sj?.drive_speed_formatted) stats.qtSpeedFormatted = sj.drive_speed_formatted;
+    const travelSec = posVal(it.quantum_drive.travel_time_10gm?.seconds);
+    if (travelSec != null) stats.qtTravelTime10Gm = travelSec;
+    if (it.quantum_drive.travel_time_10gm?.formatted) {
+      stats.qtTravelTime10GmFormatted = it.quantum_drive.travel_time_10gm.formatted;
+    }
+    const spool = numVal(sj?.spool_up_time);
+    if (spool != null && spool >= 0) stats.qtSpoolTime = spool;
+    const cooldown = numVal(sj?.cooldown_time);
+    if (cooldown != null && cooldown >= 0) stats.qtCooldownTime = cooldown;
+    const eff = posVal(it.quantum_drive.fuel_efficiency);
+    if (eff != null) stats.qtFuelEfficiency = Math.round(eff);
+  }
+
+  // Shield Generator
+  if (it.shield) {
+    const hp = posVal(it.shield.max_health) ?? posVal(it.shield.max_shield_health);
+    if (hp != null) stats.shieldHealth = hp;
+    const regen = posVal(it.shield.regen_rate) ?? posVal(it.shield.max_shield_regen);
+    if (regen != null) stats.shieldRegen = regen;
+    const dmgDelay = numVal(it.shield.regen_delay?.damage);
+    if (dmgDelay != null && dmgDelay >= 0) stats.shieldDamageDelay = dmgDelay;
+    const downDelay = numVal(it.shield.regen_delay?.downed);
+    if (downDelay != null && downDelay >= 0) stats.shieldDownedDelay = downDelay;
+  }
+
+  // Cooler
+  const coolantGen =
+    posVal(it.cooler?.coolant_segment_generation) ??
+    posVal(it.resource_network?.generation?.coolant) ??
+    posVal(it.cooler?.cooling_rate);
+  if (coolantGen != null) stats.coolantGen = coolantGen;
+
+  // Power Plant
+  const powerGen =
+    posVal(it.power_plant?.power_segment_generation) ??
+    posVal(it.resource_network?.generation?.power) ??
+    posVal(it.power_plant?.power_output);
+  if (powerGen != null) stats.powerGen = powerGen;
+
+  // Weapon
+  if (it.vehicle_weapon) {
+    const w = it.vehicle_weapon;
+    if (w.type) stats.weaponType = w.type;
+    const burst = posVal(w.damage?.burst);
+    if (burst != null) stats.burstDps = burst;
+    const sustained = posVal(w.damage?.sustained_60s);
+    if (sustained != null) stats.sustainedDps = sustained;
+    const alpha = posVal(w.damage?.alpha_total) ?? posVal(w.damage_per_shot);
+    if (alpha != null) stats.alphaDamage = alpha;
+    const rpm = posVal(w.rpm);
+    if (rpm != null) stats.rpm = rpm;
+    const ammoSpeed = posVal(it.ammunition?.speed);
+    if (ammoSpeed != null) stats.ammoSpeed = ammoSpeed;
+    const range = posVal(w.range) ?? posVal(it.ammunition?.range);
+    if (range != null) stats.weaponRange = range;
+  }
+
+  // Radar
+  if (it.radar) {
+    const cd = numVal(it.radar.cooldown);
+    if (cd != null && cd >= 0) stats.radarCooldown = cd;
+    const ir = posVal(it.radar.sensitivity?.infrared);
+    if (ir != null) stats.radarSensIr = ir;
+    const em = posVal(it.radar.sensitivity?.electromagnetic);
+    if (em != null) stats.radarSensEm = em;
+    const cs = posVal(it.radar.sensitivity?.cross_section);
+    if (cs != null) stats.radarSensCs = cs;
+  }
+
+  // Jump Module
+  if (it.jump_drive) {
+    const align = posVal(it.jump_drive.alignment_rate);
+    if (align != null) stats.jumpAlignRate = align;
+    const tune = posVal(it.jump_drive.tuning_rate);
+    if (tune != null) stats.jumpTuneRate = tune;
+    const fuelEff = posVal(it.jump_drive.fuel_usage_efficiency_multiplier);
+    if (fuelEff != null) stats.jumpFuelEff = fuelEff;
+  }
+
+  // Mining Laser
+  if (it.mining_laser) {
+    const maxPwr = posVal(it.mining_laser.laser_power?.max) ?? posVal(it.mining_laser.power_transfer);
+    if (maxPwr != null) stats.miningPowerMax = maxPwr;
+    const extract = posVal(it.mining_laser.extraction_throughput);
+    if (extract != null) stats.miningExtractPower = extract;
+    const maxRange = posVal(it.mining_laser.maximum_range);
+    if (maxRange != null) stats.miningMaxRange = maxRange;
+    const slots = numVal(it.mining_laser.module_slots);
+    if (slots != null && slots >= 0) stats.miningModuleSlots = slots;
+    const res = numVal(it.mining_laser.modifier_map?.resistance);
+    if (res != null) stats.miningResistance = res;
+    const instab = numVal(it.mining_laser.modifier_map?.laser_instability);
+    if (instab != null) stats.miningInstability = instab;
+  }
+
+  // Mining Module
+  if (it.mining_modifier) {
+    if (it.mining_modifier.type) stats.miningModType = it.mining_modifier.type;
+    const charges = numVal(it.mining_modifier.charges);
+    if (charges != null && charges >= 0) stats.miningModCharges = charges;
+    const dur = posVal(it.mining_modifier.duration);
+    if (dur != null) stats.miningModDuration = dur;
+    const pwrMod = numVal(it.mining_modifier.power_modifier);
+    if (pwrMod != null) stats.miningModPower = Math.round(pwrMod * 100);
+  }
+
+  // Missile
+  if (it.missile) {
+    if (it.missile.signal_type) stats.missileSignalType = it.missile.signal_type;
+    const dmg = posVal(it.missile.damage_total);
+    if (dmg != null) stats.missileDamage = dmg;
+    const spd = posVal(it.missile.speed) ?? posVal(it.missile.flight?.speed);
+    if (spd != null) stats.missileSpeed = spd;
+    const lock = numVal(it.missile.lock_time);
+    if (lock != null && lock >= 0) stats.missileLockTime = lock;
+    const rng = posVal(it.missile.flight?.range) ?? posVal(it.missile.lock_range_max);
+    if (rng != null) stats.missileRange = rng;
+  }
+
+  // Missile Rack
+  if (it.missile_rack) {
+    const count = posVal(it.missile_rack.missile_count);
+    if (count != null) stats.rackMissileCount = count;
+    const mSize = posVal(it.missile_rack.missile_size);
+    if (mSize != null) stats.rackMissileSize = mSize;
+  }
+
+  // Turret
+  if (it.turret) {
+    const mounts = posVal(it.turret.mounts);
+    if (mounts != null) stats.turretMounts = mounts;
+    const maxS = numVal(it.turret.max_size);
+    if (maxS != null && maxS >= 0) stats.turretMaxSize = maxS;
+  }
+
+  return stats;
+}
+
+function parseRawWikiCatalogItem(
+  it: RawWikiItem,
+  category: ComponentCategory,
+  fallbackType: string,
+): CatalogItem {
+  const purchases = Array.isArray(it.uex_prices?.purchase) ? it.uex_prices!.purchase! : [];
+  const seenTerminals = new Set<string>();
+  const shops: ShopLocation[] = [];
+
+  for (const p of purchases) {
+    const price = Number(p.price_buy || 0);
+    const terminal = (p.terminal_name || p.starmap_location?.name || '').trim();
+    if (!terminal || price <= 0) continue;
+    const key = `${terminal.toLowerCase()}::${price}`;
+    if (seenTerminals.has(key)) continue;
+    seenTerminals.add(key);
+    shops.push({
+      terminalName: terminal,
+      locationName: p.starmap_location?.name,
+      starSystem: p.starmap_location?.star_system_name,
+      priceBuy: price,
+      gameVersion: p.game_version,
+    });
+  }
+
+  shops.sort((a, b) => a.priceBuy - b.priceBuy);
+
+  const itemClass =
+    typeof it.class === 'string' && it.class.trim().length > 0 ? it.class.trim() : undefined;
+  const grade =
+    itemClass && typeof it.grade === 'string' && /^[A-D]$/i.test(it.grade.trim())
+      ? it.grade.trim().toUpperCase()
+      : undefined;
+
+  return {
+    uuid: it.uuid,
+    name: it.name.trim(),
+    category,
+    rawType: it.type || fallbackType,
+    size: typeof it.size === 'number' && it.size >= 0 ? it.size : undefined,
+    grade,
+    itemClass,
+    manufacturer: it.manufacturer?.name || it.manufacturer?.code || undefined,
+    isLootable: it.is_lootable,
+    isCraftable: it.is_craftable,
+    shops,
+    lowestPrice: shops.length > 0 ? shops[0].priceBuy : undefined,
+    stats: extractCatalogStats(it),
+  };
+}
+
+function isInternalDebugItemName(name: string): boolean {
+  const trimmed = name.trim();
+  if (!trimmed || trimmed.includes('PLACEHOLDER')) return true;
+  if (/^[a-z0-9]+_[a-z0-9_]+$/i.test(trimmed)) return true;
+  return false;
 }
 
 const catalogCache = new Map<string, CatalogItem[]>();
@@ -595,56 +929,38 @@ export async function fetchUpgradeCatalog(
   const cached = catalogCache.get(cacheKey);
   if (cached) return cached;
 
-  const params = new URLSearchParams();
-  params.set('filter[type]', wikiType);
-  if (size != null && size > 0) params.set('filter[size]', String(size));
-  if (query.length >= 2) params.set('filter[name]', query);
-  params.set('limit', '100');
+  const rawItems: RawWikiItem[] = [];
+  const maxPages = 4;
 
-  const res = await fetch(`${API_BASE}/items?${params.toString()}`);
-  if (!res.ok) throw new Error(`Wiki Items API error (${res.status})`);
-  const json = await res.json();
-  const rawItems: RawWikiItem[] = Array.isArray(json.data) ? json.data : [];
+  for (let page = 1; page <= maxPages; page++) {
+    const params = new URLSearchParams();
+    params.set('filter[type]', wikiType);
+    if (size != null && size >= 0) params.set('filter[size]', String(size));
+    if (query.length >= 2) params.set('filter[name]', query);
+    params.set('limit', '100');
+    params.set('page', String(page));
 
-  const parsed: CatalogItem[] = rawItems
-    .filter((it) => it.name && !it.name.includes('PLACEHOLDER'))
-    .map((it) => {
-      const purchases = Array.isArray(it.uex_prices?.purchase) ? it.uex_prices!.purchase! : [];
-      const seenTerminals = new Set<string>();
-      const shops: ShopLocation[] = [];
+    const res = await fetch(`${API_BASE}/items?${params.toString()}`);
+    if (!res.ok) {
+      if (page === 1) throw new Error(`Wiki Items API error (${res.status})`);
+      break;
+    }
+    const json = await res.json();
+    const rows: RawWikiItem[] = Array.isArray(json.data) ? json.data : [];
+    rawItems.push(...rows);
 
-      for (const p of purchases) {
-        const price = Number(p.price_buy || 0);
-        const terminal = (p.terminal_name || p.starmap_location?.name || '').trim();
-        if (!terminal || price <= 0) continue;
-        const key = `${terminal.toLowerCase()}::${price}`;
-        if (seenTerminals.has(key)) continue;
-        seenTerminals.add(key);
-        shops.push({
-          terminalName: terminal,
-          locationName: p.starmap_location?.name,
-          starSystem: p.starmap_location?.star_system_name,
-          priceBuy: price,
-          gameVersion: p.game_version,
-        });
-      }
+    const lastPage = Number(json.meta?.last_page || 1);
+    if (page >= lastPage) break;
+  }
 
-      shops.sort((a, b) => a.priceBuy - b.priceBuy);
-
-      return {
-        uuid: it.uuid,
-        name: it.name,
-        category,
-        rawType: it.type || wikiType,
-        size: it.size,
-        grade: it.grade || undefined,
-        itemClass: it.class || undefined,
-        manufacturer: it.manufacturer?.name || it.manufacturer?.code,
-        isLootable: it.is_lootable,
-        shops,
-        lowestPrice: shops.length > 0 ? shops[0].priceBuy : undefined,
-      };
-    });
+  const seenUuids = new Set<string>();
+  const parsed: CatalogItem[] = [];
+  for (const it of rawItems) {
+    if (!it.uuid || !it.name || isInternalDebugItemName(it.name)) continue;
+    if (seenUuids.has(it.uuid)) continue;
+    seenUuids.add(it.uuid);
+    parsed.push(parseRawWikiCatalogItem(it, category, wikiType));
+  }
 
   // Sort: buyable Grade A/B items first, then alphabetically
   const gradeOrder: Record<string, number> = { A: 0, B: 1, C: 2, D: 3 };
@@ -660,5 +976,44 @@ export async function fetchUpgradeCatalog(
 
   catalogCache.set(cacheKey, parsed);
   return parsed;
+}
+
+export async function fetchCatalogItemByName(
+  category: ComponentCategory,
+  name: string,
+): Promise<CatalogItem | null> {
+  const wikiType = CATEGORY_TO_WIKI_ITEM_TYPE[category];
+  if (!wikiType || !name.trim()) return null;
+
+  const queryTerm = async (term: string): Promise<RawWikiItem[]> => {
+    const params = new URLSearchParams();
+    params.set('filter[type]', wikiType);
+    params.set('filter[name]', term);
+    params.set('limit', '10');
+
+    const res = await fetch(`${API_BASE}/items?${params.toString()}`);
+    if (!res.ok) return [];
+    const json = await res.json();
+    const rows: RawWikiItem[] = Array.isArray(json.data) ? json.data : [];
+    return rows.filter((it) => it.uuid && it.name && !isInternalDebugItemName(it.name));
+  };
+
+  let cleanRows = await queryTerm(name.trim());
+  if (cleanRows.length === 0) {
+    // Fallback: strip quotes/punctuation and try longest distinctive word (e.g. `SCA "Akura` -> `Akura`)
+    const words = name
+      .replace(/[^a-zA-Z0-9\s-]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 4)
+      .sort((a, b) => b.length - a.length);
+    for (const w of words.slice(0, 2)) {
+      cleanRows = await queryTerm(w);
+      if (cleanRows.length > 0) break;
+    }
+  }
+  if (cleanRows.length === 0) return null;
+
+  const exact = cleanRows.find((r) => r.name.trim().toLowerCase() === name.trim().toLowerCase());
+  return parseRawWikiCatalogItem(exact || cleanRows[0], category, wikiType);
 }
 

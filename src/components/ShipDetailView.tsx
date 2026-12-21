@@ -735,6 +735,7 @@ export function ShipDetailView({
               );
               const stockClass = sc.itemClass ?? resolvedStock.itemClass;
               const stockGrade = sc.grade ?? resolvedStock.grade;
+              const stockSize = sc.size ?? resolvedStock.size;
               return (
                 <div
                   key={`${sc.name}-${idx}`}
@@ -745,10 +746,8 @@ export function ShipDetailView({
                       <span className="text-base font-semibold text-slate-800 dark:text-slate-100">
                         {resolvedStock.normalizedName}
                       </span>
-                      {sc.size ? (
-                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                          Size {sc.size}
-                        </span>
+                      {stockSize != null ? (
+                        <ComponentSizeBadge sizeValue={stockSize} />
                       ) : null}
                       <ComponentTypeBadge itemClass={stockClass} grade={stockGrade} />
                     </div>
@@ -781,6 +780,19 @@ export function ShipDetailView({
                   componentCatalog,
                   stockProfile?.stockComponents,
                 );
+                const installedSize =
+                  diff.status !== 'system' && diff.item.category !== 'Livery'
+                    ? installedInfo.size ??
+                      (diff.matchedStockName
+                        ? stockProfile?.stockComponents.find(
+                            (sc) =>
+                              sc.category === diff.item.category &&
+                              sc.size != null &&
+                              sc.name.toLowerCase() === diff.matchedStockName!.toLowerCase(),
+                          )?.size
+                        : undefined) ??
+                      extractSizeFromName(diff.item.name)
+                    : undefined;
                 const rawReplaced: ReplacedStockInfo[] =
                   diff.replacedStock && diff.replacedStock.length > 0
                     ? diff.replacedStock
@@ -794,6 +806,7 @@ export function ShipDetailView({
                   );
                   return {
                     name: resolvedRep.normalizedName,
+                    size: rep.size ?? resolvedRep.size,
                     itemClass: rep.itemClass ?? resolvedRep.itemClass,
                     grade: rep.grade ?? resolvedRep.grade,
                   };
@@ -813,6 +826,7 @@ export function ShipDetailView({
                       componentCatalog,
                     )
                   : null;
+                const plannedSize = plannedUpgrade?.size ?? plannedResolved?.size;
                 const plannedClass = plannedUpgrade?.itemClass ?? plannedResolved?.itemClass;
                 const plannedGrade = plannedUpgrade?.grade ?? plannedResolved?.grade;
                 const canPlanUpgrade =
@@ -896,6 +910,7 @@ export function ShipDetailView({
                         <span className="rounded-lg border border-slate-200/80 bg-white px-2.5 py-0.5 text-xs font-medium text-slate-500 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300">
                           {diff.item.category}
                         </span>
+                        <ComponentSizeBadge sizeValue={installedSize} />
                         <ComponentTypeBadge
                           itemClass={installedInfo.itemClass}
                           grade={installedInfo.grade}
@@ -918,6 +933,7 @@ export function ShipDetailView({
                                 className="inline-flex items-center gap-1.5"
                               >
                                 <span>{rep.name}</span>
+                                <ComponentSizeBadge sizeValue={rep.size} size="xs" />
                                 <ComponentTypeBadge
                                   itemClass={rep.itemClass}
                                   grade={rep.grade}
@@ -950,6 +966,7 @@ export function ShipDetailView({
                               Planned upgrade →{' '}
                               <strong>{plannedResolved?.normalizedName || plannedUpgrade.targetName}</strong>
                             </span>
+                            <ComponentSizeBadge sizeValue={plannedSize} size="xs" />
                             <ComponentTypeBadge
                               itemClass={plannedClass}
                               grade={plannedGrade}
@@ -1032,6 +1049,34 @@ export function ShipDetailView({
         />
       )}
     </div>
+  );
+}
+
+function extractSizeFromName(name: string): number | undefined {
+  const match = name.match(/\bS([1-9])\b/i);
+  return match ? parseInt(match[1], 10) : undefined;
+}
+
+function ComponentSizeBadge({
+  sizeValue,
+  size = 'sm',
+}: {
+  sizeValue?: number;
+  size?: 'sm' | 'xs';
+}) {
+  if (sizeValue == null) return null;
+
+  const sizeClasses =
+    size === 'xs'
+      ? 'rounded-md px-1.5 py-0.5 text-[11px] font-semibold leading-none'
+      : 'rounded-lg px-2 py-0.5 text-xs font-semibold';
+
+  return (
+    <span
+      className={`inline-flex items-center border border-slate-200/90 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 ${sizeClasses}`}
+    >
+      S{sizeValue}
+    </span>
   );
 }
 

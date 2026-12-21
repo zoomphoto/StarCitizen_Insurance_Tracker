@@ -7,8 +7,32 @@ import type {
 } from '../types';
 
 const API_BASE = 'https://api.star-citizen.wiki/api';
-const CATALOG_STORAGE_KEY = 'hangar_ledger_component_catalog_v1';
+const CATALOG_STORAGE_KEY = 'hangar_ledger_component_catalog_v2';
 const CATALOG_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+export const PART_FINDER_CORE_CATEGORIES: ComponentCategory[] = [
+  'Cooler',
+  'Power Plant',
+  'Shield Generator',
+  'Quantum Drive',
+  'Jump Module',
+  'Radar',
+];
+
+export const PART_FINDER_EXTENDED_CATEGORIES: ComponentCategory[] = [
+  'Weapon',
+  'Mining Laser',
+  'Mining Module',
+  'Salvage',
+  'Missile',
+  'Missile Rack',
+  'Turret',
+];
+
+export const PART_FINDER_CATEGORIES: ComponentCategory[] = [
+  ...PART_FINDER_CORE_CATEGORIES,
+  ...PART_FINDER_EXTENDED_CATEGORIES,
+];
 
 const CATEGORY_TO_WIKI_TYPES: Partial<Record<ComponentCategory, string[]>> = {
   'Shield Generator': ['Shield'],
@@ -86,10 +110,12 @@ export function getCachedComponentCatalog(): ComponentCatalogByCategory {
 }
 
 interface RawWikiCatalogItem {
+  uuid?: string;
   name?: string;
   size?: number;
   grade?: string | number | null;
   class?: string | null;
+  manufacturer?: { name?: string; code?: string } | null;
 }
 
 function isInternalDebugName(name: string): boolean {
@@ -103,7 +129,7 @@ function isInternalDebugName(name: string): boolean {
 
 async function fetchSingleWikiType(wikiType: string, category: ComponentCategory): Promise<ComponentSpec[]> {
   const specs: ComponentSpec[] = [];
-  const maxPages = 3;
+  const maxPages = 5;
 
   for (let page = 1; page <= maxPages; page++) {
     const url = `${API_BASE}/items?filter[type]=${encodeURIComponent(wikiType)}&limit=200&page=${page}`;
@@ -117,15 +143,19 @@ async function fetchSingleWikiType(wikiType: string, category: ComponentCategory
       const itemClass =
         typeof row.class === 'string' && row.class.trim().length > 0 ? row.class.trim() : undefined;
       const grade =
-        itemClass && typeof row.grade === 'string' && /^[A-D]$/i.test(row.grade.trim())
+        typeof row.grade === 'string' && /^[A-D]$/i.test(row.grade.trim())
           ? row.grade.trim().toUpperCase()
           : undefined;
+      const manufacturer =
+        row.manufacturer?.name?.trim() || row.manufacturer?.code?.trim() || undefined;
       specs.push({
+        uuid: typeof row.uuid === 'string' ? row.uuid : undefined,
         name: row.name.trim(),
         category,
-        size: typeof row.size === 'number' && row.size > 0 ? row.size : undefined,
-        grade,
+        size: typeof row.size === 'number' && row.size >= 0 ? row.size : undefined,
+        grade: itemClass ? grade : undefined,
         itemClass,
+        manufacturer,
       });
     }
 
@@ -147,25 +177,27 @@ async function fetchCategorySpecs(category: ComponentCategory): Promise<Componen
     const batches = await Promise.all(wikiTypes.map((wt) => fetchSingleWikiType(wt, category)));
     const combined = batches.flat();
 
-    // Deduplicate by lowercase name while preferring entries with itemClass/grade/size
-    const byName = new Map<string, ComponentSpec>();
+    // Deduplicate by lowercase name + size while preferring entries with uuid/itemClass/grade/manufacturer
+    const byKey = new Map<string, ComponentSpec>();
     for (const spec of combined) {
-      const key = spec.name.toLowerCase();
-      const prev = byName.get(key);
+      const key = `${spec.name.toLowerCase()}::${spec.size ?? ''}`;
+      const prev = byKey.get(key);
       if (!prev) {
-        byName.set(key, spec);
+        byKey.set(key, spec);
       } else {
-        byName.set(key, {
+        byKey.set(key, {
+          uuid: prev.uuid ?? spec.uuid,
           name: prev.name,
           category,
           size: prev.size ?? spec.size,
           grade: prev.grade ?? spec.grade,
           itemClass: prev.itemClass ?? spec.itemClass,
+          manufacturer: prev.manufacturer ?? spec.manufacturer,
         });
       }
     }
 
-    const deduped = Array.from(byName.values());
+    const deduped = Array.from(byKey.values());
     if (deduped.length > 0) {
       memoryCatalog[category] = deduped;
       memoryFetchedAt[category] = Date.now();
@@ -245,7 +277,9 @@ export function cleanRawComponentName(rawName: string): string {
     .replace(/\bFocus\s+[l1|]{3}\b/i, 'Focus III')
     .replace(/\bAllSt0p\b/i, 'AllStop')
     .replace(/\bRS-Barner\b/i, 'RS-Barrier')
-    .replace(/\bReadyGnp\b/i, 'ReadyGrip');
+    .replace(/\bReadyGnp\b/i, 'ReadyGrip')
+    .replace(/\bS([CMS])A\s+["'“”]?([A-Za-z]{3,})["'“”]?$/i, (_, code: string, nick: string) => `5${code.toUpperCase()}A '${nick}'`)
+    .replace(/\bG([CMS])A\s+["'“”]?([A-Za-z]{3,})["'“”]?$/i, (_, code: string, nick: string) => `6${code.toUpperCase()}A '${nick}'`);
 }
 
 const VALID_SHORT_SUFFIX_WORDS = new Set([
@@ -360,6 +394,10 @@ const VARIANT_TOKENS = new Set([
 const SKIN_VARIANT_RE =
   /["“”]|defense\s+division|raider\s+camo|hazard[\s-]zone|citcon|citizencon|executive|pyro\s+edition|luminalia|scorched|tweaker/i;
 
+export function isSkinVariantName(name: string): boolean {
+  return SKIN_VARIANT_RE.test(name);
+}
+
 function normKey(s: string): string {
   return s
     .toLowerCase()
@@ -372,6 +410,66 @@ function normKey(s: string): string {
 function compactKey(s: string): string {
   return normKey(s).replace(/\s+/g, '');
 }
+
+/**
+ * Folds common OCR lookalike characters (5↔S, 0↔O, 1↔I/L, 8↔B, 6↔G)
+ * so OCR misreads like "SCA \"Akura" match "5CA 'Akura'" or "VK-OO" matches "VK-00".
+ */
+function ocrFoldKey(s: string): string {
+  return compactKey(s)
+    .replace(/s/g, '5')
+    .replace(/o/g, '0')
+    .replace(/[il]/g, '1')
+    .replace(/b/g, '8')
+    .replace(/g/g, '6');
+}
+
+const GENERIC_COMPONENT_TOKENS = new Set([
+  'cannon',
+  'repeater',
+  'gatling',
+  'laser',
+  'mining',
+  'salvage',
+  'scraper',
+  'tractor',
+  'beam',
+  'module',
+  'mount',
+  'gimbal',
+  'turret',
+  'remote',
+  'missile',
+  'torpedo',
+  'rack',
+  'shield',
+  'generator',
+  'cooler',
+  'power',
+  'plant',
+  'quantum',
+  'drive',
+  'jump',
+  'radar',
+  'container',
+  'ballistic',
+  'energy',
+  'distortion',
+  'neutron',
+  'plasma',
+  'tachyon',
+  'scattergun',
+  'mass',
+  'driver',
+  'enhanced',
+  'heavy',
+  'light',
+  'medium',
+  'large',
+  'small',
+  'series',
+  'mk',
+]);
 
 function stripStandardSuffix(s: string): string {
   let out = s.trim();
@@ -467,7 +565,7 @@ function buildCandidates(
         byKey.set(key, {
           name: existing.name,
           category,
-          size: existing.size ?? sc.size,
+          size: sc.size ?? existing.size,
           grade: existing.grade ?? sc.grade,
           itemClass: existing.itemClass ?? sc.itemClass,
         });
@@ -676,6 +774,37 @@ export function resolveComponentInfo(
 
     if (bestFuzzy) {
       return toResult(bestFuzzy);
+    }
+
+    // 5b. OCR lookalike-folded exact match (e.g. "SCA \"Akura" -> "5CA 'Akura'", "VK-OO" -> "VK-00", "XL-I" -> "XL-1")
+    const inputFolded = ocrFoldKey(cleaned);
+    if (inputFolded.length >= 3) {
+      const foldMatches = specificCandidates.filter((c) => ocrFoldKey(c.name) === inputFolded);
+      if (foldMatches.length > 0) {
+        const nonSkin = foldMatches.filter((c) => !SKIN_VARIANT_RE.test(c.name));
+        const pool = nonSkin.length > 0 ? nonSkin : foldMatches;
+        if (pool.length === 1) {
+          return toResult(pool[0]);
+        }
+        const stockMatch = pool.find((c) => stockNamesLower.has(c.name.toLowerCase()));
+        if (stockMatch) return toResult(stockMatch);
+      }
+    }
+
+    // 5c. Distinctive unique token match (e.g. "8CA Akura" -> "5CA 'Akura'", "7CA Nargun" -> "7CA 'Nargun'")
+    //     Only fires when a distinctive non-generic word (>=4 letters) uniquely matches a single catalog item.
+    const distinctiveTokens = inputNorm
+      .split(' ')
+      .filter((t) => t.length >= 4 && /^[a-z]+$/.test(t) && !GENERIC_COMPONENT_TOKENS.has(t));
+    for (const tok of distinctiveTokens) {
+      const tokenMatches = specificCandidates.filter((c) => {
+        if (SKIN_VARIANT_RE.test(c.name)) return false;
+        const cTokens = normKey(c.name).split(' ');
+        return cTokens.includes(tok);
+      });
+      if (tokenMatches.length === 1) {
+        return toResult(tokenMatches[0]);
+      }
     }
   }
 
