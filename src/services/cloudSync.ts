@@ -188,20 +188,64 @@ export async function saveShipToCloud(uid: string, ship: TrackedShip): Promise<T
 /**
  * Deletes a ship document from Firestore and its associated screenshot from Firebase Storage.
  */
-export async function deleteShipFromCloud(uid: string, ship: TrackedShip): Promise<void> {
+export async function deleteShipFromCloud(
+  uid: string,
+  ship: TrackedShip,
+  deleteStorageObject = true,
+): Promise<void> {
   const services = getFirebaseServices();
   if (!services) return;
 
   const shipRef = doc(services.db, 'users', uid, 'ships', ship.id);
   await deleteDoc(shipRef);
 
-  if (ship.screenshotStoragePath) {
+  if (deleteStorageObject && ship.screenshotStoragePath) {
     try {
       await deleteObject(ref(services.storage, ship.screenshotStoragePath));
     } catch {
       // Ignore if already deleted or missing
     }
   }
+}
+
+/**
+ * Deletes multiple ship documents from Firestore in batches and cleans up any
+ * Firebase Storage screenshots not still referenced by remaining ships.
+ */
+export async function deleteShipsFromCloud(
+  uid: string,
+  shipsToDelete: TrackedShip[],
+  remainingStoragePaths: Set<string> = new Set(),
+): Promise<void> {
+  const services = getFirebaseServices();
+  if (!services || shipsToDelete.length === 0) return;
+
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < shipsToDelete.length; i += CHUNK_SIZE) {
+    const chunk = shipsToDelete.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(services.db);
+    for (const ship of chunk) {
+      batch.delete(doc(services.db, 'users', uid, 'ships', ship.id));
+    }
+    await batch.commit();
+  }
+
+  const pathsToRemove = new Set<string>();
+  for (const ship of shipsToDelete) {
+    if (ship.screenshotStoragePath && !remainingStoragePaths.has(ship.screenshotStoragePath)) {
+      pathsToRemove.add(ship.screenshotStoragePath);
+    }
+  }
+
+  await Promise.all(
+    Array.from(pathsToRemove).map(async (storagePath) => {
+      try {
+        await deleteObject(ref(services.storage, storagePath));
+      } catch {
+        // Ignore if already deleted or missing
+      }
+    }),
+  );
 }
 
 /**

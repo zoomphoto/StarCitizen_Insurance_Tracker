@@ -148,12 +148,12 @@ export function AuthModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs dark:bg-black/75">
-      <div className="flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-3xl bg-white shadow-2xl dark:border dark:border-slate-800 dark:bg-slate-900">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-fd-charcoal/75 p-4 backdrop-blur-xs">
+      <div className="flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card shadow-2xl dark:border-fd-steel dark:bg-fd-carbon">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-100 px-6 py-5 dark:border-slate-800">
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-fd-steel">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-100 text-sky-700 dark:bg-sky-500/15 dark:text-sky-400">
+            <div className="flex h-10 w-10 items-center justify-center rounded-[4px] border border-fd-olive/40 bg-fd-olive/15 text-fd-olive dark:border-fd-olive-light/40 dark:bg-fd-olive/30 dark:text-fd-cream">
               {isFirebaseConfigured ? (
                 <Cloud className="h-5 w-5" />
               ) : (
@@ -161,10 +161,10 @@ export function AuthModal({
               )}
             </div>
             <div>
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+              <h2 className="font-display text-base font-bold uppercase tracking-[0.05em] text-fd-charcoal dark:text-fd-cream">
                 {user ? 'Cloud Hangar Account' : 'Sign In to Cloud Sync'}
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="font-mono text-xs text-fd-khaki-dark dark:text-fd-khaki">
                 {isFirebaseConfigured
                   ? `Firebase · ${firebaseProjectId}`
                   : 'Firebase environment not configured yet'}
@@ -173,34 +173,34 @@ export function AuthModal({
           </div>
           <button
             onClick={onClose}
-            className="rounded-xl p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+            className="rounded-[4px] p-2 text-fd-khaki hover:bg-fd-cream-subtle hover:text-fd-charcoal dark:hover:bg-fd-steel dark:hover:text-fd-cream cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="flex-1 space-y-5 overflow-y-auto px-6 py-6">
+        <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
           {errorMsg && (
-            <div className="flex items-start gap-2.5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+            <div className="flex items-start gap-2.5 rounded-[4px] border border-fd-vermilion/50 border-l-4 border-l-fd-vermilion bg-fd-vermilion/10 px-4 py-3 text-sm text-fd-vermilion dark:text-fd-cream">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-fd-vermilion" />
               <span>{errorMsg}</span>
             </div>
           )}
 
           {infoMsg && (
-            <div className="flex items-start gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <div className="flex items-start gap-2.5 rounded-[4px] border border-fd-olive/45 border-l-4 border-l-fd-olive bg-fd-olive/12 px-4 py-3 text-sm text-fd-charcoal dark:text-fd-cream">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-fd-olive dark:text-fd-olive-pale" />
               <span>{infoMsg}</span>
             </div>
           )}
 
           {!isFirebaseConfigured ? (
             <div className="space-y-4">
-              <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-                Firebase keys are not set in this build yet. Hangar Ledger is currently saving
+              <div className="rounded-[4px] border border-fd-pending/40 bg-fd-pending/10 p-4 text-sm text-fd-charcoal dark:text-fd-cream">
+                Firebase keys are not set in this build yet. FleetDock is currently saving
                 everything locally in your browser.
               </div>
-              <ol className="space-y-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-300">
+              <ol className="space-y-2.5 rounded-[4px] border border-slate-200 bg-fd-cream p-4 text-sm text-slate-700 dark:border-fd-steel dark:bg-fd-charcoal/60 dark:text-fd-cream/85">
                 <li>
                   1. Copy <code className="font-mono font-semibold">.env.example</code> to{' '}
                   <code className="font-mono font-semibold">.env.local</code> and fill in your
@@ -227,42 +227,42 @@ export function AuthModal({
           ) : user ? (
             <div className="space-y-5">
               {/* Signed-In Profile Card */}
-              <div className="flex items-center gap-3.5 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/60">
+              <div className="flex items-center gap-3.5 rounded-[4px] border border-slate-200 bg-fd-cream p-4 dark:border-fd-steel dark:bg-fd-charcoal/70">
                 {user.photoURL ? (
                   <img
                     src={user.photoURL}
                     alt={user.displayName || user.email || 'Account'}
-                    className="h-12 w-12 rounded-full border border-slate-200 object-cover dark:border-slate-700"
+                    className="h-12 w-12 rounded-[4px] border border-slate-200 object-cover dark:border-fd-steel"
                     referrerPolicy="no-referrer"
                   />
                 ) : (
-                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-900 text-base font-bold text-amber-400 dark:bg-amber-500 dark:text-slate-950">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-[4px] bg-fd-vermilion font-display text-lg font-bold text-fd-cream">
                     {(user.displayName || user.email || 'U').charAt(0).toUpperCase()}
                   </div>
                 )}
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <div className="truncate text-base font-bold text-slate-900 dark:text-white">
-                      {user.displayName || 'Hangar Pilot'}
+                    <div className="truncate font-display text-base font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
+                      {user.displayName || 'FleetDock Pilot'}
                     </div>
                     {isAdmin && (
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
-                        <ShieldCheck className="h-3 w-3" />
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-[2px] bg-fd-vermilion/15 px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-fd-vermilion dark:text-fd-cream">
+                        <ShieldCheck className="h-3 w-3 text-fd-vermilion" />
                         Admin
                       </span>
                     )}
                   </div>
-                  <div className="truncate text-sm text-slate-500 dark:text-slate-400">
+                  <div className="truncate font-mono text-xs text-fd-khaki-dark dark:text-fd-khaki">
                     {user.email}
                   </div>
                 </div>
               </div>
 
               {isBlocked && (
-                <div className="flex items-start gap-2.5 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
-                  <Ban className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                <div className="flex items-start gap-2.5 rounded-[4px] border border-fd-vermilion/50 bg-fd-vermilion/10 p-4 text-sm text-fd-vermilion dark:text-fd-cream">
+                  <Ban className="mt-0.5 h-4 w-4 shrink-0 text-fd-vermilion" />
                   <div>
-                    <div className="font-bold">Cloud Sync Disabled</div>
+                    <div className="font-display font-bold uppercase">Cloud Sync Disabled</div>
                     <p className="mt-0.5 text-xs">
                       {blockedReason
                         ? `Your account has been blocked by an administrator: ${blockedReason}`
@@ -279,7 +279,7 @@ export function AuthModal({
                     onClose();
                     onOpenAdmin();
                   }}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/25 cursor-pointer"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-[4px] border border-fd-olive/60 bg-fd-olive/15 px-4 py-2.5 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-olive hover:bg-fd-olive hover:text-fd-cream dark:border-fd-olive-light/50 dark:bg-fd-olive/30 dark:text-fd-cream cursor-pointer"
                 >
                   <ShieldCheck className="h-4 w-4" />
                   Open Admin Panel
@@ -287,18 +287,18 @@ export function AuthModal({
               )}
 
               {/* Cloud Sync Summary */}
-              <div className="rounded-2xl border border-slate-200 p-4 dark:border-slate-800">
+              <div className="rounded-[4px] border border-slate-200 p-4 dark:border-fd-steel">
                 <div className="flex items-center justify-between text-sm">
-                  <span className="font-medium text-slate-600 dark:text-slate-400">
+                  <span className="font-display text-xs font-semibold uppercase tracking-[0.06em] text-fd-khaki-dark dark:text-fd-khaki">
                     Cloud Status
                   </span>
                   <span
-                    className={`inline-flex items-center gap-1.5 font-semibold ${
+                    className={`inline-flex items-center gap-1.5 font-mono text-xs font-semibold ${
                       cloudSyncState === 'synced'
-                        ? 'text-emerald-600 dark:text-emerald-400'
+                        ? 'text-fd-olive dark:text-fd-olive-pale'
                         : cloudSyncState === 'error'
-                          ? 'text-rose-600 dark:text-rose-400'
-                          : 'text-amber-600 dark:text-amber-400'
+                          ? 'text-fd-vermilion'
+                          : 'text-fd-pending'
                     }`}
                   >
                     {(cloudSyncState === 'loading' || cloudSyncState === 'syncing') && (
@@ -317,12 +317,12 @@ export function AuthModal({
                             : 'Connected'}
                   </span>
                 </div>
-                <div className="mt-2.5 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                <div className="mt-2.5 flex items-center justify-between font-mono text-xs tabular-nums text-fd-khaki-dark dark:text-fd-khaki">
                   <span>{shipCount} tracked ships in Firestore</span>
                   <span>{screenshotCount} screenshots in Storage</span>
                 </div>
                 {cloudError && (
-                  <div className="mt-2.5 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
+                  <div className="mt-2.5 rounded-[4px] bg-fd-vermilion/10 px-3 py-2 text-xs text-fd-vermilion dark:text-fd-cream">
                     {cloudError}
                   </div>
                 )}
@@ -336,12 +336,12 @@ export function AuthModal({
                   onClick={() =>
                     void handleAction(
                       onForcePullFromCloud,
-                      'Refreshed fleet and shopping list from Firebase.',
+                      'Refreshed fleet and manifest from Firebase.',
                     )
                   }
-                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-2 rounded-[4px] border border-slate-200 bg-fd-cream px-3.5 py-2.5 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-charcoal hover:border-fd-olive disabled:opacity-50 dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
                 >
-                  <RefreshCw className="h-4 w-4" />
+                  <RefreshCw className="h-3.5 w-3.5" />
                   Pull Cloud
                 </button>
                 <button
@@ -353,9 +353,9 @@ export function AuthModal({
                       'Uploaded all ships and screenshots to Firebase.',
                     )
                   }
-                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-2 rounded-[4px] border border-slate-200 bg-fd-cream px-3.5 py-2.5 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-charcoal hover:border-fd-olive disabled:opacity-50 dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
                 >
-                  <UploadCloud className="h-4 w-4" />
+                  <UploadCloud className="h-3.5 w-3.5" />
                   Push Local
                 </button>
               </div>
@@ -364,7 +364,7 @@ export function AuthModal({
                 type="button"
                 disabled={busy}
                 onClick={() => void handleSignOut()}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:bg-rose-500/20 cursor-pointer"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-[4px] border border-fd-vermilion/50 bg-fd-vermilion/10 px-4 py-2.5 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-vermilion hover:bg-fd-vermilion hover:text-fd-cream disabled:opacity-50 cursor-pointer"
               >
                 <LogOut className="h-4 w-4" />
                 Sign Out
@@ -372,8 +372,8 @@ export function AuthModal({
             </div>
           ) : (
             <div className="space-y-5">
-              <p className="text-sm text-slate-600 dark:text-slate-300">
-                Sign in once to automatically back up your ships, RSI pledge tags, shopping list,
+              <p className="text-sm text-slate-600 dark:text-fd-cream/85">
+                Sign in once to automatically back up your ships, RSI pledge tags, manifest,
                 and loadout screenshots to your Firebase account across devices.
               </p>
 
@@ -382,7 +382,7 @@ export function AuthModal({
                 type="button"
                 disabled={busy}
                 onClick={() => void handleGoogle()}
-                className="inline-flex w-full items-center justify-center gap-3 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-800 shadow-2xs transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700 cursor-pointer"
+                className="inline-flex w-full items-center justify-center gap-3 rounded-[4px] border border-slate-300 bg-fd-cream px-4 py-2.5 text-sm font-semibold text-fd-charcoal transition hover:border-fd-olive disabled:opacity-50 dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
               >
                 {busy ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -410,25 +410,25 @@ export function AuthModal({
               </button>
 
               <div className="relative flex items-center py-1">
-                <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
-                <span className="mx-3 shrink-0 text-xs font-medium uppercase tracking-wider text-slate-400">
+                <div className="flex-grow border-t border-slate-200 dark:border-fd-steel" />
+                <span className="mx-3 shrink-0 font-display text-xs font-semibold uppercase tracking-[0.06em] text-fd-khaki">
                   or with email
                 </span>
-                <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+                <div className="flex-grow border-t border-slate-200 dark:border-fd-steel" />
               </div>
 
               {/* Sign In / Create Account Switch */}
-              <div className="grid grid-cols-2 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+              <div className="grid grid-cols-2 rounded-[4px] border border-slate-200 bg-fd-cream-subtle p-1 dark:border-fd-steel dark:bg-fd-charcoal">
                 <button
                   type="button"
                   onClick={() => {
                     setTab('signin');
                     setErrorMsg(null);
                   }}
-                  className={`rounded-lg py-2 text-sm font-semibold transition cursor-pointer ${
+                  className={`rounded-[3px] py-2 font-display text-xs font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${
                     tab === 'signin'
-                      ? 'bg-white text-slate-900 shadow-2xs dark:bg-slate-900 dark:text-white'
-                      : 'text-slate-600 dark:text-slate-400'
+                      ? 'bg-fd-vermilion text-fd-cream'
+                      : 'text-slate-600 dark:text-fd-khaki'
                   }`}
                 >
                   Sign In
@@ -439,10 +439,10 @@ export function AuthModal({
                     setTab('signup');
                     setErrorMsg(null);
                   }}
-                  className={`rounded-lg py-2 text-sm font-semibold transition cursor-pointer ${
+                  className={`rounded-[3px] py-2 font-display text-xs font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${
                     tab === 'signup'
-                      ? 'bg-white text-slate-900 shadow-2xs dark:bg-slate-900 dark:text-white'
-                      : 'text-slate-600 dark:text-slate-400'
+                      ? 'bg-fd-vermilion text-fd-cream'
+                      : 'text-slate-600 dark:text-fd-khaki'
                   }`}
                 >
                   Create Account
@@ -451,7 +451,7 @@ export function AuthModal({
 
               <form onSubmit={(e) => void handleEmailSubmit(e)} className="space-y-3.5">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <label className="mb-1 block font-display text-[11px] font-bold uppercase tracking-[0.06em] text-fd-khaki-dark dark:text-fd-khaki">
                     Email
                   </label>
                   <input
@@ -461,19 +461,19 @@ export function AuthModal({
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="pilot@example.com"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 focus:border-amber-500 focus:outline-none focus:ring-4 focus:ring-amber-500/10 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    className="w-full rounded-[4px] border border-slate-200 bg-fd-cream px-3.5 py-2.5 text-sm text-fd-charcoal focus:border-fd-vermilion focus:outline-none focus:ring-2 focus:ring-fd-vermilion/20 dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream"
                   />
                 </div>
                 <div>
                   <div className="mb-1 flex items-center justify-between">
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <label className="block font-display text-[11px] font-bold uppercase tracking-[0.06em] text-fd-khaki-dark dark:text-fd-khaki">
                       Password
                     </label>
                     {tab === 'signin' && (
                       <button
                         type="button"
                         onClick={() => void handleForgotPassword()}
-                        className="text-xs font-medium text-amber-700 hover:underline dark:text-amber-400 cursor-pointer"
+                        className="text-xs font-medium text-fd-vermilion hover:underline cursor-pointer"
                       >
                         Forgot password?
                       </button>
@@ -487,14 +487,14 @@ export function AuthModal({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 focus:border-amber-500 focus:outline-none focus:ring-4 focus:ring-amber-500/10 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    className="w-full rounded-[4px] border border-slate-200 bg-fd-cream px-3.5 py-2.5 text-sm text-fd-charcoal focus:border-fd-vermilion focus:outline-none focus:ring-2 focus:ring-fd-vermilion/20 dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={busy}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-slate-800 disabled:opacity-50 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-[4px] bg-fd-vermilion px-4 py-2.5 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream shadow-xs transition hover:bg-fd-vermilion-hover disabled:opacity-50 cursor-pointer"
                 >
                   {busy ? (
                     <Loader2 className="h-4 w-4 animate-spin" />

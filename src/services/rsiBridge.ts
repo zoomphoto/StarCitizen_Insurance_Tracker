@@ -91,7 +91,7 @@ export function checkRsiSession(timeoutMs = 15000): Promise<RsiSessionStatus> {
       resolve({
         connected: false,
         loggedIn: false,
-        error: 'Timed out waiting for Hangar Ledger Connect extension.',
+        error: 'Timed out waiting for FleetDock Connect extension.',
       });
     }, timeoutMs);
 

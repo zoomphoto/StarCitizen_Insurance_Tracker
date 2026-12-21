@@ -2,15 +2,164 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* ============================================================================
+ * FleetDock — Brand & Design System Tokens
+ * ============================================================================ */
+:root {
+  /* Core Brand Palette */
+  --fd-olive: #454D32;
+  --fd-olive-soft: #4C543A;
+  --fd-olive-bright: #67734B;
+  --fd-vermilion: #C83224;
+  --fd-vermilion-soft: #C83E2D;
+  --fd-vermilion-hover: #DC4334;
+  --fd-bg-charcoal: #181A19;
+  --fd-bg-charcoal-deep: #14171A;
+  --fd-surface-carbon: #232624;
+  --fd-surface-elevated: #2D312E;
+  --fd-cream: #F4EFE6;
+  --fd-cream-card: #FAF7F1;
+  --fd-cream-subtle: #EAE4D8;
+  --fd-muted: #8C8E84;
+
+  /* Status / Utility Tokens */
+  --fd-status-lti: #C83224;
+  --fd-status-claimed: #454D32;
+  --fd-status-pending: #D97706;
+  --fd-border: rgba(140, 142, 132, 0.22);
+  --fd-border-active: var(--fd-vermilion);
+
+  /* Typography */
+  --font-display: 'Chakra Petch', 'Rajdhani', sans-serif;
+  --font-body: 'Space Grotesk', 'Inter', sans-serif;
+  --font-mono: 'JetBrains Mono', 'IBM Plex Mono', monospace;
+
+  /* UI Spacing & Radius */
+  --fd-radius-sm: 2px;
+  --fd-radius-md: 4px;
+  --fd-radius-lg: 6px;
+  --fd-border-width: 1px;
+}
+
+@theme {
+  /* Typography Families */
+  --font-display: 'Chakra Petch', 'Rajdhani', sans-serif;
+  --font-sans: 'Space Grotesk', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* FleetDock Semantic Color Tokens */
+  --color-fd-olive: #454D32;
+  --color-fd-olive-soft: #4C543A;
+  --color-fd-olive-light: #6B774F;
+  --color-fd-olive-pale: #8B986C;
+  --color-fd-vermilion: #C83224;
+  --color-fd-vermilion-soft: #C83E2D;
+  --color-fd-vermilion-hover: #DC4334;
+  --color-fd-cream: #F4EFE6;
+  --color-fd-cream-card: #FAF7F1;
+  --color-fd-cream-subtle: #EAE4D8;
+  --color-fd-charcoal: #181A19;
+  --color-fd-charcoal-deep: #14171A;
+  --color-fd-carbon: #232624;
+  --color-fd-steel: #2D312E;
+  --color-fd-khaki: #8C8E84;
+  --color-fd-khaki-dark: #5E6058;
+  --color-fd-pending: #D97706;
+
+  /* Harmonize Tailwind Slate neutral ramp with FleetDock Warm Off-White & Industrial Charcoal */
+  --color-slate-50: #F4EFE6;
+  --color-slate-100: #EAE4D8;
+  --color-slate-200: #D8D1C2;
+  --color-slate-300: #C0B9A8;
+  --color-slate-400: #8C8E84;
+  --color-slate-500: #6C6E65;
+  --color-slate-600: #4B4E47;
+  --color-slate-700: #393D39;
+  --color-slate-800: #2D312E;
+  --color-slate-900: #232624;
+  --color-slate-950: #181A19;
+
+  /* Industrial Geometry Radii */
+  --radius-fd-sm: 2px;
+  --radius-fd-md: 4px;
+  --radius-fd-lg: 6px;
+}
+
 @layer base {
+  html {
+    background-color: var(--fd-cream);
+    color: var(--fd-bg-charcoal);
+  }
+
+  html.dark {
+    background-color: var(--fd-bg-charcoal);
+    color: var(--fd-cream);
+  }
+
   body {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    font-size: 16px;
+    font-family: var(--font-body);
+    font-size: 15px;
     line-height: 1.5;
+    letter-spacing: 0.01em;
+    background-color: var(--fd-cream);
+    color: var(--fd-bg-charcoal);
+  }
+
+  .dark body {
+    background-color: var(--fd-bg-charcoal);
+    color: var(--fd-cream);
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
   }
 }
 
-/* Smooth subtle scrollbars */
+/* Technical utility classes */
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-data {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle tactical grid texture for canvas depth */
+.fd-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(140, 142, 132, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(140, 142, 132, 0.06) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+.dark .fd-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(140, 142, 132, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(140, 142, 132, 0.045) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+/* Chamfered vermilion accent rule mirroring the FLEETDOCK wordmark underline */
+.fd-vermilion-rule {
+  height: 3px;
+  background: var(--fd-vermilion);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 4px) 100%, 4px 100%);
+}
+
+/* Tactical chamfered corner panel accent */
+.fd-panel {
+  border-radius: var(--fd-radius-md);
+  border: 1px solid rgba(140, 142, 132, 0.24);
+}
+
+.dark .fd-panel {
+  border-color: rgba(140, 142, 132, 0.16);
+}
+
+/* Industrial scrollbars */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -21,18 +170,18 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
-  border-radius: 999px;
+  background: #C0B9A8;
+  border-radius: 2px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #8C8E84;
 }
 
 .dark ::-webkit-scrollbar-thumb {
-  background: #334155;
+  background: #393D39;
 }
 
 .dark ::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+  background: #525752;
 }

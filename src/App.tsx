@@ -6,14 +6,8 @@ import {
   CheckCircle2,
   Cloud,
   CloudOff,
-  Cpu,
-  Database,
-  Layers,
   Loader2,
   Moon,
-  Shield,
-  ShieldCheck,
-  ShoppingCart,
   Sun,
   X,
 } from 'lucide-react';
@@ -21,6 +15,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminPanel } from './components/AdminPanel';
 import { AuthModal, type CloudSyncState } from './components/AuthModal';
 import { DataDrawer } from './components/DataDrawer';
+import { FleetDockLockup } from './components/FleetDockBrand';
+import {
+  CargoLoadoutIcon,
+  DockingFleetIcon,
+  InsuranceIcon,
+  ManifestIcon,
+  ScannerSearchIcon,
+  SettingsIcon,
+} from './components/FleetDockIcons';
 import { FleetOverview } from './components/FleetOverview';
 import { ImportShipModal } from './components/ImportShipModal';
 import { PartFinderView } from './components/PartFinderView';
@@ -33,6 +36,7 @@ import { ShoppingListView } from './components/ShoppingListView';
 import { verifyAdminAccess } from './services/admin';
 import {
   deleteShipFromCloud,
+  deleteShipsFromCloud,
   getCloudUserProfile,
   loadCloudHangar,
   saveCloudMeta,
@@ -83,12 +87,12 @@ const THEME_STORAGE_KEY = 'hangar_ledger_theme';
 function getInitialTheme(): 'light' | 'dark' {
   try {
     const saved = localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'dark' || saved === 'light') return saved;
-    if (window.matchMedia('(prefers-color-scheme: dark)').matches) return 'dark';
+    if (saved === 'light') return 'light';
+    if (saved === 'dark') return 'dark';
   } catch {
     // ignore
   }
-  return 'light';
+  return 'dark';
 }
 
 export default function App() {
@@ -498,18 +502,18 @@ export default function App() {
   // Keep page title crisp and descriptive per route
   useEffect(() => {
     if (route.page === 'shopping') {
-      document.title = 'Shopping List — Hangar Ledger';
+      document.title = 'Shopping List — FleetDock';
     } else if (route.page === 'parts') {
-      document.title = 'Part Finder — Hangar Ledger';
+      document.title = 'Part Finder — FleetDock';
     } else if (route.page === 'admin') {
-      document.title = 'Admin Panel — Hangar Ledger';
+      document.title = 'Admin Panel — FleetDock';
     } else if (route.page === 'ship' && selectedShip) {
       const label = selectedShip.nickname
         ? `${selectedShip.name} (${selectedShip.nickname})`
         : selectedShip.name;
-      document.title = `${label} — Hangar Ledger`;
+      document.title = `${label} — FleetDock`;
     } else {
-      document.title = 'Hangar Ledger — Star Citizen Insurance Tracker';
+      document.title = 'FleetDock — Star Citizen Fleet & Insurance Tracker';
     }
   }, [route, selectedShip]);
 
@@ -716,11 +720,16 @@ export default function App() {
 
   const handleDeleteShip = (shipId: string) => {
     const target = ships.find((s) => s.id === shipId);
-    setShips((prev) => prev.filter((s) => s.id !== shipId));
+    const remainingShips = ships.filter((s) => s.id !== shipId);
+    setShips(remainingShips);
     setShoppingList((prev) => prev.filter((p) => p.shipId !== shipId));
     if (authUser && !isAccountBlocked && target) {
+      const storageStillReferenced = Boolean(
+        target.screenshotStoragePath &&
+          remainingShips.some((s) => s.screenshotStoragePath === target.screenshotStoragePath),
+      );
       setCloudSyncState('syncing');
-      deleteShipFromCloud(authUser.uid, target)
+      deleteShipFromCloud(authUser.uid, target, !storageStillReferenced)
         .then(() => {
           setCloudSyncState('synced');
           setCloudError(null);
@@ -730,7 +739,47 @@ export default function App() {
           setCloudError(err instanceof Error ? err.message : 'Failed to delete ship from Firebase.');
         });
     }
-    navigate({ page: 'fleet' });
+    if (target) {
+      setToastMessage(`Removed ${target.name} from your hangar.`);
+    }
+    if (route.page === 'ship') {
+      navigate({ page: 'fleet' });
+    }
+  };
+
+  const handleDeleteShipsBulk = (shipIds: string[], reasonLabel?: string) => {
+    const idSet = new Set(shipIds);
+    const targets = ships.filter((s) => idSet.has(s.id));
+    if (targets.length === 0) return;
+
+    const remainingShips = ships.filter((s) => !idSet.has(s.id));
+    setShips(remainingShips);
+    setShoppingList((prev) => prev.filter((p) => !idSet.has(p.shipId)));
+
+    if (authUser && !isAccountBlocked) {
+      const remainingStoragePaths = new Set(
+        remainingShips
+          .map((s) => s.screenshotStoragePath)
+          .filter((p): p is string => Boolean(p)),
+      );
+      setCloudSyncState('syncing');
+      deleteShipsFromCloud(authUser.uid, targets, remainingStoragePaths)
+        .then(() => {
+          setCloudSyncState('synced');
+          setCloudError(null);
+        })
+        .catch((err) => {
+          setCloudSyncState('error');
+          setCloudError(
+            err instanceof Error ? err.message : 'Failed to delete ships from Firebase.',
+          );
+        });
+    }
+
+    const suffix = reasonLabel ? ` ${reasonLabel}` : '';
+    setToastMessage(
+      `Removed ${targets.length}${suffix} ${targets.length === 1 ? 'ship' : 'ships'} from your hangar.`,
+    );
   };
 
   const handleForcePullFromCloud = async () => {
@@ -940,11 +989,18 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 transition-colors duration-200 dark:bg-slate-950 dark:text-slate-100">
-      {/* Clean Top Navigation */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/85 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/85">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-5">
+    <div className="fd-grid-bg min-h-screen bg-fd-cream text-fd-charcoal transition-colors duration-200 dark:bg-fd-charcoal dark:text-fd-cream">
+      {/* Industrial Horizontal Top Navigation */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-fd-cream-card/95 backdrop-blur-md dark:border-fd-steel dark:bg-fd-charcoal/95">
+        {/* Subtle brand accent rail */}
+        <div className="flex h-[2px] w-full">
+          <div className="w-24 bg-fd-vermilion" />
+          <div className="w-16 bg-fd-olive" />
+          <div className="flex-1 bg-transparent" />
+        </div>
+
+        <div className="mx-auto flex max-w-[1536px] items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-6 xl:gap-8">
             <a
               href={buildAppUrl({ page: 'fleet' })}
               onClick={(e) => {
@@ -952,23 +1008,17 @@ export default function App() {
                 e.preventDefault();
                 navigate({ page: 'fleet' });
               }}
-              className="flex items-center gap-3 text-left cursor-pointer"
+              className="flex shrink-0 items-center text-left transition-opacity hover:opacity-90 cursor-pointer"
+              aria-label="FleetDock Home"
             >
-              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-slate-900 text-amber-400 shadow-xs dark:bg-amber-500/15 dark:ring-1 dark:ring-amber-400/30">
-                <Shield className="h-5 w-5" />
-              </div>
-              <div className="hidden sm:block">
-                <div className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
-                  Hangar Ledger
-                </div>
-                <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  Star Citizen Insurance &amp; Upgrades
-                </div>
-              </div>
+              <FleetDockLockup />
             </a>
 
             {/* Primary View Switcher */}
-            <nav className="inline-flex items-center rounded-xl bg-slate-100 p-1 dark:bg-slate-800/90">
+            <nav
+              aria-label="Primary"
+              className="inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-slate-200 bg-fd-cream-subtle/80 p-1 dark:border-fd-steel dark:bg-fd-carbon"
+            >
               <a
                 href={buildAppUrl({ page: 'fleet' })}
                 onClick={(e) => {
@@ -976,14 +1026,23 @@ export default function App() {
                   e.preventDefault();
                   navigate({ page: 'fleet' });
                 }}
-                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition cursor-pointer ${
+                className={`relative inline-flex items-center gap-2 whitespace-nowrap rounded-[3px] px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3.5 cursor-pointer ${
                   route.page === 'fleet' || route.page === 'ship'
-                    ? 'bg-white text-slate-900 shadow-2xs dark:bg-slate-900 dark:text-white'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                    ? 'bg-fd-cream-card text-fd-charcoal shadow-2xs ring-1 ring-slate-200 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/25'
+                    : 'text-slate-600 hover:bg-fd-cream-card/60 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-steel/50 dark:hover:text-fd-cream'
                 }`}
               >
-                <Layers className="h-4 w-4" />
+                <DockingFleetIcon
+                  className={`h-4 w-4 shrink-0 ${
+                    route.page === 'fleet' || route.page === 'ship'
+                      ? 'text-fd-vermilion'
+                      : 'text-fd-olive-light dark:text-fd-khaki'
+                  }`}
+                />
                 <span>Fleet</span>
+                {(route.page === 'fleet' || route.page === 'ship') && (
+                  <span className="absolute inset-x-2 -bottom-[5px] h-[2px] bg-fd-vermilion" />
+                )}
               </a>
 
               <a
@@ -993,18 +1052,27 @@ export default function App() {
                   e.preventDefault();
                   navigate({ page: 'shopping' });
                 }}
-                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition cursor-pointer ${
+                className={`relative inline-flex items-center gap-2 whitespace-nowrap rounded-[3px] px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3.5 cursor-pointer ${
                   route.page === 'shopping'
-                    ? 'bg-white text-slate-900 shadow-2xs dark:bg-slate-900 dark:text-white'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                    ? 'bg-fd-cream-card text-fd-charcoal shadow-2xs ring-1 ring-slate-200 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/25'
+                    : 'text-slate-600 hover:bg-fd-cream-card/60 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-steel/50 dark:hover:text-fd-cream'
                 }`}
               >
-                <ShoppingCart className="h-4 w-4" />
-                <span>Shopping List</span>
+                <ManifestIcon
+                  className={`h-4 w-4 shrink-0 ${
+                    route.page === 'shopping'
+                      ? 'text-fd-vermilion'
+                      : 'text-fd-olive-light dark:text-fd-khaki'
+                  }`}
+                />
+                <span>Manifest</span>
                 {activeShoppingCount > 0 && (
-                  <span className="rounded-full bg-amber-500 px-2 py-0.5 text-xs font-bold text-white dark:text-slate-950">
+                  <span className="rounded-[2px] bg-fd-vermilion px-1.5 py-0.5 font-mono text-[11px] font-bold leading-none tabular-nums text-fd-cream">
                     {activeShoppingCount}
                   </span>
+                )}
+                {route.page === 'shopping' && (
+                  <span className="absolute inset-x-2 -bottom-[5px] h-[2px] bg-fd-vermilion" />
                 )}
               </a>
 
@@ -1015,14 +1083,23 @@ export default function App() {
                   e.preventDefault();
                   navigate({ page: 'parts' });
                 }}
-                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition cursor-pointer ${
+                className={`relative inline-flex items-center gap-2 whitespace-nowrap rounded-[3px] px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3.5 cursor-pointer ${
                   route.page === 'parts'
-                    ? 'bg-white text-slate-900 shadow-2xs dark:bg-slate-900 dark:text-white'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                    ? 'bg-fd-cream-card text-fd-charcoal shadow-2xs ring-1 ring-slate-200 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/25'
+                    : 'text-slate-600 hover:bg-fd-cream-card/60 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-steel/50 dark:hover:text-fd-cream'
                 }`}
               >
-                <Cpu className="h-4 w-4" />
+                <ScannerSearchIcon
+                  className={`h-4 w-4 shrink-0 ${
+                    route.page === 'parts'
+                      ? 'text-fd-vermilion'
+                      : 'text-fd-olive-light dark:text-fd-khaki'
+                  }`}
+                />
                 <span>Part Finder</span>
+                {route.page === 'parts' && (
+                  <span className="absolute inset-x-2 -bottom-[5px] h-[2px] bg-fd-vermilion" />
+                )}
               </a>
 
               {authUser && isAdmin && (
@@ -1033,36 +1110,45 @@ export default function App() {
                     e.preventDefault();
                     navigate({ page: 'admin' });
                   }}
-                  className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition cursor-pointer ${
+                  className={`relative inline-flex items-center gap-2 whitespace-nowrap rounded-[3px] px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3.5 cursor-pointer ${
                     route.page === 'admin'
-                      ? 'bg-white text-amber-700 shadow-2xs dark:bg-slate-900 dark:text-amber-400'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                      ? 'bg-fd-cream-card text-fd-vermilion shadow-2xs ring-1 ring-slate-200 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-vermilion/40'
+                      : 'text-slate-600 hover:bg-fd-cream-card/60 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-steel/50 dark:hover:text-fd-cream'
                   }`}
                 >
-                  <ShieldCheck className="h-4 w-4" />
+                  <InsuranceIcon
+                    className={`h-4 w-4 shrink-0 ${
+                      route.page === 'admin'
+                        ? 'text-fd-vermilion'
+                        : 'text-fd-olive-light dark:text-fd-khaki'
+                    }`}
+                  />
                   <span>Admin</span>
+                  {route.page === 'admin' && (
+                    <span className="absolute inset-x-2 -bottom-[5px] h-[2px] bg-fd-vermilion" />
+                  )}
                 </a>
               )}
             </nav>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-              className="inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white p-2.5 text-slate-700 shadow-xs transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+              className="inline-flex shrink-0 items-center justify-center rounded-[4px] border border-slate-200 bg-fd-cream-card p-2 text-slate-700 transition hover:border-fd-olive hover:bg-fd-cream-subtle dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream dark:hover:border-fd-khaki/50 dark:hover:bg-fd-steel cursor-pointer"
               title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
               aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
             >
               {theme === 'dark' ? (
-                <Sun className="h-4 w-4 text-amber-400" />
+                <Sun className="h-4 w-4 text-fd-cream" />
               ) : (
-                <Moon className="h-4 w-4 text-slate-600" />
+                <Moon className="h-4 w-4 text-fd-olive" />
               )}
             </button>
 
             <button
               onClick={() => setAuthModalOpen(true)}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 shadow-xs transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+              className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-[4px] border border-slate-200 bg-fd-cream-card px-3 py-2 text-xs font-medium text-slate-700 transition hover:border-fd-olive hover:bg-fd-cream-subtle dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream dark:hover:border-fd-khaki/50 dark:hover:bg-fd-steel cursor-pointer"
               title={
                 authUser
                   ? `Signed in as ${authUser.email || authUser.displayName}`
@@ -1072,24 +1158,24 @@ export default function App() {
               }
             >
               {cloudSyncState === 'loading' || cloudSyncState === 'syncing' ? (
-                <Loader2 className="h-4 w-4 animate-spin text-amber-500" />
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-fd-vermilion" />
               ) : authUser ? (
                 authUser.photoURL ? (
                   <img
                     src={authUser.photoURL}
                     alt=""
-                    className="h-4 w-4 rounded-full object-cover"
+                    className="h-4 w-4 shrink-0 rounded-[2px] object-cover"
                     referrerPolicy="no-referrer"
                   />
                 ) : (
-                  <Cloud className="h-4 w-4 text-emerald-500" />
+                  <Cloud className="h-4 w-4 shrink-0 text-fd-olive-light" />
                 )
               ) : isFirebaseConfigured ? (
-                <Cloud className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+                <Cloud className="h-4 w-4 shrink-0 text-fd-olive dark:text-fd-olive-pale" />
               ) : (
-                <CloudOff className="h-4 w-4 text-slate-400" />
+                <CloudOff className="h-4 w-4 shrink-0 text-fd-khaki" />
               )}
-              <span className="hidden lg:inline">
+              <span className="hidden font-display uppercase tracking-[0.05em] xl:inline">
                 {authUser
                   ? isAccountBlocked
                     ? 'Blocked'
@@ -1102,11 +1188,11 @@ export default function App() {
 
             <button
               onClick={() => setDataDrawerOpen(true)}
-              className="inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white p-2.5 text-slate-700 shadow-xs transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
-              title="Backup & Stock Cache"
-              aria-label="Backup & Stock Cache"
+              className="inline-flex shrink-0 items-center justify-center rounded-[4px] border border-slate-200 bg-fd-cream-card p-2 text-slate-700 transition hover:border-fd-olive hover:bg-fd-cream-subtle dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki dark:hover:border-fd-khaki/50 dark:hover:bg-fd-steel dark:hover:text-fd-cream cursor-pointer"
+              title="Settings, Backup & Stock Cache"
+              aria-label="Settings, Backup & Stock Cache"
             >
-              <Database className="h-4 w-4 text-slate-500 dark:text-slate-400" />
+              <SettingsIcon className="h-4 w-4" />
             </button>
 
             <button
@@ -1115,11 +1201,11 @@ export default function App() {
                 setImportInitialTab('asop');
                 setImportModalOpen(true);
               }}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+              className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-[4px] border border-fd-olive/60 bg-fd-olive/12 px-3 py-2 font-display text-xs font-semibold uppercase tracking-[0.06em] text-fd-olive transition hover:bg-fd-olive hover:text-fd-cream dark:border-fd-olive-light/50 dark:bg-fd-olive/35 dark:text-fd-cream dark:hover:bg-fd-olive cursor-pointer"
               title="Import multiple ships from ASOP Fleet Manager screenshots"
             >
-              <Layers className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-              <span className="hidden lg:inline">ASOP</span>
+              <CargoLoadoutIcon className="h-4 w-4 shrink-0" />
+              <span className="hidden xl:inline">ASOP</span>
             </button>
 
             <button
@@ -1128,9 +1214,9 @@ export default function App() {
                 setImportInitialTab('screenshot');
                 setImportModalOpen(true);
               }}
-              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-3.5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+              className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-[4px] bg-fd-vermilion px-3.5 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream shadow-xs transition hover:bg-fd-vermilion-hover cursor-pointer"
             >
-              <Camera className="h-4 w-4 text-amber-400 dark:text-slate-950" />
+              <Camera className="h-4 w-4 shrink-0" />
               <span className="hidden sm:inline">Add Ship</span>
             </button>
           </div>
@@ -1139,10 +1225,10 @@ export default function App() {
 
       {/* Blocked Account Notice */}
       {authUser && isAccountBlocked && (
-        <div className="mx-auto max-w-6xl px-4 pt-5 sm:px-6 lg:px-8">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-5 py-3.5 text-sm font-medium text-rose-900 shadow-xs dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-200">
+        <div className="mx-auto max-w-[1536px] px-4 pt-5 sm:px-6 lg:px-8">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] border border-fd-vermilion/50 border-l-4 border-l-fd-vermilion bg-fd-vermilion/10 px-5 py-3.5 text-sm font-medium text-fd-charcoal dark:bg-fd-vermilion/15 dark:text-fd-cream">
             <div className="flex items-center gap-2.5">
-              <Ban className="h-5 w-5 shrink-0 text-rose-600 dark:text-rose-400" />
+              <Ban className="h-5 w-5 shrink-0 text-fd-vermilion" />
               <span>
                 Your cloud account ({authUser.email}) has been blocked by an administrator.
                 {blockedReason ? ` Reason: ${blockedReason}` : ''} Cloud sync is disabled.
@@ -1150,7 +1236,7 @@ export default function App() {
             </div>
             <button
               onClick={() => setAuthModalOpen(true)}
-              className="rounded-xl border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100 dark:border-rose-500/40 dark:bg-slate-900 dark:text-rose-200 cursor-pointer"
+              className="rounded-[4px] border border-fd-vermilion/40 bg-fd-cream-card px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-vermilion hover:bg-fd-vermilion hover:text-fd-cream dark:bg-fd-carbon dark:text-fd-cream cursor-pointer"
             >
               Account Details
             </button>
@@ -1160,15 +1246,15 @@ export default function App() {
 
       {/* Auto-Reconcile Toast Banner */}
       {toastMessage && (
-        <div className="mx-auto max-w-6xl px-4 pt-5 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-3.5 text-sm font-medium text-emerald-900 shadow-xs dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200">
+        <div className="mx-auto max-w-[1536px] px-4 pt-5 sm:px-6 lg:px-8">
+          <div className="flex items-center justify-between gap-3 rounded-[4px] border border-fd-olive/40 border-l-4 border-l-fd-olive bg-fd-olive/10 px-5 py-3.5 text-sm font-medium text-fd-charcoal dark:border-fd-olive-light/40 dark:border-l-fd-olive-light dark:bg-fd-olive/25 dark:text-fd-cream">
             <div className="flex items-center gap-2.5">
-              <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <CheckCircle2 className="h-5 w-5 shrink-0 text-fd-olive dark:text-fd-olive-pale" />
               <span>{toastMessage}</span>
             </div>
             <button
               onClick={() => setToastMessage(null)}
-              className="rounded-lg p-1 text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 dark:hover:bg-emerald-500/20 cursor-pointer"
+              className="rounded-[3px] p-1 text-fd-olive hover:bg-fd-olive/15 dark:text-fd-cream dark:hover:bg-fd-steel cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -1177,7 +1263,7 @@ export default function App() {
       )}
 
       {/* Main Content */}
-      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
+      <main className="mx-auto max-w-[1536px] px-4 py-7 sm:px-6 lg:px-8">
         {route.page === 'admin' ? (
           authUser && isAdmin ? (
             <AdminPanel
@@ -1186,14 +1272,14 @@ export default function App() {
               onNotify={(msg) => setToastMessage(msg)}
             />
           ) : (
-            <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center shadow-xs dark:border-slate-800 dark:bg-slate-900">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400">
-                <ShieldCheck className="h-6 w-6" />
+            <div className="rounded-[6px] border border-slate-200 bg-fd-cream-card p-12 text-center shadow-xs dark:border-fd-steel dark:bg-fd-carbon">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-[4px] border border-fd-vermilion/30 bg-fd-vermilion/10 text-fd-vermilion">
+                <InsuranceIcon className="h-6 w-6" />
               </div>
-              <h2 className="mt-4 text-2xl font-bold text-slate-900 dark:text-white">
+              <h2 className="mt-4 font-display text-2xl font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
                 Admin Access Required
               </h2>
-              <p className="mx-auto mt-2 max-w-md text-sm text-slate-500 dark:text-slate-400">
+              <p className="mx-auto mt-2 max-w-md text-sm text-slate-500 dark:text-fd-khaki">
                 {authUser
                   ? `Signed in as ${authUser.email || authUser.uid}, which does not have administrator permissions.`
                   : 'Sign in with an administrator account to access fleet statistics and user management.'}
@@ -1202,14 +1288,14 @@ export default function App() {
                 {!authUser && (
                   <button
                     onClick={() => setAuthModalOpen(true)}
-                    className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+                    className="inline-flex items-center gap-2 rounded-[4px] bg-fd-vermilion px-5 py-2.5 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream hover:bg-fd-vermilion-hover cursor-pointer"
                   >
                     Sign In
                   </button>
                 )}
                 <button
                   onClick={() => navigate({ page: 'fleet' })}
-                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                  className="inline-flex items-center gap-2 rounded-[4px] border border-slate-200 bg-fd-cream-card px-5 py-2.5 font-display text-xs font-semibold uppercase tracking-[0.05em] text-slate-700 hover:bg-fd-cream-subtle dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream dark:hover:bg-fd-olive/30 cursor-pointer"
                 >
                   <ArrowLeft className="h-4 w-4" />
                   Back to Fleet
@@ -1265,15 +1351,17 @@ export default function App() {
               onOpenShoppingList={() => navigate({ page: 'shopping' })}
             />
           ) : (
-            <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center shadow-xs dark:border-slate-800 dark:bg-slate-900">
-              <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Ship not found</h2>
-              <p className="mt-2 text-base text-slate-500 dark:text-slate-400">
+            <div className="rounded-[6px] border border-slate-200 bg-fd-cream-card p-12 text-center shadow-xs dark:border-fd-steel dark:bg-fd-carbon">
+              <h2 className="font-display text-2xl font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
+                Ship Not Found
+              </h2>
+              <p className="mt-2 text-base text-slate-500 dark:text-fd-khaki">
                 No ship with URL <code className="font-mono">/ship/{route.slug}</code> is saved in
                 this hangar.
               </p>
               <button
                 onClick={() => navigate({ page: 'fleet' })}
-                className="mt-6 inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+                className="mt-6 inline-flex items-center gap-2 rounded-[4px] bg-fd-vermilion px-5 py-2.5 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream hover:bg-fd-vermilion-hover cursor-pointer"
               >
                 <ArrowLeft className="h-4 w-4" />
                 Back to Fleet
@@ -1287,6 +1375,8 @@ export default function App() {
             componentCatalog={componentCatalog}
             shoppingItems={shoppingList}
             onSelectShip={(slug) => navigate({ page: 'ship', slug })}
+            onDeleteShip={handleDeleteShip}
+            onDeleteShipsBulk={handleDeleteShipsBulk}
             onOpenImport={() => {
               setRescanTarget(null);
               setImportInitialTab('screenshot');

@@ -1308,25 +1308,25 @@ export function PlanUpgradeModal({
         : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-2 sm:p-4 backdrop-blur-xs dark:bg-black/80">
-      <div className="flex max-h-[94vh] w-full max-w-[97vw] 2xl:max-w-[1520px] flex-col overflow-hidden rounded-3xl bg-white shadow-2xl dark:border dark:border-slate-800 dark:bg-slate-900">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-fd-charcoal/80 p-2 sm:p-4 backdrop-blur-xs">
+      <div className="flex max-h-[94vh] w-full max-w-[97vw] 2xl:max-w-[1520px] flex-col overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card shadow-2xl dark:border-fd-steel dark:bg-fd-carbon">
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-3.5 dark:border-slate-800">
+        <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-3.5 dark:border-fd-steel">
           <div>
-            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
+            <div className="flex flex-wrap items-center gap-2 font-display text-xs font-bold uppercase tracking-[0.07em] text-fd-vermilion">
               <Sparkles className="h-3.5 w-3.5" />
               <span>Plan In-Game Upgrade · {ship.name}</span>
             </div>
-            <h2 className="mt-1 flex flex-wrap items-center gap-2 text-xl font-bold text-slate-900 dark:text-white">
+            <h2 className="mt-1 flex flex-wrap items-center gap-2 font-display text-xl font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
               <span>Replace {equippedBaseline.name}</span>
               {(equippedBaseline.size ?? inferredSize) != null && (
-                <span className="rounded-lg border border-slate-200 bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                <span className="rounded-[2px] border border-slate-200 bg-fd-cream-subtle px-2 py-0.5 font-mono text-xs font-bold tabular-nums text-fd-charcoal dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream">
                   S{equippedBaseline.size ?? inferredSize}
                 </span>
               )}
               {formatComponentType(equippedBaseline.itemClass, equippedBaseline.grade) && (
                 <span
-                  className={`rounded-lg border px-2.5 py-0.5 text-xs font-semibold ${getClassBadgeClasses(
+                  className={`rounded-[2px] border px-2 py-0.5 font-mono text-xs font-semibold ${getClassBadgeClasses(
                     equippedBaseline.itemClass,
                   )}`}
                 >
@@ -1334,16 +1334,16 @@ export function PlanUpgradeModal({
                 </span>
               )}
             </h2>
-            <p className="mt-0.5 text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+            <p className="mt-0.5 text-xs sm:text-sm text-fd-khaki-dark dark:text-fd-khaki">
               Your equipped {currentItem.category.toLowerCase()} stays locked at the top — sort or
-              filter any column to compare stats &amp; value before adding to your shopping list.
+              filter any column to compare stats &amp; value before adding to your manifest.
             </p>
           </div>
           <button
             onClick={onClose}
-            className="rounded-xl p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+            className="rounded-[4px] p-2 text-fd-khaki hover:bg-fd-cream-subtle hover:text-fd-charcoal dark:hover:bg-fd-steel dark:hover:text-fd-cream cursor-pointer"
           >
-            <X className="h-6 w-6" />
+            <X className="h-5 w-5" />
           </button>
         </div>
 
@@ -2114,21 +2114,21 @@ export function PlanUpgradeModal({
           <div className="flex items-center gap-2.5">
             <button
               onClick={onClose}
-              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+              className="rounded-[4px] border border-slate-300 bg-fd-cream-card px-4 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-charcoal hover:bg-fd-cream-subtle dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
             >
               Cancel
             </button>
             <button
               onClick={handleConfirm}
               disabled={manualMode ? !manualName.trim() : !selectedItem}
-              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-slate-800 disabled:opacity-45 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-[4px] bg-fd-vermilion px-5 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream shadow-xs transition hover:bg-fd-vermilion-hover disabled:opacity-45 cursor-pointer"
             >
               {manualMode || selectedItem ? (
                 <ShoppingCart className="h-4 w-4" />
               ) : (
                 <Check className="h-4 w-4" />
               )}
-              Add to Shopping List
+              Add to Manifest
             </button>
           </div>
         </div>

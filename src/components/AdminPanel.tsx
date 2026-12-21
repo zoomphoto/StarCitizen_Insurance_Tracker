@@ -183,7 +183,7 @@ export function AdminPanel({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `hangar-ledger-admin-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `fleetdock-admin-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     onNotify(`Exported ${data.users.length} user records to CSV.`);
@@ -374,24 +374,28 @@ export function AdminPanel({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-slate-900">
+      <div className="relative overflow-hidden flex flex-col gap-4 rounded-[6px] border border-slate-200 bg-fd-cream-card p-6 shadow-xs sm:flex-row sm:items-center sm:justify-between dark:border-fd-steel dark:bg-fd-carbon">
+        <div className="absolute inset-x-0 top-0 flex h-[2px]">
+          <div className="w-24 bg-fd-vermilion" />
+          <div className="w-16 bg-fd-olive" />
+        </div>
         <div className="flex items-start gap-4">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-600 ring-1 ring-amber-500/30 dark:text-amber-400">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[4px] border border-fd-vermilion/35 bg-fd-vermilion/12 text-fd-vermilion">
             <ShieldAlert className="h-6 w-6" />
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+              <h1 className="font-display text-2xl font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
                 Admin Panel
               </h1>
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
-                <ShieldCheck className="h-3.5 w-3.5" />
+              <span className="inline-flex items-center gap-1 rounded-[2px] bg-fd-vermilion/15 px-2 py-0.5 font-mono text-xs font-bold uppercase text-fd-vermilion dark:text-fd-cream">
+                <ShieldCheck className="h-3.5 w-3.5 text-fd-vermilion" />
                 Administrator
               </span>
             </div>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            <p className="mt-1 font-mono text-xs text-fd-khaki-dark dark:text-fd-khaki">
               Signed in as{' '}
-              <span className="font-semibold text-slate-700 dark:text-slate-200">
+              <span className="font-semibold text-fd-charcoal dark:text-fd-cream">
                 {currentUser.email}
               </span>
               {data?.fetchedAt && <> · Refreshed {formatTimeAgo(data.fetchedAt)}</>}
@@ -405,10 +409,10 @@ export function AdminPanel({
               href={firebaseAuthConsoleUrl}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              className="inline-flex items-center gap-2 rounded-[4px] border border-slate-200 bg-fd-cream px-3.5 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-charcoal transition hover:border-fd-olive dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream"
               title="Open Firebase Authentication Console"
             >
-              <ExternalLink className="h-4 w-4 text-slate-400" />
+              <ExternalLink className="h-3.5 w-3.5 text-fd-khaki" />
               Firebase Auth
             </a>
           )}
@@ -416,18 +420,18 @@ export function AdminPanel({
             type="button"
             onClick={handleExportCsv}
             disabled={!data || data.users.length === 0}
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-[4px] border border-fd-olive/50 bg-fd-olive/12 px-3.5 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-olive transition hover:bg-fd-olive hover:text-fd-cream disabled:opacity-50 dark:border-fd-olive-light/50 dark:bg-fd-olive/30 dark:text-fd-cream cursor-pointer"
           >
-            <Download className="h-4 w-4 text-slate-500 dark:text-slate-400" />
+            <Download className="h-3.5 w-3.5" />
             Export CSV
           </button>
           <button
             type="button"
             onClick={() => void loadDashboard()}
             disabled={loading || refreshing}
-            className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-slate-800 disabled:opacity-50 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-[4px] bg-fd-vermilion px-4 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream shadow-xs transition hover:bg-fd-vermilion-hover disabled:opacity-50 cursor-pointer"
           >
-            <RefreshCw className={`h-4 w-4 ${loading || refreshing ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-3.5 w-3.5 ${loading || refreshing ? 'animate-spin' : ''}`} />
             Refresh Stats
           </button>
         </div>

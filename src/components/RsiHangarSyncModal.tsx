@@ -213,19 +213,19 @@ export function RsiHangarSyncModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs dark:bg-black/75">
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl dark:border dark:border-slate-800 dark:bg-slate-900">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-fd-charcoal/75 p-4 backdrop-blur-xs">
+      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card shadow-2xl dark:border-fd-steel dark:bg-fd-carbon">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-100 px-6 py-5 dark:border-slate-800">
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-fd-steel">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400">
+            <div className="flex h-10 w-10 items-center justify-center rounded-[4px] border border-fd-vermilion/35 bg-fd-vermilion/12 text-fd-vermilion">
               <Link2 className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+              <h2 className="font-display text-base font-bold uppercase tracking-[0.05em] text-fd-charcoal dark:text-fd-cream">
                 RSI Hangar Sync
               </h2>
-              <p className="text-sm text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-fd-khaki-dark dark:text-fd-khaki">
                 Paginate your RSI pledges, mark pledged ships in your fleet, and import missing ships.
               </p>
             </div>
@@ -235,7 +235,7 @@ export function RsiHangarSyncModal({
               if (phase === 'syncing') abortRsiSync();
               onClose();
             }}
-            className="rounded-xl p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+            className="rounded-[4px] p-2 text-fd-khaki hover:bg-fd-cream-subtle hover:text-fd-charcoal dark:hover:bg-fd-steel dark:hover:text-fd-cream cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
@@ -244,19 +244,19 @@ export function RsiHangarSyncModal({
         {/* Body */}
         <div className="flex-1 space-y-5 overflow-y-auto px-6 py-6">
           {errorMsg && (
-            <div className="flex items-start gap-2.5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3.5 text-sm text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+            <div className="flex items-start gap-2.5 rounded-[4px] border border-fd-vermilion/50 border-l-4 border-l-fd-vermilion bg-fd-vermilion/10 px-4 py-3.5 text-sm text-fd-vermilion dark:text-fd-cream">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-fd-vermilion" />
               <span>{errorMsg}</span>
             </div>
           )}
 
           {phase === 'checking' && (
             <div className="flex flex-col items-center justify-center py-14 text-center">
-              <Loader2 className="h-8 w-8 animate-spin text-amber-500" />
-              <p className="mt-3 text-base font-semibold text-slate-800 dark:text-slate-100">
-                Checking Hangar Ledger Connect extension…
+              <Loader2 className="h-8 w-8 animate-spin text-fd-vermilion" />
+              <p className="mt-3 font-display text-base font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
+                Checking FleetDock Connect extension…
               </p>
-              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              <p className="mt-1 text-sm text-fd-khaki-dark dark:text-fd-khaki">
                 Verifying your companion extension and active RSI login session.
               </p>
             </div>
@@ -359,7 +359,7 @@ export function RsiHangarSyncModal({
                     Extension Connected
                   </div>
                   <p className="mt-1 text-xs text-emerald-800/80 dark:text-emerald-300/80">
-                    Hangar Ledger Connect v{extVersion || '1.0.0'} is active on this page.
+                    FleetDock Connect v{extVersion || '1.0.0'} is active on this page.
                   </p>
                 </div>
 
@@ -681,7 +681,7 @@ export function RsiHangarSyncModal({
                             </div>
                             <div className="text-xs text-slate-500 dark:text-slate-400">
                               Previously linked to “{ship.rsiPledge?.pledgeName}”. Check to remove
-                              the Pledged badge (keeps your loadout in Hangar Ledger).
+                              the Pledged badge (keeps your loadout in FleetDock).
                             </div>
                           </div>
                         </label>
@@ -705,14 +705,14 @@ export function RsiHangarSyncModal({
             <div className="flex items-center gap-2.5">
               <button
                 onClick={onClose}
-                className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
+                className="rounded-[4px] border border-slate-300 bg-fd-cream-card px-4 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-charcoal hover:bg-fd-cream-subtle dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 onClick={handleApply}
                 disabled={totalActions === 0}
-                className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-slate-800 disabled:opacity-50 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+                className="inline-flex items-center gap-2 rounded-[4px] bg-fd-vermilion px-5 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream shadow-xs transition hover:bg-fd-vermilion-hover disabled:opacity-50 cursor-pointer"
               >
                 <Check className="h-4 w-4" />
                 Apply Hangar Sync

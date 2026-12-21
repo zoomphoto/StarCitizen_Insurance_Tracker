@@ -3,19 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Hangar Ledger — Star Citizen Insurance Tracker</title>
+    <title>FleetDock — Star Citizen Fleet &amp; Insurance Tracker</title>
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
     <script>
       (function () {
         try {
           var saved = localStorage.getItem('hangar_ledger_theme');
-          var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-          if (saved === 'dark' || (!saved && prefersDark)) {
+          if (saved !== 'light') {
             document.documentElement.classList.add('dark');
           }
           var redirect = sessionStorage.getItem('hangar_ledger_spa_redirect');
@@ -28,7 +28,7 @@
       })();
     </script>
   </head>
-  <body class="bg-slate-50 text-slate-900 antialiased transition-colors duration-200 selection:bg-amber-200 selection:text-slate-900 dark:bg-slate-950 dark:text-slate-100 dark:selection:bg-amber-500/30 dark:selection:text-amber-100">
+  <body class="bg-fd-cream text-fd-charcoal antialiased transition-colors duration-200 selection:bg-fd-vermilion/25 selection:text-fd-charcoal dark:bg-fd-charcoal dark:text-fd-cream dark:selection:bg-fd-vermilion/35 dark:selection:text-fd-cream">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

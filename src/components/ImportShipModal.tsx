@@ -268,10 +268,10 @@ export function ImportShipModal({
       const matchedExisting = forcedShip
         ? forcedShip
         : allShips.find(
-            (s) =>
-              (finalUuid && s.shipUuid && s.shipUuid === finalUuid) ||
-              (detectedName.length >= 3 && shipsMatchSameModel(s.name, detectedName)),
-          ) || null;
+          (s) =>
+            (finalUuid && s.shipUuid && s.shipUuid === finalUuid) ||
+            (detectedName.length >= 3 && shipsMatchSameModel(s.name, detectedName)),
+        ) || null;
 
       return {
         id: `batch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -457,17 +457,17 @@ export function ImportShipModal({
 
           const result = useGemini
             ? await parseAsopWithGeminiVision(dataUrl, geminiKey, catalog, (p) =>
-                setProgress({
-                  stage: `${prefix}${p.stage}`,
-                  percent: Math.round(((idx + p.percent / 100) / imageFiles.length) * 100),
-                }),
-              )
+              setProgress({
+                stage: `${prefix}${p.stage}`,
+                percent: Math.round(((idx + p.percent / 100) / imageFiles.length) * 100),
+              }),
+            )
             : await parseAsopScreenshot(dataUrl, catalog, (p) =>
-                setProgress({
-                  stage: `${prefix}${p.stage}`,
-                  percent: Math.round(((idx + p.percent / 100) / imageFiles.length) * 100),
-                }),
-              );
+              setProgress({
+                stage: `${prefix}${p.stage}`,
+                percent: Math.round(((idx + p.percent / 100) / imageFiles.length) * 100),
+              }),
+            );
 
           unmatchedCount += result.skippedUnmatchedCount || 0;
 
@@ -687,10 +687,10 @@ export function ImportShipModal({
       const matchedAccountShip =
         trimmedName.length >= 2
           ? allShips.find(
-              (s) =>
-                (row.shipUuid && s.shipUuid && row.shipUuid === s.shipUuid) ||
-                shipsMatchSameModel(s.name, trimmedName),
-            )
+            (s) =>
+              (row.shipUuid && s.shipUuid && row.shipUuid === s.shipUuid) ||
+              shipsMatchSameModel(s.name, trimmedName),
+          )
           : undefined;
 
       const isDuplicateInBatch =
@@ -785,6 +785,7 @@ export function ImportShipModal({
 
   // Batch insurance loadout review helpers
   const batchEntriesWithMeta = useMemo(() => {
+    const seenBatchEntries: LoadoutBatchEntry[] = [];
     return batchEntries.map((entry) => {
       const matchingExisting = allShips.filter((s) => {
         if (entry.shipUuid && s.shipUuid && entry.shipUuid === s.shipUuid) return true;
@@ -793,6 +794,19 @@ export function ImportShipModal({
         }
         return false;
       });
+      const earlierBatchMatch =
+        entry.included && !entry.error && entry.shipName.trim().length >= 3
+          ? seenBatchEntries.find(
+            (prev) =>
+              (entry.shipUuid && prev.shipUuid && entry.shipUuid === prev.shipUuid) ||
+              shipsMatchSameModel(prev.shipName, entry.shipName),
+          ) || null
+          : null;
+
+      if (entry.included && !entry.error && entry.shipName.trim().length >= 3) {
+        seenBatchEntries.push(entry);
+      }
+
       const overwriteTarget =
         matchingExisting.find((s) => s.id === entry.overwriteTargetId) ||
         matchingExisting[0] ||
@@ -804,11 +818,13 @@ export function ImportShipModal({
           (d.status === 'upgraded' || d.status === 'partial' || d.status === 'added'),
       ).length;
       const willUpdate = Boolean(
-        matchingExisting.length > 0 && entry.duplicateAction === 'overwrite' && overwriteTarget,
+        (matchingExisting.length > 0 && entry.duplicateAction === 'overwrite' && overwriteTarget) ||
+        (earlierBatchMatch && entry.duplicateAction === 'overwrite'),
       );
       return {
         entry,
         matchingExisting,
+        earlierBatchMatch,
         overwriteTarget,
         diff,
         upgradedCount,
@@ -891,8 +907,18 @@ export function ImportShipModal({
       if (!entry.included || entry.error || !entry.shipName.trim()) continue;
 
       const cleanItems = entry.items.filter((it) => it.name.trim().length > 0);
-      const targetBase = willUpdate ? overwriteTarget : null;
       const finalName = entry.shipName.trim();
+
+      // If overwriting, prefer explicit existing target, or reuse an earlier ship of the same model saved in this batch
+      const batchModelMatch =
+        !overwriteTarget && entry.duplicateAction === 'overwrite'
+          ? workingFleet.find(
+            (s) =>
+              (entry.shipUuid && s.shipUuid && entry.shipUuid === s.shipUuid) ||
+              shipsMatchSameModel(s.name, finalName),
+          ) || null
+          : null;
+      const targetBase = willUpdate ? overwriteTarget || batchModelMatch : null;
       const finalId = targetBase
         ? targetBase.id
         : `ship-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
@@ -935,7 +961,10 @@ export function ImportShipModal({
         items: cleanItems,
       };
 
-      savedShips.push(saved);
+      const savedIdx = savedShips.findIndex((s) => s.id === saved.id);
+      if (savedIdx >= 0) savedShips[savedIdx] = saved;
+      else savedShips.push(saved);
+
       const existingIdx = workingFleet.findIndex((s) => s.id === saved.id);
       if (existingIdx >= 0) workingFleet[existingIdx] = saved;
       else workingFleet.push(saved);
@@ -951,12 +980,12 @@ export function ImportShipModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs dark:bg-black/75">
-      <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl dark:border dark:border-slate-800 dark:bg-slate-900">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-fd-charcoal/75 p-4 backdrop-blur-xs">
+      <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card shadow-2xl dark:border-fd-steel dark:bg-fd-carbon">
         {/* Modal Header */}
-        <div className="flex items-center justify-between border-b border-slate-100 px-6 py-5 sm:px-8 dark:border-slate-800">
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 sm:px-8 dark:border-fd-steel">
           <div>
-            <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+            <h2 className="font-display text-xl font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
               {existingShip
                 ? `Update ${existingShip.name}`
                 : mode === 'batch-review'
@@ -965,7 +994,7 @@ export function ImportShipModal({
                     ? 'Import Ships from ASOP Fleet Manager'
                     : 'Add Ships to Hangar'}
             </h2>
-            <p className="text-sm text-slate-500 dark:text-slate-400">
+            <p className="text-xs sm:text-sm text-fd-khaki-dark dark:text-fd-khaki">
               {mode === 'review'
                 ? 'Review detected items — upgrades are highlighted automatically against Wiki stock.'
                 : mode === 'batch-review'
@@ -977,16 +1006,16 @@ export function ImportShipModal({
           </div>
           <button
             onClick={onClose}
-            className="rounded-xl p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+            className="rounded-[4px] p-2 text-fd-khaki transition hover:bg-fd-cream-subtle hover:text-fd-charcoal dark:hover:bg-fd-steel dark:hover:text-fd-cream cursor-pointer"
           >
-            <X className="h-6 w-6" />
+            <X className="h-5 w-5" />
           </button>
         </div>
 
         {/* Modal Body */}
         <div className="flex-1 overflow-y-auto px-6 py-6 sm:px-8">
           {error && (
-            <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-200">
+            <div className="mb-5 rounded-[4px] border border-fd-vermilion/50 border-l-4 border-l-fd-vermilion bg-fd-vermilion/10 px-4 py-3 text-sm text-fd-vermilion dark:text-fd-cream">
               {error}
             </div>
           )}
@@ -994,36 +1023,33 @@ export function ImportShipModal({
           {mode === 'choose' && (
             <div className="space-y-6">
               {!existingShip && (
-                <div className="inline-flex flex-wrap rounded-2xl bg-slate-100 p-1.5 dark:bg-slate-800">
+                <div className="inline-flex flex-wrap rounded-[4px] border border-slate-200 bg-fd-cream-subtle p-1 dark:border-fd-steel dark:bg-fd-charcoal">
                   <button
                     onClick={() => setStartTab('screenshot')}
-                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition cursor-pointer ${
-                      startTab === 'screenshot'
-                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
-                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                    }`}
+                    className={`inline-flex items-center gap-2 rounded-[3px] px-4 py-2 font-display text-xs font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${startTab === 'screenshot'
+                        ? 'bg-fd-vermilion text-fd-cream shadow-xs'
+                        : 'text-slate-600 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
+                      }`}
                   >
                     <Camera className="h-4 w-4" />
                     Insurance Loadout
                   </button>
                   <button
                     onClick={() => setStartTab('asop')}
-                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition cursor-pointer ${
-                      startTab === 'asop'
-                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
-                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                    }`}
+                    className={`inline-flex items-center gap-2 rounded-[3px] px-4 py-2 font-display text-xs font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${startTab === 'asop'
+                        ? 'bg-fd-vermilion text-fd-cream shadow-xs'
+                        : 'text-slate-600 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
+                      }`}
                   >
                     <Layers className="h-4 w-4" />
                     ASOP Fleet List
                   </button>
                   <button
                     onClick={() => setStartTab('wiki')}
-                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition cursor-pointer ${
-                      startTab === 'wiki'
-                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
-                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                    }`}
+                    className={`inline-flex items-center gap-2 rounded-[3px] px-4 py-2 font-display text-xs font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${startTab === 'wiki'
+                        ? 'bg-fd-vermilion text-fd-cream shadow-xs'
+                        : 'text-slate-600 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
+                      }`}
                   >
                     <Search className="h-4 w-4" />
                     Pick Ship from Wiki
@@ -1042,11 +1068,10 @@ export function ImportShipModal({
                       <button
                         type="button"
                         onClick={() => setOcrEngine('local')}
-                        className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
-                          ocrEngine === 'local'
+                        className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${ocrEngine === 'local'
                             ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-slate-950'
                             : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 dark:bg-slate-900 dark:text-slate-300 dark:border-slate-700'
-                        }`}
+                          }`}
                       >
                         Local OCR (Free, Offline)
                       </button>
@@ -1056,11 +1081,10 @@ export function ImportShipModal({
                           setOcrEngine('gemini');
                           if (!geminiKey.trim()) setShowKeyInput(true);
                         }}
-                        className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
-                          ocrEngine === 'gemini'
+                        className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${ocrEngine === 'gemini'
                             ? 'bg-indigo-600 text-white dark:bg-indigo-500'
                             : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 dark:bg-slate-900 dark:text-slate-300 dark:border-slate-700'
-                        }`}
+                          }`}
                       >
                         <Sparkles className="h-3.5 w-3.5" />
                         AI Vision — Gemini Flash (Best for glare/dust)
@@ -1138,11 +1162,10 @@ export function ImportShipModal({
                         }
                       }}
                       onClick={() => fileInputRef.current?.click()}
-                      className={`flex flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 py-14 text-center transition cursor-pointer ${
-                        dragActive
+                      className={`flex flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 py-14 text-center transition cursor-pointer ${dragActive
                           ? 'border-amber-500 bg-amber-50/70 dark:bg-amber-500/10'
                           : 'border-slate-300 bg-slate-50/60 hover:border-amber-400 hover:bg-amber-50/30 dark:border-slate-700 dark:bg-slate-800/40 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/5'
-                      }`}
+                        }`}
                     >
                       <input
                         ref={fileInputRef}
@@ -1218,11 +1241,10 @@ export function ImportShipModal({
                         }
                       }}
                       onClick={() => asopFileInputRef.current?.click()}
-                      className={`flex flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 py-14 text-center transition cursor-pointer ${
-                        dragActive
+                      className={`flex flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 py-14 text-center transition cursor-pointer ${dragActive
                           ? 'border-amber-500 bg-amber-50/70 dark:bg-amber-500/10'
                           : 'border-slate-300 bg-slate-50/60 hover:border-amber-400 hover:bg-amber-50/30 dark:border-slate-700 dark:bg-slate-800/40 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/5'
-                      }`}
+                        }`}
                     >
                       <input
                         ref={asopFileInputRef}
@@ -1402,11 +1424,10 @@ export function ImportShipModal({
                     );
                     if (dropped.length > 0) void processAsopFiles(dropped, true);
                   }}
-                  className={`flex w-full flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed px-4 py-4 text-center text-sm font-medium transition cursor-pointer ${
-                    dragActive
+                  className={`flex w-full flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed px-4 py-4 text-center text-sm font-medium transition cursor-pointer ${dragActive
                       ? 'border-amber-500 bg-amber-50 text-amber-900 dark:bg-amber-500/15 dark:text-amber-200'
                       : 'border-slate-300 bg-slate-50/70 text-slate-600 hover:border-amber-400 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-300 dark:hover:border-amber-500/60 dark:hover:text-white'
-                  }`}
+                    }`}
                 >
                   <Upload className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                   <span>Add another ASOP screenshot</span>
@@ -1462,13 +1483,12 @@ export function ImportShipModal({
                     {asopRowsWithStatus.map(({ row, matchedAccountShip, isDuplicateInBatch, isDuplicate }) => (
                       <div
                         key={row.id}
-                        className={`flex flex-wrap items-center gap-2.5 rounded-xl border p-3 sm:flex-nowrap ${
-                          isDuplicate
+                        className={`flex flex-wrap items-center gap-2.5 rounded-xl border p-3 sm:flex-nowrap ${isDuplicate
                             ? 'border-slate-200/80 bg-slate-50/80 opacity-75 dark:border-slate-800 dark:bg-slate-800/30'
                             : row.included
                               ? 'border-amber-200/90 bg-white dark:border-amber-500/30 dark:bg-slate-900'
                               : 'border-slate-200 bg-slate-50/50 opacity-60 dark:border-slate-800 dark:bg-slate-900/40'
-                        }`}
+                          }`}
                       >
                         <input
                           type="checkbox"
@@ -1590,20 +1610,27 @@ export function ImportShipModal({
               {/* Scanned Loadout Cards */}
               <div className="space-y-3">
                 {batchEntriesWithMeta.map(
-                  ({ entry, matchingExisting, overwriteTarget, diff, upgradedCount, willUpdate }) => {
+                  ({
+                    entry,
+                    matchingExisting,
+                    earlierBatchMatch,
+                    overwriteTarget,
+                    diff,
+                    upgradedCount,
+                    willUpdate,
+                  }) => {
                     const isExpanded = expandedBatchId === entry.id;
                     const hasLivery = diff.liveries.length > 0;
 
                     return (
                       <div
                         key={entry.id}
-                        className={`overflow-hidden rounded-2xl border transition ${
-                          entry.error
+                        className={`overflow-hidden rounded-2xl border transition ${entry.error
                             ? 'border-rose-200 bg-rose-50/40 dark:border-rose-500/30 dark:bg-rose-500/5'
                             : entry.included
                               ? 'border-slate-200 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900'
                               : 'border-slate-200/70 bg-slate-50/60 opacity-60 dark:border-slate-800 dark:bg-slate-900/40'
-                        }`}
+                          }`}
                       >
                         <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-start">
                           {/* Checkbox + Thumbnail */}
@@ -1667,7 +1694,7 @@ export function ImportShipModal({
                                     </button>
                                   )}
 
-                                  {matchingExisting.length > 0 ? (
+                                  {matchingExisting.length > 0 || earlierBatchMatch ? (
                                     <div className="inline-flex rounded-xl bg-slate-100 p-0.5 text-xs font-semibold dark:bg-slate-800">
                                       <button
                                         type="button"
@@ -1676,26 +1703,26 @@ export function ImportShipModal({
                                             duplicateAction: 'overwrite',
                                           })
                                         }
-                                        className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${
-                                          entry.duplicateAction === 'overwrite'
+                                        className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${entry.duplicateAction === 'overwrite'
                                             ? 'bg-emerald-600 text-white'
                                             : 'text-slate-600 dark:text-slate-300'
-                                        }`}
+                                          }`}
                                       >
-                                        {overwriteTarget?.loadoutUpdated === false
-                                          ? 'Update Not Updated'
-                                          : 'Overwrite Existing'}
+                                        {overwriteTarget
+                                          ? overwriteTarget.loadoutUpdated === false
+                                            ? 'Update Not Updated'
+                                            : 'Overwrite Existing'
+                                          : 'Merge Duplicate'}
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() =>
                                           updateBatchEntry(entry.id, { duplicateAction: 'new' })
                                         }
-                                        className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${
-                                          entry.duplicateAction === 'new'
+                                        className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${entry.duplicateAction === 'new'
                                             ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-slate-950'
                                             : 'text-slate-600 dark:text-slate-300'
-                                        }`}
+                                          }`}
                                       >
                                         Save as New
                                       </button>
@@ -1916,18 +1943,16 @@ export function ImportShipModal({
                       <button
                         type="button"
                         onClick={() => setDuplicateAction('overwrite')}
-                        className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition cursor-pointer ${
-                          duplicateAction === 'overwrite'
+                        className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition cursor-pointer ${duplicateAction === 'overwrite'
                             ? 'border-slate-900 bg-white shadow-xs ring-2 ring-slate-900/10 dark:border-amber-400 dark:bg-slate-900 dark:ring-amber-400/20'
                             : 'border-amber-200/80 bg-white/60 hover:bg-white dark:border-slate-700 dark:bg-slate-900/50 dark:hover:bg-slate-900'
-                        }`}
+                          }`}
                       >
                         <div
-                          className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-                            duplicateAction === 'overwrite'
+                          className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${duplicateAction === 'overwrite'
                               ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-slate-950'
                               : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
-                          }`}
+                            }`}
                         >
                           <RefreshCw className="h-4 w-4" />
                         </div>
@@ -1944,18 +1969,16 @@ export function ImportShipModal({
                       <button
                         type="button"
                         onClick={() => setDuplicateAction('new')}
-                        className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition cursor-pointer ${
-                          duplicateAction === 'new'
+                        className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition cursor-pointer ${duplicateAction === 'new'
                             ? 'border-slate-900 bg-white shadow-xs ring-2 ring-slate-900/10 dark:border-amber-400 dark:bg-slate-900 dark:ring-amber-400/20'
                             : 'border-amber-200/80 bg-white/60 hover:bg-white dark:border-slate-700 dark:bg-slate-900/50 dark:hover:bg-slate-900'
-                        }`}
+                          }`}
                       >
                         <div
-                          className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-                            duplicateAction === 'new'
+                          className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${duplicateAction === 'new'
                               ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-slate-950'
                               : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
-                          }`}
+                            }`}
                         >
                           <CopyPlus className="h-4 w-4" />
                         </div>
@@ -2094,13 +2117,12 @@ export function ImportShipModal({
                       return (
                         <div
                           key={item.id}
-                          className={`flex flex-wrap items-center gap-2 rounded-xl border p-2.5 sm:flex-nowrap ${
-                            item.category === 'Livery'
+                          className={`flex flex-wrap items-center gap-2 rounded-xl border p-2.5 sm:flex-nowrap ${item.category === 'Livery'
                               ? 'border-violet-200 bg-violet-50/50 dark:border-violet-500/30 dark:bg-violet-500/10'
                               : isUpgraded
                                 ? 'border-amber-200 bg-amber-50/50 dark:border-amber-500/30 dark:bg-amber-500/10'
                                 : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
-                          }`}
+                            }`}
                         >
                           <input
                             type="text"
@@ -2137,15 +2159,14 @@ export function ImportShipModal({
 
                           {matchedStock && diff && (
                             <span
-                              className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
-                                item.category === 'Livery'
+                              className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${item.category === 'Livery'
                                   ? 'bg-violet-100 text-violet-900 dark:bg-violet-500/20 dark:text-violet-300'
                                   : isUpgraded
                                     ? 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-300'
                                     : diff.status === 'system'
                                       ? 'bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500'
                                       : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                              }`}
+                                }`}
                             >
                               {item.category === 'Livery'
                                 ? 'Custom Livery'
@@ -2180,19 +2201,19 @@ export function ImportShipModal({
 
         {/* Modal Footer */}
         {mode === 'batch-review' && (
-          <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/70 px-6 py-4 sm:px-8 dark:border-slate-800 dark:bg-slate-900/90">
+          <div className="flex items-center justify-between border-t border-slate-200 bg-fd-cream-subtle/70 px-6 py-4 sm:px-8 dark:border-fd-steel dark:bg-fd-charcoal/70">
             <button
               onClick={onClose}
-              className="rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-base font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+              className="rounded-[4px] border border-slate-300 bg-fd-cream-card px-4 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-charcoal hover:bg-fd-cream-subtle dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
             >
               Cancel
             </button>
             <button
               onClick={handleSaveBatchLoadouts}
               disabled={batchSelectedSummary.total === 0}
-              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-6 py-2.5 text-base font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:opacity-50 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-[4px] bg-fd-vermilion px-5 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream shadow-xs transition hover:bg-fd-vermilion-hover disabled:opacity-50 cursor-pointer"
             >
-              <Check className="h-5 w-5" />
+              <Check className="h-4 w-4" />
               Save All {batchSelectedSummary.total}{' '}
               {batchSelectedSummary.total === 1 ? 'Ship' : 'Ships'} to Hangar
             </button>
@@ -2200,18 +2221,18 @@ export function ImportShipModal({
         )}
 
         {mode === 'asop-review' && (
-          <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/70 px-6 py-4 sm:px-8 dark:border-slate-800 dark:bg-slate-900/90">
+          <div className="flex items-center justify-between border-t border-slate-200 bg-fd-cream-subtle/70 px-6 py-4 sm:px-8 dark:border-fd-steel dark:bg-fd-charcoal/70">
             <button
               onClick={onClose}
-              className="rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-base font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+              className="rounded-[4px] border border-slate-300 bg-fd-cream-card px-4 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-charcoal hover:bg-fd-cream-subtle dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
             >
               Cancel
             </button>
             <button
               onClick={handleSaveAsopBulk}
-              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-6 py-2.5 text-base font-semibold text-white shadow-sm transition hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-[4px] bg-fd-vermilion px-5 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream shadow-xs transition hover:bg-fd-vermilion-hover cursor-pointer"
             >
-              <Check className="h-5 w-5" />
+              <Check className="h-4 w-4" />
               {asopNewSelectedCount > 0
                 ? `Add ${asopNewSelectedCount} New ${asopNewSelectedCount === 1 ? 'Ship' : 'Ships'} to Hangar`
                 : 'Done (All Already in Hangar)'}
@@ -2220,19 +2241,19 @@ export function ImportShipModal({
         )}
 
         {mode === 'review' && (
-          <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/70 px-6 py-4 sm:px-8 dark:border-slate-800 dark:bg-slate-900/90">
+          <div className="flex items-center justify-between border-t border-slate-200 bg-fd-cream-subtle/70 px-6 py-4 sm:px-8 dark:border-fd-steel dark:bg-fd-charcoal/70">
             <button
               onClick={onClose}
-              className="rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-base font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+              className="rounded-[4px] border border-slate-300 bg-fd-cream-card px-4 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-charcoal hover:bg-fd-cream-subtle dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
             >
               Cancel
             </button>
             <button
               onClick={handleSave}
               disabled={!shipName.trim()}
-              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-6 py-2.5 text-base font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:opacity-50 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-[4px] bg-fd-vermilion px-5 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream shadow-xs transition hover:bg-fd-vermilion-hover disabled:opacity-50 cursor-pointer"
             >
-              <Check className="h-5 w-5" />
+              <Check className="h-4 w-4" />
               {matchingExistingShips.length > 0
                 ? duplicateAction === 'overwrite'
                   ? `Overwrite ${effectiveOverwriteShip?.nickname || effectiveOverwriteShip?.name || 'Ship'}`

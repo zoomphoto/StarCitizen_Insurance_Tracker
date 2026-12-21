@@ -49,10 +49,17 @@ Firebase Hosting is included with your Firebase project and serves the app at `h
 npx firebase-tools login
 
 # Lint, build with root path (/), and deploy Hosting:
+.\deploy-firebase.ps1
+# or:
 npm run deploy:firebase
 
-# Or deploy Hosting + Firestore rules + Storage rules together:
+# Deploy Hosting + Firestore rules + Storage rules together:
+.\deploy-firebase.ps1 -All
+# or:
 npm run deploy:firebase:all
+
+# Test lint + Firebase build without deploying:
+.\deploy-firebase.ps1 -BuildOnly
 ```
 
 ## Packaging & Deploying to GitHub Pages

@@ -558,19 +558,23 @@ export function PartFinderView({
   return (
     <div className="space-y-6">
       {/* Top Search & Filter Card */}
-      <section className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs sm:p-6 dark:border-slate-800 dark:bg-slate-900">
+      <section className="relative overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card p-5 shadow-xs sm:p-6 dark:border-fd-steel dark:bg-fd-carbon">
+        <div className="absolute inset-x-0 top-0 flex h-[2px]">
+          <div className="w-24 bg-fd-vermilion" />
+          <div className="w-16 bg-fd-olive" />
+        </div>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+            <div className="inline-flex items-center gap-2 font-display text-xs font-bold uppercase tracking-[0.08em] text-fd-vermilion">
               <Cpu className="h-4 w-4" />
-              <span>Loot &amp; Salvage Part Finder</span>
+              <span>Loot &amp; Salvage Part Scanner</span>
             </div>
-            <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            <h1 className="mt-1 font-display text-2xl font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
               Found a part in the wild?
             </h1>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            <p className="mt-1 text-sm text-slate-500 dark:text-fd-khaki">
               Search by name or filter by type &amp; size to see what it is, which ships in{' '}
-              <strong className="font-semibold text-slate-700 dark:text-slate-200">
+              <strong className="font-semibold text-fd-charcoal dark:text-fd-cream">
                 your fleet
               </strong>{' '}
               it fits, and what you currently have installed.
@@ -581,7 +585,7 @@ export function PartFinderView({
             <button
               type="button"
               onClick={resetFilters}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-[4px] border border-slate-200 bg-fd-cream px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-charcoal transition hover:border-fd-vermilion hover:text-fd-vermilion dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
               Reset Filters
@@ -591,7 +595,7 @@ export function PartFinderView({
 
         {/* Instant Search Input */}
         <div className="mt-5 relative">
-          <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-fd-khaki" />
           <input
             type="text"
             value={searchQuery}
@@ -600,7 +604,7 @@ export function PartFinderView({
               setManualSelectedKey(null);
             }}
             placeholder="Type part name, size, or class (e.g. Mercury, s3 mil cooler, FR-76, XL-1, JS-400)..."
-            className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-3.5 pl-12 pr-11 text-base text-slate-900 placeholder:text-slate-400 transition focus:border-amber-500 focus:bg-white focus:outline-none focus:ring-4 focus:ring-amber-500/10 dark:border-slate-700 dark:bg-slate-800/80 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-amber-400 dark:focus:bg-slate-900"
+            className="w-full rounded-[4px] border border-slate-200 bg-fd-cream py-3 pl-10 pr-11 text-sm text-fd-charcoal placeholder:text-fd-khaki-dark/70 transition focus:border-fd-vermilion focus:bg-fd-cream-card focus:outline-none focus:ring-2 focus:ring-fd-vermilion/20 dark:border-fd-steel dark:bg-fd-charcoal/80 dark:text-fd-cream dark:placeholder:text-fd-khaki dark:focus:border-fd-vermilion dark:focus:bg-fd-charcoal"
             autoFocus
           />
           {searchQuery && (
@@ -610,7 +614,7 @@ export function PartFinderView({
                 setSearchQuery('');
                 setManualSelectedKey(null);
               }}
-              className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-[3px] p-1.5 text-fd-khaki hover:bg-fd-cream-subtle hover:text-fd-charcoal dark:hover:bg-fd-steel dark:hover:text-fd-cream cursor-pointer"
               aria-label="Clear search"
             >
               <X className="h-4 w-4" />
@@ -619,9 +623,9 @@ export function PartFinderView({
         </div>
 
         {/* Type Filter Pills */}
-        <div className="mt-4 space-y-3">
+        <div className="mt-4 space-y-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+            <span className="mr-1 inline-flex items-center gap-1 font-display text-[11px] font-bold uppercase tracking-[0.07em] text-fd-khaki-dark dark:text-fd-khaki">
               <Filter className="h-3.5 w-3.5" />
               Type:
             </span>
@@ -650,7 +654,7 @@ export function PartFinderView({
 
           {/* Size Filter Pills (0, 1, 2, 3, 4, 5, 6+) */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-xs font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+            <span className="mr-1 font-display text-[11px] font-bold uppercase tracking-[0.07em] text-fd-khaki-dark dark:text-fd-khaki">
               Size:
             </span>
             {SIZE_OPTIONS.map((opt) => (
@@ -672,16 +676,16 @@ export function PartFinderView({
       {/* Main Split Workspace: Matching Parts (Left) + Part Info & Ship Compatibility (Right) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
         {/* Left Column: Live-Filtered Parts List */}
-        <aside className="lg:col-span-4 rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-4 py-3.5 dark:border-slate-800 dark:bg-slate-800/50">
-            <div className="text-sm font-bold text-slate-900 dark:text-white">
+        <aside className="lg:col-span-4 rounded-[6px] border border-slate-200 bg-fd-cream-card shadow-xs overflow-hidden dark:border-fd-steel dark:bg-fd-carbon">
+          <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-fd-cream-subtle/80 px-4 py-3 dark:border-fd-steel dark:bg-fd-charcoal/70">
+            <div className="font-display text-xs font-bold uppercase tracking-[0.07em] text-fd-charcoal dark:text-fd-cream">
               Matching Parts
-              <span className="ml-2 rounded-full bg-slate-200/80 px-2 py-0.5 text-xs font-semibold text-slate-700 dark:bg-slate-700 dark:text-slate-200">
+              <span className="ml-2 rounded-[2px] bg-fd-olive/15 px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-fd-olive dark:bg-fd-olive/35 dark:text-fd-cream">
                 {filteredParts.length}
               </span>
             </div>
             {catalogLoading && (
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 dark:text-amber-400">
+              <span className="inline-flex items-center gap-1.5 font-mono text-xs text-fd-vermilion">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 Loading…
               </span>
@@ -691,23 +695,23 @@ export function PartFinderView({
           {filteredParts.length === 0 ? (
             <div className="p-8 text-center">
               {catalogLoading ? (
-                <div className="flex flex-col items-center gap-2 text-slate-500 dark:text-slate-400">
-                  <Loader2 className="h-6 w-6 animate-spin text-amber-500" />
+                <div className="flex flex-col items-center gap-2 text-slate-500 dark:text-fd-khaki">
+                  <Loader2 className="h-6 w-6 animate-spin text-fd-vermilion" />
                   <span className="text-sm">Loading Star Citizen component catalog…</span>
                 </div>
               ) : (
                 <>
-                  <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+                  <p className="text-sm font-medium text-slate-600 dark:text-fd-cream/85">
                     No matching components found.
                   </p>
-                  <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
+                  <p className="mt-1 text-xs text-fd-khaki">
                     Try broadening your search or clearing the type/size filter.
                   </p>
                 </>
               )}
             </div>
           ) : (
-            <div className="max-h-[420px] lg:max-h-[72vh] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80">
+            <div className="max-h-[420px] lg:max-h-[72vh] overflow-y-auto divide-y divide-slate-200/70 dark:divide-fd-steel">
               {filteredParts.slice(0, 120).map((spec) => {
                 const key = getSpecKey(spec);
                 const isSelected = selectedPartKey === key;
@@ -723,34 +727,34 @@ export function PartFinderView({
                     }}
                     className={`w-full px-4 py-3 text-left transition cursor-pointer ${
                       isSelected
-                        ? 'bg-amber-50/90 border-l-4 border-l-amber-500 dark:bg-amber-500/15 dark:border-l-amber-400'
-                        : 'hover:bg-slate-50 border-l-4 border-l-transparent dark:hover:bg-slate-800/60'
+                        ? 'bg-fd-vermilion/10 border-l-4 border-l-fd-vermilion dark:bg-fd-vermilion/16'
+                        : 'hover:bg-fd-cream-subtle/60 border-l-4 border-l-transparent dark:hover:bg-fd-steel/60'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <span
-                        className={`text-sm font-bold leading-snug ${
+                        className={`font-display text-sm font-bold uppercase tracking-[0.03em] leading-snug ${
                           isSelected
-                            ? 'text-amber-950 dark:text-amber-200'
-                            : 'text-slate-900 dark:text-white'
+                            ? 'text-fd-vermilion dark:text-fd-cream'
+                            : 'text-fd-charcoal dark:text-fd-cream'
                         }`}
                       >
                         {spec.name}
                       </span>
                       {spec.size != null && (
-                        <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                        <span className="shrink-0 rounded-[2px] bg-fd-cream-subtle px-1.5 py-0.5 font-mono text-xs font-bold tabular-nums text-fd-charcoal dark:bg-fd-steel dark:text-fd-cream">
                           S{spec.size}
                         </span>
                       )}
                     </div>
 
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      <span className="text-xs font-medium text-fd-khaki-dark dark:text-fd-khaki">
                         {spec.category}
                       </span>
                       {typeLabel && (
                         <span
-                          className={`rounded-md border px-1.5 py-0.5 text-[11px] font-semibold ${getClassBadgeColors(
+                          className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[11px] font-semibold ${getClassBadgeColors(
                             spec.itemClass,
                           )}`}
                         >
@@ -763,20 +767,20 @@ export function PartFinderView({
               })}
 
               {filteredParts.length > 120 && (
-                <div className="px-4 py-3 text-center text-xs text-slate-500 dark:text-slate-400">
+                <div className="px-4 py-3 text-center font-mono text-xs text-fd-khaki">
                   Showing first 120 of {filteredParts.length} parts — type to narrow results.
                 </div>
               )}
             </div>
           )}
 
-          <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/60 px-4 py-2.5 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-800/30 dark:text-slate-400">
+          <div className="flex items-center justify-between border-t border-slate-200 bg-fd-cream-subtle/60 px-4 py-2.5 text-xs text-slate-600 dark:border-fd-steel dark:bg-fd-charcoal/50 dark:text-fd-khaki">
             <label className="inline-flex items-center gap-2 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={showSkinVariants}
                 onChange={(e) => setShowSkinVariants(e.target.checked)}
-                className="rounded border-slate-300 text-amber-600 focus:ring-amber-500 dark:border-slate-600 dark:bg-slate-800"
+                className="rounded-[2px] border-slate-300 accent-fd-vermilion focus:ring-fd-vermilion dark:border-fd-khaki/50 dark:bg-fd-steel"
               />
               <span>Include cosmetic/skin variants</span>
             </label>
@@ -786,14 +790,14 @@ export function PartFinderView({
         {/* Right Column: Question 1 (What is it?) + Question 2 (What ships will it fit in?) */}
         <div className="lg:col-span-8 space-y-6">
           {!compatTarget ? (
-            <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-white p-10 text-center dark:border-slate-800 dark:bg-slate-900">
-              <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400">
+            <div className="rounded-[6px] border border-dashed border-slate-300 bg-fd-cream-card p-10 text-center dark:border-fd-steel dark:bg-fd-carbon">
+              <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-[4px] border border-fd-vermilion/30 bg-fd-vermilion/10 text-fd-vermilion">
                 <Package className="h-7 w-7" />
               </div>
-              <h2 className="text-xl font-bold text-slate-900 dark:text-white">
-                Select or search a component
+              <h2 className="font-display text-xl font-bold uppercase tracking-[0.05em] text-fd-charcoal dark:text-fd-cream">
+                Select or Search a Component
               </h2>
-              <p className="mx-auto mt-2 max-w-md text-sm text-slate-500 dark:text-slate-400">
+              <p className="mx-auto mt-2 max-w-md text-sm text-slate-500 dark:text-fd-khaki">
                 Type a component name like <strong>Mercury</strong>, <strong>FR-76</strong>, or{' '}
                 <strong>XL-1</strong> — or pick a <strong>Type</strong> and <strong>Size</strong>{' '}
                 above to see what it is and which ships in your fleet can fit it.
@@ -801,7 +805,7 @@ export function PartFinderView({
 
               {/* Quick example chips */}
               <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-                <span className="text-xs font-medium text-slate-400 dark:text-slate-500">
+                <span className="font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-khaki">
                   Try:
                 </span>
                 {['Mercury', 'FR-76', 'JS-400', 'XL-1', 'Snowblind', 'CF-337'].map((example) => (
@@ -814,7 +818,7 @@ export function PartFinderView({
                       setSearchQuery(example);
                       setManualSelectedKey(null);
                     }}
-                    className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-amber-300 hover:bg-amber-50 hover:text-amber-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-amber-500/40 dark:hover:bg-amber-500/10 dark:hover:text-amber-300 cursor-pointer"
+                    className="rounded-[4px] border border-slate-200 bg-fd-cream px-3 py-1.5 font-mono text-xs font-semibold text-fd-charcoal transition hover:border-fd-vermilion hover:bg-fd-vermilion hover:text-fd-cream dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream dark:hover:border-fd-vermilion dark:hover:bg-fd-vermilion cursor-pointer"
                   >
                     {example}
                   </button>
@@ -825,7 +829,7 @@ export function PartFinderView({
             <>
               {/* QUESTION 1: WHAT IS IT? */}
               {selectedPart ? (
-                <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
+                <section className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card shadow-xs dark:border-fd-steel dark:bg-fd-carbon">
                   <div className="p-5 sm:p-6">
                     <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                       <div className="flex items-start gap-4 min-w-0">
@@ -834,27 +838,27 @@ export function PartFinderView({
                             src={displayImage}
                             alt={displayName}
                             onError={() => setFailedImageUrl(displayImage)}
-                            className="h-16 w-16 shrink-0 rounded-2xl border border-slate-200 bg-slate-950 object-contain p-1.5 dark:border-slate-700"
+                            className="h-16 w-16 shrink-0 rounded-[4px] border border-slate-200 bg-fd-charcoal object-contain p-1.5 dark:border-fd-steel"
                           />
                         ) : (
-                          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-slate-900 text-amber-400 dark:bg-amber-500/15">
+                          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-[4px] border border-fd-vermilion/35 bg-fd-charcoal text-fd-vermilion">
                             <Cpu className="h-7 w-7" />
                           </div>
                         )}
 
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+                            <h2 className="font-display text-2xl font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
                               {displayName}
                             </h2>
                             {displaySize != null && (
-                              <span className="rounded-lg bg-slate-900 px-2.5 py-0.5 text-xs font-bold text-white dark:bg-amber-500 dark:text-slate-950">
-                                Size {displaySize}
+                              <span className="rounded-[2px] bg-fd-vermilion px-2 py-0.5 font-mono text-xs font-bold tabular-nums text-fd-cream">
+                                S{displaySize}
                               </span>
                             )}
                             {displayTypeLabel && (
                               <span
-                                className={`rounded-lg border px-2.5 py-0.5 text-xs font-bold ${getClassBadgeColors(
+                                className={`rounded-[2px] border px-2 py-0.5 font-mono text-xs font-bold ${getClassBadgeColors(
                                   displayClass,
                                 )}`}
                               >
@@ -862,23 +866,23 @@ export function PartFinderView({
                               </span>
                             )}
                             {displayCategory && (
-                              <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                              <span className="rounded-[2px] border border-slate-200 bg-fd-cream px-2 py-0.5 font-mono text-xs uppercase text-slate-600 dark:border-fd-steel dark:bg-fd-steel dark:text-fd-khaki">
                                 {displayCategory}
                               </span>
                             )}
                           </div>
 
-                          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-500 dark:text-slate-400">
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-500 dark:text-fd-khaki">
                             {displayManufacturer && <span>{displayManufacturer}</span>}
                             {activeDetail?.isCraftable && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+                              <span className="inline-flex items-center gap-1 rounded-[2px] bg-fd-olive/15 px-2 py-0.5 font-mono text-xs font-semibold text-fd-olive dark:bg-fd-olive/35 dark:text-fd-cream">
                                 <Hammer className="h-3 w-3" />
                                 Craftable
                               </span>
                             )}
                             {activeDetail?.isLootable && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2.5 py-0.5 text-xs font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">
-                                <Sparkles className="h-3 w-3" />
+                              <span className="inline-flex items-center gap-1 rounded-[2px] bg-fd-vermilion/12 px-2 py-0.5 font-mono text-xs font-semibold text-fd-vermilion dark:text-fd-cream">
+                                <Sparkles className="h-3 w-3 text-fd-vermilion" />
                                 Lootable
                               </span>
                             )}
@@ -889,25 +893,25 @@ export function PartFinderView({
                       {/* Price / Acquisition Summary */}
                       <div className="shrink-0 sm:text-right">
                         {detailLoading ? (
-                          <div className="inline-flex items-center gap-2 text-xs font-medium text-slate-400">
-                            <Loader2 className="h-4 w-4 animate-spin text-amber-500" />
+                          <div className="inline-flex items-center gap-2 font-mono text-xs text-fd-khaki">
+                            <Loader2 className="h-4 w-4 animate-spin text-fd-vermilion" />
                             Fetching specs…
                           </div>
                         ) : activeDetail?.lowestPrice ? (
                           <div>
-                            <div className="inline-flex items-center gap-1.5 text-lg font-bold text-emerald-700 dark:text-emerald-400">
-                              <Coins className="h-4 w-4" />
+                            <div className="inline-flex items-center gap-1.5 font-mono text-lg font-bold tabular-nums text-fd-olive dark:text-fd-cream">
+                              <Coins className="h-4 w-4 text-fd-olive dark:text-fd-olive-pale" />
                               {activeDetail.lowestPrice.toLocaleString()} aUEC
                             </div>
-                            <div className="text-xs text-slate-500 dark:text-slate-400">
+                            <div className="font-mono text-xs tabular-nums text-slate-500 dark:text-fd-khaki">
                               Sold at {activeDetail.shops.length}{' '}
                               {activeDetail.shops.length === 1 ? 'shop' : 'shops'}
                             </div>
                           </div>
                         ) : (
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300">
+                          <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-fd-pending/40 bg-fd-pending/12 px-3 py-1 font-display text-xs font-semibold uppercase tracking-[0.04em] text-fd-pending">
                             <Sparkles className="h-3.5 w-3.5" />
-                            Not Sold in Shops (Loot / Salvage)
+                            Loot / Salvage Only
                           </span>
                         )}
                       </div>
@@ -915,7 +919,7 @@ export function PartFinderView({
 
                     {/* Lore / Description */}
                     {activeDetail?.description && (
-                      <p className="mt-4 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                      <p className="mt-4 text-sm leading-relaxed text-slate-600 dark:text-fd-cream/85">
                         {activeDetail.description}
                       </p>
                     )}
@@ -926,12 +930,12 @@ export function PartFinderView({
                         {activeDetail.stats.map((st) => (
                           <div
                             key={st.label}
-                            className="rounded-xl border border-slate-100 bg-slate-50/80 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-800/50"
+                            className="rounded-[4px] border border-slate-200/80 bg-fd-cream px-3.5 py-2.5 dark:border-fd-steel dark:bg-fd-charcoal/70"
                           >
-                            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                            <div className="font-display text-[11px] font-semibold uppercase tracking-[0.06em] text-fd-khaki-dark dark:text-fd-khaki">
                               {st.label}
                             </div>
-                            <div className="mt-0.5 text-sm font-bold text-slate-900 dark:text-white">
+                            <div className="mt-0.5 font-mono text-sm font-bold tabular-nums text-fd-charcoal dark:text-fd-cream">
                               {st.value}
                             </div>
                           </div>
@@ -941,31 +945,31 @@ export function PartFinderView({
 
                     {/* Stock on Ships in the Game */}
                     {vehicleIndexLoading ? (
-                      <div className="mt-4 flex items-center gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-500" />
+                      <div className="mt-4 flex items-center gap-2 rounded-[4px] border border-slate-200 bg-fd-cream px-3.5 py-2.5 text-xs text-slate-500 dark:border-fd-steel dark:bg-fd-charcoal/60 dark:text-fd-khaki">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-fd-vermilion" />
                         <span>Checking if this part is stock on any ship…</span>
                       </div>
                     ) : vehicleIndexError && vehicleIndex.length === 0 ? (
-                      <div className="mt-4 flex items-center gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400">
-                        <Ship className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
+                      <div className="mt-4 flex items-center gap-2 rounded-[4px] border border-slate-200 bg-fd-cream px-3.5 py-2.5 text-xs text-slate-500 dark:border-fd-steel dark:bg-fd-charcoal/60 dark:text-fd-khaki">
+                        <Ship className="h-3.5 w-3.5 shrink-0 text-fd-khaki" />
                         <span>Could not check stock ships (ship catalog unavailable).</span>
                       </div>
                     ) : stockOnShips.length === 0 ? (
-                      <div className="mt-4 flex items-center gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400">
-                        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
+                      <div className="mt-4 flex items-center gap-2 rounded-[4px] border border-slate-200 bg-fd-cream px-3.5 py-2.5 text-xs text-slate-500 dark:border-fd-steel dark:bg-fd-charcoal/60 dark:text-fd-khaki">
+                        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-fd-khaki" />
                         <span>Not stock on any ship in the game</span>
                       </div>
                     ) : (
-                      <div className="mt-4 rounded-xl border border-indigo-200/70 bg-indigo-50/50 px-3.5 py-3 dark:border-indigo-500/25 dark:bg-indigo-500/10">
+                      <div className="mt-4 rounded-[4px] border border-fd-olive/40 bg-fd-olive/10 px-3.5 py-3 dark:border-fd-olive-light/40 dark:bg-fd-olive/20">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">
-                            <ShieldCheck className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
-                            <span className="text-xs font-bold text-indigo-950 dark:text-indigo-200">
-                              Stock on {stockOnShips.length}{' '}
+                            <ShieldCheck className="h-4 w-4 shrink-0 text-fd-olive dark:text-fd-olive-pale" />
+                            <span className="font-display text-xs font-bold uppercase tracking-[0.05em] text-fd-charcoal dark:text-fd-cream">
+                              Stock on <span className="font-mono tabular-nums">{stockOnShips.length}</span>{' '}
                               {stockOnShips.length === 1 ? 'ship' : 'ships'}
                             </span>
                             {ownedStockShipCount > 0 && (
-                              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                              <span className="rounded-[2px] bg-fd-vermilion px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums text-fd-cream">
                                 {ownedStockShipCount} in your fleet
                               </span>
                             )}
@@ -979,7 +983,7 @@ export function PartFinderView({
                                   prev === selectedPartKey ? null : selectedPartKey,
                                 )
                               }
-                              className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:text-indigo-900 dark:text-indigo-300 dark:hover:text-indigo-200 cursor-pointer"
+                              className="inline-flex items-center gap-1 font-display text-xs font-semibold uppercase tracking-[0.04em] text-fd-olive hover:text-fd-vermilion dark:text-fd-cream cursor-pointer"
                             >
                               <span>
                                 {stockShipsExpanded
@@ -1004,16 +1008,16 @@ export function PartFinderView({
                               <>
                                 {m.ownedShip && (
                                   <span
-                                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500 dark:bg-amber-400"
+                                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-fd-vermilion"
                                     title="In your fleet"
                                   />
                                 )}
                                 <span className="font-semibold">{m.vehicle.displayName}</span>
                                 <span
-                                  className={`rounded px-1.5 py-0.5 text-[11px] leading-none font-bold ${
+                                  className={`rounded-[2px] px-1.5 py-0.5 font-mono text-[11px] leading-none font-bold tabular-nums ${
                                     m.ownedShip
-                                      ? 'bg-amber-200/80 text-amber-900 dark:bg-amber-500/25 dark:text-amber-200'
-                                      : 'bg-slate-200/80 text-slate-700 dark:bg-slate-700/80 dark:text-slate-200'
+                                      ? 'bg-fd-vermilion/20 text-fd-vermilion dark:text-fd-cream'
+                                      : 'bg-fd-cream-subtle text-slate-700 dark:bg-fd-steel dark:text-fd-cream'
                                   }`}
                                 >
                                   {m.quantity}×
@@ -1021,7 +1025,7 @@ export function PartFinderView({
                                 {m.locked && (
                                   <span
                                     title="Locked / non-editable stock mount"
-                                    className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400"
+                                    className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-fd-khaki"
                                   >
                                     <Lock className="h-2.5 w-2.5" />
                                     Bespoke
@@ -1051,7 +1055,7 @@ export function PartFinderView({
                                     onSelectShip(ownedSlug);
                                   }}
                                   title={`${m.vehicle.displayName} (In your fleet — click to view)`}
-                                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300/90 bg-amber-50 px-2.5 py-1 text-xs text-amber-950 transition hover:border-amber-400 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:border-amber-400/60 dark:hover:bg-amber-500/25"
+                                  className="inline-flex items-center gap-1.5 rounded-[3px] border border-fd-vermilion/50 bg-fd-vermilion/10 px-2.5 py-1 text-xs text-fd-charcoal transition hover:bg-fd-vermilion/20 dark:bg-fd-vermilion/20 dark:text-fd-cream"
                                 >
                                   {chipContent}
                                 </a>
@@ -1062,7 +1066,7 @@ export function PartFinderView({
                               <span
                                 key={m.vehicle.uuid}
                                 title={`${m.vehicle.displayName} · ${m.vehicle.role} (${m.vehicle.manufacturer})`}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white px-2.5 py-1 text-xs text-slate-700 dark:border-slate-700/80 dark:bg-slate-800/80 dark:text-slate-200"
+                                className="inline-flex items-center gap-1.5 rounded-[3px] border border-slate-200 bg-fd-cream-card px-2.5 py-1 text-xs text-fd-charcoal dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream"
                               >
                                 {chipContent}
                               </span>
@@ -1074,7 +1078,7 @@ export function PartFinderView({
                               <button
                                 type="button"
                                 onClick={() => setStockShipsExpandedKey(selectedPartKey)}
-                                className="inline-flex items-center rounded-lg border border-indigo-200 bg-indigo-100/70 px-2.5 py-1 text-xs font-semibold text-indigo-800 transition hover:bg-indigo-200/70 dark:border-indigo-500/30 dark:bg-indigo-500/20 dark:text-indigo-200 dark:hover:bg-indigo-500/30 cursor-pointer"
+                                className="inline-flex items-center rounded-[3px] border border-fd-olive/40 bg-fd-olive/15 px-2.5 py-1 font-mono text-xs font-semibold text-fd-olive transition hover:bg-fd-olive hover:text-fd-cream dark:text-fd-cream cursor-pointer"
                               >
                                 +{stockOnShips.length - STOCK_SHIPS_PREVIEW_LIMIT} more
                               </button>
@@ -1085,7 +1089,7 @@ export function PartFinderView({
 
                     {/* Shop Locations + Wiki Link Footer */}
                     {activeDetail && (activeDetail.shops.length > 0 || activeDetail.webUrl) && (
-                      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3.5 dark:border-slate-800">
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3.5 dark:border-fd-steel">
                         {activeDetail.shops.length > 0 ? (
                           <button
                             type="button"
@@ -1094,9 +1098,9 @@ export function PartFinderView({
                                 prev === selectedPartKey ? null : selectedPartKey,
                               )
                             }
-                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-amber-700 dark:text-slate-300 dark:hover:text-amber-400 cursor-pointer"
+                            className="inline-flex items-center gap-1.5 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-charcoal hover:text-fd-vermilion dark:text-fd-cream dark:hover:text-fd-vermilion-hover cursor-pointer"
                           >
-                            <MapPin className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                            <MapPin className="h-3.5 w-3.5 text-fd-vermilion" />
                             <span>
                               {shopsExpanded ? 'Hide' : 'View'} {activeDetail.shops.length} shop{' '}
                               {activeDetail.shops.length === 1 ? 'location' : 'locations'}
@@ -1108,7 +1112,7 @@ export function PartFinderView({
                             )}
                           </button>
                         ) : (
-                          <span className="text-xs text-slate-400 dark:text-slate-500">
+                          <span className="text-xs text-fd-khaki">
                             Found via looting, salvaging ships, or crafting
                           </span>
                         )}
@@ -1118,7 +1122,7 @@ export function PartFinderView({
                             href={activeDetail.webUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-amber-700 dark:text-slate-400 dark:hover:text-amber-400"
+                            className="inline-flex items-center gap-1 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-khaki-dark hover:text-fd-vermilion dark:text-fd-khaki dark:hover:text-fd-cream"
                           >
                             <span>Star Citizen Wiki</span>
                             <ExternalLink className="h-3.5 w-3.5" />
@@ -1132,15 +1136,15 @@ export function PartFinderView({
                         {activeDetail.shops.slice(0, 12).map((shop, idx) => (
                           <div
                             key={`${shop.terminalName}-${idx}`}
-                            className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-800/40"
+                            className="flex items-center justify-between gap-2 rounded-[4px] border border-slate-200 bg-fd-cream px-3 py-2 text-xs dark:border-fd-steel dark:bg-fd-charcoal/70"
                           >
-                            <span className="truncate font-medium text-slate-700 dark:text-slate-200">
+                            <span className="truncate font-medium text-fd-charcoal dark:text-fd-cream">
                               {shop.terminalName}
                               {shop.starSystem ? (
-                                <span className="text-slate-400"> ({shop.starSystem})</span>
+                                <span className="text-fd-khaki"> ({shop.starSystem})</span>
                               ) : null}
                             </span>
-                            <span className="shrink-0 font-bold text-emerald-700 dark:text-emerald-400">
+                            <span className="shrink-0 font-mono font-bold tabular-nums text-fd-olive dark:text-fd-cream">
                               {shop.priceBuy.toLocaleString()} aUEC
                             </span>
                           </div>
@@ -1150,15 +1154,15 @@ export function PartFinderView({
                   </div>
                 </section>
               ) : (
-                <section className="rounded-2xl border border-amber-200/80 bg-amber-50/60 px-5 py-4 dark:border-amber-500/30 dark:bg-amber-500/10">
+                <section className="rounded-[4px] border border-fd-vermilion/40 border-l-4 border-l-fd-vermilion bg-fd-vermilion/8 px-5 py-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-sm font-semibold text-amber-950 dark:text-amber-200">
+                    <div className="text-sm font-semibold text-fd-charcoal dark:text-fd-cream">
                       Showing ships compatible with{' '}
-                      <span className="font-bold">
+                      <span className="font-display font-bold uppercase">
                         Size {compatTarget.size} {compatTarget.category}
                       </span>
                     </div>
-                    <span className="text-xs text-amber-800/80 dark:text-amber-300/80">
+                    <span className="text-xs text-slate-600 dark:text-fd-khaki">
                       Pick a specific part on the left for full specs &amp; grade comparison
                     </span>
                   </div>
@@ -1166,17 +1170,17 @@ export function PartFinderView({
               )}
 
               {/* QUESTION 2A: YOUR FLEET SHIPS (AT THE TOP!) */}
-              <section className="overflow-hidden rounded-2xl border-2 border-amber-300/80 bg-white shadow-xs dark:border-amber-500/40 dark:bg-slate-900">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-200/70 bg-amber-50/70 px-5 py-4 dark:border-amber-500/20 dark:bg-amber-500/10">
+              <section className="overflow-hidden rounded-[6px] border border-fd-vermilion/55 bg-fd-cream-card shadow-xs dark:border-fd-vermilion/50 dark:bg-fd-carbon">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-fd-vermilion/30 bg-fd-vermilion/10 px-5 py-3.5 dark:bg-fd-vermilion/15">
                   <div className="flex items-center gap-2.5">
-                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500 text-white shadow-xs dark:text-slate-950">
-                      <Layers className="h-5 w-5" />
+                    <div className="flex h-9 w-9 items-center justify-center rounded-[4px] bg-fd-vermilion text-fd-cream">
+                      <Layers className="h-4 w-4" />
                     </div>
                     <div>
-                      <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                      <h3 className="font-display text-sm font-bold uppercase tracking-[0.06em] text-fd-charcoal dark:text-fd-cream">
                         Your Fleet — Compatible Ships
                       </h3>
-                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                      <p className="text-xs text-slate-600 dark:text-fd-cream/80">
                         Ships in your hangar that fit{' '}
                         {compatTarget.size != null ? `Size ${compatTarget.size} ` : ''}
                         {compatTarget.category}s &amp; what you currently have installed
@@ -1184,31 +1188,31 @@ export function PartFinderView({
                     </div>
                   </div>
 
-                  <span className="rounded-full bg-slate-900 px-3 py-1 text-xs font-bold text-white dark:bg-amber-500 dark:text-slate-950">
-                    {visibleFleetMatches.length} of {ships.length}{' '}
+                  <span className="rounded-[2px] bg-fd-vermilion px-2.5 py-1 font-mono text-xs font-bold tabular-nums text-fd-cream">
+                    {visibleFleetMatches.length} / {ships.length}{' '}
                     {ships.length === 1 ? 'ship' : 'ships'}
                   </span>
                 </div>
 
                 {ships.length === 0 ? (
-                  <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                  <div className="p-8 text-center text-sm text-slate-500 dark:text-fd-khaki">
                     You don’t have any ships saved in your fleet yet. Add ships in the{' '}
                     <strong>Fleet</strong> tab to see your installed components here.
                   </div>
                 ) : visibleFleetMatches.length === 0 ? (
                   <div className="p-7 text-center">
-                    <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                    <p className="text-sm font-semibold text-fd-charcoal dark:text-fd-cream">
                       None of your {ships.length} fleet ships have a{' '}
                       {compatTarget.size != null ? `Size ${compatTarget.size} ` : ''}
                       {compatTarget.category} slot.
                     </p>
-                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    <p className="mt-1 text-xs text-slate-500 dark:text-fd-khaki">
                       Check the compatible Star Citizen ships list below — you could sell, stash, or
                       save it for a future ship.
                     </p>
                   </div>
                 ) : (
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                  <div className="divide-y divide-slate-200/70 dark:divide-fd-steel">
                     {visibleFleetMatches.map((match) => {
                       const shipUrl = buildAppUrl({ page: 'ship', slug: match.ship.slug });
                       const isEquipping = equippingShipId === match.ship.id;
@@ -1219,7 +1223,7 @@ export function PartFinderView({
                       return (
                         <div
                           key={match.ship.id}
-                          className="p-5 transition hover:bg-amber-50/30 dark:hover:bg-slate-800/40"
+                          className="p-5 transition hover:bg-fd-cream-subtle/50 dark:hover:bg-fd-steel/45"
                         >
                           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                             {/* Ship Identity + Slot Fit */}
@@ -1240,26 +1244,26 @@ export function PartFinderView({
                                     e.preventDefault();
                                     onSelectShip(match.ship.slug);
                                   }}
-                                  className="text-base font-bold text-slate-900 hover:text-amber-700 dark:text-white dark:hover:text-amber-400"
+                                  className="font-display text-base font-bold uppercase tracking-[0.03em] text-fd-charcoal hover:text-fd-vermilion dark:text-fd-cream dark:hover:text-fd-vermilion-hover"
                                 >
                                   {match.ship.name}
                                 </a>
                                 {match.ship.nickname && (
-                                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                  <span className="rounded-[2px] bg-fd-cream-subtle px-2 py-0.5 text-xs font-medium text-slate-600 dark:bg-fd-steel dark:text-fd-cream/90">
                                     “{match.ship.nickname}”
                                   </span>
                                 )}
                                 {match.ship.rsiPledge?.inHangar && (
-                                  <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-300">
+                                  <span className="inline-flex items-center gap-1 rounded-[2px] border border-fd-olive/50 bg-fd-olive/15 px-2 py-0.5 font-mono text-[11px] font-semibold uppercase text-fd-olive dark:bg-fd-olive/35 dark:text-fd-cream">
                                     <Award className="h-3 w-3" />
                                     Pledged
                                   </span>
                                 )}
                                 <span
-                                  className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                                  className={`rounded-[2px] px-2 py-0.5 font-mono text-xs font-bold tabular-nums ${
                                     match.isExactFit
-                                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
-                                      : 'bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300'
+                                      ? 'bg-fd-olive/18 text-fd-olive dark:bg-fd-olive/40 dark:text-fd-cream'
+                                      : 'bg-fd-cream-subtle text-slate-700 dark:bg-fd-steel dark:text-fd-khaki'
                                   }`}
                                 >
                                   {match.slotCount}×{' '}
@@ -1270,37 +1274,37 @@ export function PartFinderView({
                                     : `Fits S${match.maxHardpointSize} hardpoint`}
                                 </span>
                                 {match.sourceShips.length > 0 && (
-                                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                                  <span className="rounded-[2px] bg-fd-cream-subtle px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-fd-steel dark:text-fd-khaki">
                                     via {match.sourceShips.join(', ')}
                                   </span>
                                 )}
                                 {match.comesStockWithPart && !compatTarget.isGenericSlotPreview && (
-                                  <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                                  <span className="inline-flex items-center gap-1 rounded-[2px] bg-fd-olive/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-fd-olive dark:bg-fd-olive/35 dark:text-fd-cream">
                                     <ShieldCheck className="h-3 w-3" />
                                     Comes Stock
                                   </span>
                                 )}
                               </div>
 
-                              <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                              <div className="mt-0.5 text-xs text-fd-khaki-dark dark:text-fd-khaki">
                                 {match.ship.role} · {match.ship.manufacturer}
                               </div>
 
                               {/* CURRENTLY INSTALLED COMPONENT(S) */}
-                              <div className="mt-3 rounded-xl border border-slate-200/80 bg-slate-50/90 p-3 dark:border-slate-800 dark:bg-slate-800/60">
-                                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                              <div className="mt-3 rounded-[4px] border border-slate-200 bg-fd-cream p-3 dark:border-fd-steel dark:bg-fd-charcoal/70">
+                                <div className="font-display text-[11px] font-bold uppercase tracking-[0.07em] text-fd-khaki-dark dark:text-fd-khaki">
                                   Currently Installed
                                 </div>
 
                                 {match.isLoadoutNotUpdated ? (
                                   <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm">
-                                    <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300">
+                                    <span className="rounded-[2px] border border-fd-pending/40 bg-fd-pending/12 px-2 py-0.5 font-display text-xs font-semibold uppercase text-fd-pending">
                                       Loadout Not Scanned Yet
                                     </span>
                                     {match.stockItems.length > 0 && (
-                                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                                      <span className="text-xs text-slate-500 dark:text-fd-khaki">
                                         Stock default:{' '}
-                                        <strong className="font-semibold text-slate-700 dark:text-slate-200">
+                                        <strong className="font-semibold text-fd-charcoal dark:text-fd-cream">
                                           {match.stockItems
                                             .map((st) => {
                                               const lbl = formatComponentType(
@@ -1315,7 +1319,7 @@ export function PartFinderView({
                                     )}
                                   </div>
                                 ) : match.installedItems.length === 0 ? (
-                                  <div className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                                  <div className="mt-1 text-sm text-slate-500 dark:text-fd-khaki">
                                     No {compatTarget.size != null ? `S${compatTarget.size} ` : ''}
                                     {compatTarget.category} currently recorded in this ship’s
                                     loadout.
@@ -1344,20 +1348,20 @@ export function PartFinderView({
                                           className="flex flex-wrap items-center justify-between gap-2"
                                         >
                                           <div className="flex flex-wrap items-center gap-2">
-                                            <span className="rounded-md bg-white px-2 py-0.5 text-xs font-bold text-slate-700 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-slate-200 dark:ring-slate-700">
+                                            <span className="rounded-[2px] bg-fd-cream-card px-2 py-0.5 font-mono text-xs font-bold tabular-nums text-fd-charcoal ring-1 ring-slate-200 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/25">
                                               {inst.item.quantity}×
                                             </span>
-                                            <span className="text-sm font-bold text-slate-900 dark:text-white">
+                                            <span className="font-display text-sm font-bold uppercase tracking-[0.03em] text-fd-charcoal dark:text-fd-cream">
                                               {inst.normalizedName}
                                             </span>
                                             {inst.size != null && (
-                                              <span className="rounded-md bg-slate-200/70 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700 dark:bg-slate-700 dark:text-slate-200">
+                                              <span className="rounded-[2px] bg-fd-cream-subtle px-1.5 py-0.5 font-mono text-[11px] font-semibold text-fd-charcoal dark:bg-fd-steel dark:text-fd-cream">
                                                 S{inst.size}
                                               </span>
                                             )}
                                             {inst.typeLabel && (
                                               <span
-                                                className={`rounded-md border px-2 py-0.5 text-xs font-semibold ${getClassBadgeColors(
+                                                className={`rounded-[2px] border px-2 py-0.5 font-mono text-xs font-semibold ${getClassBadgeColors(
                                                   inst.itemClass,
                                                 )}`}
                                               >
@@ -1367,18 +1371,18 @@ export function PartFinderView({
 
                                             {inst.isSameAsTarget &&
                                             !compatTarget.isGenericSlotPreview ? (
-                                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+                                              <span className="inline-flex items-center gap-1 rounded-[2px] bg-fd-olive/18 px-2 py-0.5 font-display text-xs font-bold uppercase text-fd-olive dark:bg-fd-olive/40 dark:text-fd-cream">
                                                 <CheckCircle2 className="h-3.5 w-3.5" />
-                                                Already Installed
+                                                Installed
                                               </span>
                                             ) : inst.status === 'stock' ? (
-                                              <span className="inline-flex items-center gap-1 rounded-full bg-slate-200/80 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+                                              <span className="inline-flex items-center gap-1 rounded-[2px] bg-fd-cream-subtle px-2 py-0.5 font-mono text-[11px] font-semibold uppercase text-slate-600 dark:bg-fd-steel dark:text-fd-khaki">
                                                 <ShieldCheck className="h-3 w-3" />
                                                 Stock
                                               </span>
                                             ) : (
-                                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
-                                                <Sparkles className="h-3 w-3" />
+                                              <span className="inline-flex items-center gap-1 rounded-[2px] bg-fd-vermilion/15 px-2 py-0.5 font-mono text-[11px] font-semibold uppercase text-fd-vermilion dark:text-fd-cream">
+                                                <Sparkles className="h-3 w-3 text-fd-vermilion" />
                                                 Upgraded
                                               </span>
                                             )}
@@ -1386,12 +1390,12 @@ export function PartFinderView({
 
                                           {!inst.isSameAsTarget && cmp && (
                                             <span
-                                              className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                                              className={`rounded-[2px] px-2 py-0.5 font-mono text-[11px] font-semibold ${
                                                 cmp.tone === 'better'
-                                                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                                                  ? 'bg-fd-olive/18 text-fd-olive dark:bg-fd-olive/40 dark:text-fd-cream'
                                                   : cmp.tone === 'lower'
-                                                    ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
-                                                    : 'bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300'
+                                                    ? 'bg-fd-cream-subtle text-fd-khaki-dark dark:bg-fd-steel dark:text-fd-khaki'
+                                                    : 'bg-fd-vermilion/12 text-fd-vermilion dark:text-fd-cream'
                                               }`}
                                             >
                                               {cmp.label}
@@ -1422,9 +1426,9 @@ export function PartFinderView({
                                   e.preventDefault();
                                   onSelectShip(match.ship.slug);
                                 }}
-                                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:border-amber-300 hover:bg-amber-50 hover:text-amber-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-amber-500/40 dark:hover:bg-amber-500/10 dark:hover:text-amber-300"
+                                className="inline-flex items-center gap-1.5 rounded-[4px] border border-slate-200 bg-fd-cream px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-charcoal transition hover:border-fd-vermilion hover:text-fd-vermilion dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream"
                               >
-                                <span>View Ship</span>
+                                <span>Inspect</span>
                                 <ArrowRight className="h-3.5 w-3.5" />
                               </a>
 
@@ -1438,7 +1442,7 @@ export function PartFinderView({
                                         ? setEquippingTarget(null)
                                         : startEquipFlow(match)
                                     }
-                                    className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+                                    className="inline-flex items-center gap-1.5 rounded-[4px] bg-fd-vermilion px-3 py-1.5 font-display text-xs font-bold uppercase tracking-[0.05em] text-fd-cream transition hover:bg-fd-vermilion-hover cursor-pointer"
                                   >
                                     <Wrench className="h-3.5 w-3.5" />
                                     <span>Equip on Ship</span>
@@ -1449,8 +1453,8 @@ export function PartFinderView({
 
                           {/* Compact Inline Equip Confirmation */}
                           {isEquipping && selectedPart && (
-                            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50/80 px-4 py-3 text-xs dark:border-amber-500/40 dark:bg-amber-500/15">
-                              <div className="flex flex-wrap items-center gap-2.5 text-slate-800 dark:text-slate-100">
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[4px] border border-fd-vermilion/45 bg-fd-vermilion/10 px-4 py-3 text-xs">
+                              <div className="flex flex-wrap items-center gap-2.5 text-fd-charcoal dark:text-fd-cream">
                                 <span className="font-semibold">
                                   Install {displayName} on {match.ship.name}:
                                 </span>
@@ -1472,7 +1476,7 @@ export function PartFinderView({
                                         ),
                                       )
                                     }
-                                    className="w-14 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                    className="w-14 rounded-[3px] border border-slate-300 bg-fd-cream-card px-2 py-1 text-center font-mono font-bold text-fd-charcoal dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream"
                                   />
                                 </label>
                                 {match.installedItems.length > 0 && (
@@ -1481,7 +1485,7 @@ export function PartFinderView({
                                     <select
                                       value={equipReplacesId}
                                       onChange={(e) => setEquipReplacesId(e.target.value)}
-                                      className="rounded-lg border border-slate-300 bg-white px-2 py-1 font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                      className="rounded-[3px] border border-slate-300 bg-fd-cream-card px-2 py-1 font-medium text-fd-charcoal dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream"
                                     >
                                       {match.installedItems.map((it) => (
                                         <option key={it.item.id} value={it.item.id}>
@@ -1498,14 +1502,14 @@ export function PartFinderView({
                                 <button
                                   type="button"
                                   onClick={() => setEquippingTarget(null)}
-                                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
+                                  className="rounded-[4px] border border-slate-300 bg-fd-cream-card px-3 py-1.5 font-display text-xs font-semibold uppercase text-slate-600 hover:bg-fd-cream-subtle dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
                                 >
                                   Cancel
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => confirmEquip(match)}
-                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+                                  className="inline-flex items-center gap-1 rounded-[4px] bg-fd-olive px-3 py-1.5 font-display text-xs font-bold uppercase tracking-[0.05em] text-fd-cream hover:bg-fd-olive-soft cursor-pointer"
                                 >
                                   <Check className="h-3.5 w-3.5" />
                                   Confirm
@@ -1521,15 +1525,15 @@ export function PartFinderView({
               </section>
 
               {/* QUESTION 2B: ALL OTHER STAR CITIZEN SHIPS */}
-              <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/80 px-5 py-4 dark:border-slate-800 dark:bg-slate-800/50">
+              <section className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card shadow-xs dark:border-fd-steel dark:bg-fd-carbon">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-fd-cream-subtle/80 px-5 py-3.5 dark:border-fd-steel dark:bg-fd-charcoal/70">
                   <div className="flex items-center gap-2.5">
-                    <Ship className="h-5 w-5 text-slate-500 dark:text-slate-400" />
+                    <Ship className="h-5 w-5 text-fd-olive dark:text-fd-olive-pale" />
                     <div>
-                      <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                      <h3 className="font-display text-sm font-bold uppercase tracking-[0.06em] text-fd-charcoal dark:text-fd-cream">
                         All Other Star Citizen Ships
                       </h3>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                      <p className="text-xs text-slate-500 dark:text-fd-khaki">
                         {vehicleIndexLoading
                           ? 'Building ship hardpoint compatibility index from Star Citizen Wiki…'
                           : `${filteredOtherShips.length} other ${
@@ -1546,10 +1550,10 @@ export function PartFinderView({
                       <button
                         type="button"
                         onClick={() => setExactSizeOnly((v) => !v)}
-                        className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                        className={`rounded-[4px] px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.05em] transition cursor-pointer ${
                           exactSizeOnly
-                            ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-slate-950'
-                            : 'border border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                            ? 'bg-fd-vermilion text-fd-cream'
+                            : 'border border-slate-200 bg-fd-cream-card text-slate-600 dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream'
                         }`}
                       >
                         {exactSizeOnly ? `Exact S${compatTarget.size} Only` : 'All Fitting Slots'}
@@ -1558,13 +1562,13 @@ export function PartFinderView({
 
                     {otherShipMatches.length > 6 && (
                       <div className="relative">
-                        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fd-khaki" />
                         <input
                           type="text"
                           value={otherShipsFilter}
                           onChange={(e) => setOtherShipsFilter(e.target.value)}
                           placeholder="Filter ships…"
-                          className="w-40 sm:w-48 rounded-xl border border-slate-200 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                          className="w-40 sm:w-48 rounded-[4px] border border-slate-200 bg-fd-cream py-1.5 pl-8 pr-3 text-xs text-fd-charcoal focus:border-fd-vermilion focus:outline-none dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream"
                         />
                       </div>
                     )}
@@ -1572,36 +1576,36 @@ export function PartFinderView({
                 </div>
 
                 {vehicleIndexLoading ? (
-                  <div className="flex items-center justify-center gap-3 py-10 text-sm text-slate-500 dark:text-slate-400">
-                    <Loader2 className="h-5 w-5 animate-spin text-amber-500" />
+                  <div className="flex items-center justify-center gap-3 py-10 text-sm text-slate-500 dark:text-fd-khaki">
+                    <Loader2 className="h-5 w-5 animate-spin text-fd-vermilion" />
                     <span>Loading all Star Citizen ship hardpoints (cached for 7 days)…</span>
                   </div>
                 ) : vehicleIndexError ? (
-                  <div className="p-6 text-center text-sm text-rose-600 dark:text-rose-400">
+                  <div className="p-6 text-center text-sm text-fd-vermilion">
                     {vehicleIndexError}
                   </div>
                 ) : filteredOtherShips.length === 0 ? (
-                  <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                  <div className="p-8 text-center text-sm text-slate-500 dark:text-fd-khaki">
                     No other Star Citizen ships match this filter.
                   </div>
                 ) : (
                   <>
-                    <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                    <div className="divide-y divide-slate-200/70 dark:divide-fd-steel">
                       {visibleOtherShips.map((match) => (
                         <div
                           key={match.vehicle.uuid}
-                          className="flex flex-col gap-2 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                          className="flex flex-col gap-2 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between hover:bg-fd-cream-subtle/50 dark:hover:bg-fd-steel/50"
                         >
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-bold text-slate-900 dark:text-white">
+                              <span className="font-display text-sm font-bold uppercase tracking-[0.03em] text-fd-charcoal dark:text-fd-cream">
                                 {match.vehicle.displayName}
                               </span>
                               <span
-                                className={`rounded-md px-2 py-0.5 text-xs font-semibold ${
+                                className={`rounded-[2px] px-2 py-0.5 font-mono text-xs font-semibold tabular-nums ${
                                   match.isExactFit
-                                    ? 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                                    : 'bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300'
+                                    ? 'bg-fd-cream-subtle text-fd-charcoal dark:bg-fd-steel dark:text-fd-cream'
+                                    : 'bg-fd-olive/15 text-fd-olive dark:bg-fd-olive/35 dark:text-fd-cream'
                                 }`}
                               >
                                 {match.slotCount}×{' '}
@@ -1610,30 +1614,30 @@ export function PartFinderView({
                                   : `S${match.maxHardpointSize} slot`}
                               </span>
                               {match.comesStockWithPart && !compatTarget.isGenericSlotPreview && (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                                <span className="inline-flex items-center gap-1 rounded-[2px] bg-fd-olive/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-fd-olive dark:bg-fd-olive/35 dark:text-fd-cream">
                                   <ShieldCheck className="h-3 w-3" />
                                   Comes Stock
                                 </span>
                               )}
                             </div>
-                            <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                            <div className="mt-0.5 text-xs text-fd-khaki-dark dark:text-fd-khaki">
                               {match.vehicle.role} · {match.vehicle.manufacturer}
                             </div>
                           </div>
 
                           {match.stockItems.length > 0 && (
-                            <div className="shrink-0 text-xs text-slate-500 dark:text-slate-400 sm:text-right">
-                              <span className="text-slate-400 dark:text-slate-500">Stock: </span>
+                            <div className="shrink-0 text-xs text-slate-500 dark:text-fd-khaki sm:text-right">
+                              <span className="text-fd-khaki">Stock: </span>
                               {match.stockItems.slice(0, 2).map((st, idx) => {
                                 const lbl = formatComponentType(st.itemClass, st.grade);
                                 return (
                                   <span key={st.name}>
                                     {idx > 0 ? ', ' : ''}
-                                    <span className="font-semibold text-slate-700 dark:text-slate-200">
+                                    <span className="font-semibold text-fd-charcoal dark:text-fd-cream">
                                       {st.name}
                                     </span>
                                     {lbl ? (
-                                      <span className="text-slate-400"> ({lbl})</span>
+                                      <span className="font-mono text-fd-khaki"> ({lbl})</span>
                                     ) : null}
                                   </span>
                                 );
@@ -1645,11 +1649,11 @@ export function PartFinderView({
                     </div>
 
                     {filteredOtherShips.length > 24 && (
-                      <div className="border-t border-slate-100 bg-slate-50/60 px-5 py-3 text-center dark:border-slate-800 dark:bg-slate-800/30">
+                      <div className="border-t border-slate-200 bg-fd-cream-subtle/60 px-5 py-3 text-center dark:border-fd-steel dark:bg-fd-charcoal/50">
                         <button
                           type="button"
                           onClick={() => setShowAllOtherShips((v) => !v)}
-                          className="text-xs font-semibold text-amber-700 hover:underline dark:text-amber-400 cursor-pointer"
+                          className="font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-vermilion hover:underline cursor-pointer"
                         >
                           {showAllOtherShips
                             ? 'Show fewer ships'
@@ -1681,10 +1685,10 @@ function FilterChip({
     <button
       type="button"
       onClick={onClick}
-      className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+      className={`rounded-[3px] px-2.5 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.04em] transition cursor-pointer ${
         active
-          ? 'bg-slate-900 text-white shadow-2xs dark:bg-amber-500 dark:text-slate-950'
-          : 'border border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white'
+          ? 'bg-fd-vermilion text-fd-cream shadow-2xs'
+          : 'border border-slate-200 bg-fd-cream text-slate-600 hover:border-fd-olive hover:text-fd-charcoal dark:border-fd-steel dark:bg-fd-steel dark:text-fd-khaki dark:hover:border-fd-khaki/50 dark:hover:text-fd-cream'
       }`}
     >
       {children}

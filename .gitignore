@@ -27,3 +27,5 @@ firebase/*.local.rules
 *.njsproj
 *.sln
 *.sw?
+.firebase/
+*.traineddata

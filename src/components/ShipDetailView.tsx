@@ -224,9 +224,9 @@ export function ShipDetailView({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           onClick={onBack}
-          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-base font-medium text-slate-700 shadow-xs transition hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+          className="inline-flex items-center gap-2 rounded-[4px] border border-slate-200 bg-fd-cream-card px-4 py-2 font-display text-xs font-semibold uppercase tracking-[0.06em] text-fd-charcoal transition hover:border-fd-olive hover:bg-fd-cream-subtle dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream dark:hover:border-fd-khaki/50 dark:hover:bg-fd-steel cursor-pointer"
         >
-          <ArrowLeft className="h-5 w-5" />
+          <ArrowLeft className="h-4 w-4" />
           Back to Fleet
         </button>
 
@@ -234,42 +234,42 @@ export function ShipDetailView({
           <button
             onClick={handleSync}
             disabled={syncing}
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 shadow-xs transition hover:bg-slate-50 disabled:opacity-60 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-[4px] border border-fd-olive/60 bg-fd-olive/12 px-4 py-2 font-display text-xs font-semibold uppercase tracking-[0.06em] text-fd-olive transition hover:bg-fd-olive hover:text-fd-cream disabled:opacity-60 dark:border-fd-olive-light/50 dark:bg-fd-olive/30 dark:text-fd-cream dark:hover:bg-fd-olive cursor-pointer"
           >
-            <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
             {syncing ? 'Syncing Wiki...' : 'Sync Wiki Stock'}
           </button>
 
           <button
             onClick={() => onRescanScreenshot(ship)}
-            className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-amber-600 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-[4px] bg-fd-vermilion px-4 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream shadow-xs transition hover:bg-fd-vermilion-hover cursor-pointer"
           >
-            <Camera className="h-4 w-4" />
+            <Camera className="h-3.5 w-3.5" />
             Update via Screenshot
           </button>
 
           {!confirmDelete ? (
             <button
               onClick={() => setConfirmDelete(true)}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-rose-600 transition hover:border-rose-200 hover:bg-rose-50 dark:border-slate-800 dark:bg-slate-900 dark:text-rose-400 dark:hover:border-rose-500/40 dark:hover:bg-rose-500/10 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-[4px] border border-slate-200 bg-fd-cream-card px-3 py-2 text-sm font-medium text-fd-vermilion transition hover:border-fd-vermilion/50 hover:bg-fd-vermilion/10 dark:border-fd-steel dark:bg-fd-carbon cursor-pointer"
               title="Remove ship from hangar"
             >
               <Trash2 className="h-4 w-4" />
             </button>
           ) : (
-            <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 dark:border-rose-500/40 dark:bg-rose-500/15">
-              <span className="text-sm font-medium text-rose-800 dark:text-rose-200">
+            <div className="flex items-center gap-2 rounded-[4px] border border-fd-vermilion/50 bg-fd-vermilion/12 px-3 py-1.5">
+              <span className="font-display text-xs font-bold uppercase tracking-[0.04em] text-fd-vermilion dark:text-fd-cream">
                 Delete ship?
               </span>
               <button
                 onClick={() => onDeleteShip(ship.id)}
-                className="rounded-lg bg-rose-600 px-3 py-1 text-sm font-semibold text-white hover:bg-rose-700 cursor-pointer"
+                className="rounded-[3px] bg-fd-vermilion px-3 py-1 font-display text-xs font-bold uppercase text-fd-cream hover:bg-fd-vermilion-hover cursor-pointer"
               >
                 Yes
               </button>
               <button
                 onClick={() => setConfirmDelete(false)}
-                className="rounded-lg bg-white px-2.5 py-1 text-sm font-medium text-slate-600 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                className="rounded-[3px] bg-fd-cream-card px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-fd-cream-subtle dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
               >
                 Cancel
               </button>
@@ -279,23 +279,23 @@ export function ShipDetailView({
       </div>
 
       {syncError && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-200">
+        <div className="rounded-[4px] border border-fd-vermilion/50 border-l-4 border-l-fd-vermilion bg-fd-vermilion/10 px-4 py-3 text-sm text-fd-vermilion dark:text-fd-cream">
           {syncError}
         </div>
       )}
 
       {/* Not Updated Callout for ASOP-imported ships awaiting an insurance screenshot */}
       {isNotUpdated && (
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-amber-200 bg-amber-50/90 px-5 py-4 dark:border-amber-500/30 dark:bg-amber-500/10">
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-[4px] border border-fd-pending/40 border-l-4 border-l-fd-pending bg-fd-pending/10 px-5 py-4">
           <div className="flex items-start gap-3">
-            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-[4px] bg-fd-pending/20 text-fd-pending">
               <AlertCircle className="h-5 w-5" />
             </div>
             <div>
-              <div className="text-sm font-bold text-amber-950 dark:text-amber-200">
+              <div className="font-display text-sm font-bold uppercase tracking-[0.05em] text-fd-charcoal dark:text-fd-cream">
                 Insurance Loadout Not Updated Yet
               </div>
-              <p className="mt-0.5 text-sm text-amber-900/80 dark:text-amber-200/80">
+              <p className="mt-0.5 text-sm text-slate-600 dark:text-fd-khaki">
                 This ship was imported from your ASOP Fleet Manager screen. Upload its insurance
                 Loadout Estimate screenshot to populate components, upgraded parts, and livery.
               </p>
@@ -303,7 +303,7 @@ export function ShipDetailView({
           </div>
           <button
             onClick={() => onRescanScreenshot(ship)}
-            className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-amber-600 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-[4px] bg-fd-vermilion px-4 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream shadow-xs transition hover:bg-fd-vermilion-hover cursor-pointer"
           >
             <Camera className="h-4 w-4" />
             Upload Insurance Screenshot
@@ -313,41 +313,47 @@ export function ShipDetailView({
 
       {/* Active Planned Upgrades Banner for this Ship */}
       {shipActivePlans.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50/80 px-5 py-3.5 dark:border-sky-500/30 dark:bg-sky-500/10">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] border border-fd-olive/45 border-l-4 border-l-fd-olive bg-fd-olive/10 px-5 py-3.5 dark:border-fd-olive-light/45 dark:bg-fd-olive/20">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300">
+            <div className="flex h-9 w-9 items-center justify-center rounded-[4px] bg-fd-olive/20 text-fd-olive dark:text-fd-olive-pale">
               <ShoppingCart className="h-4 w-4" />
             </div>
             <div className="text-sm">
-              <span className="font-bold text-slate-900 dark:text-white">
-                {shipActivePlans.length} planned{' '}
+              <span className="font-display font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
+                <span className="font-mono tabular-nums">{shipActivePlans.length}</span> planned{' '}
                 {shipActivePlans.length === 1 ? 'upgrade' : 'upgrades'}
               </span>{' '}
-              <span className="text-slate-600 dark:text-slate-300">
-                in your shopping list (
-                {shipActivePlans
-                  .reduce((sum, p) => sum + (p.unitPrice || 0) * p.quantity, 0)
-                  .toLocaleString()}{' '}
+              <span className="text-slate-600 dark:text-fd-cream/80">
+                in your manifest (
+                <span className="font-mono font-semibold tabular-nums">
+                  {shipActivePlans
+                    .reduce((sum, p) => sum + (p.unitPrice || 0) * p.quantity, 0)
+                    .toLocaleString()}
+                </span>{' '}
                 aUEC) — re-insure via screenshot after buying to auto-update!
               </span>
             </div>
           </div>
           <button
             onClick={onOpenShoppingList}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-800 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-[4px] bg-fd-olive px-3.5 py-2 font-display text-xs font-bold uppercase tracking-[0.05em] text-fd-cream transition hover:bg-fd-olive-soft cursor-pointer"
           >
-            View Shopping List
+            View Manifest
             <ArrowUpRight className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
 
       {/* Ship Header Card */}
-      <section className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs sm:p-8 dark:border-slate-800 dark:bg-slate-900">
+      <section className="relative overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card p-6 shadow-xs sm:p-7 dark:border-fd-steel dark:bg-fd-carbon">
+        <div className="absolute inset-x-0 top-0 flex h-[3px]">
+          <div className="w-32 bg-fd-vermilion" />
+          <div className="w-20 bg-fd-olive" />
+        </div>
         <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
           <div>
             <div className="flex flex-wrap items-center gap-3">
-              <h1 className="text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+              <h1 className="font-display text-3xl font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
                 {ship.name}
               </h1>
               {!editingNickname ? (
@@ -357,11 +363,11 @@ export function ShipDetailView({
                       setNicknameDraft(ship.nickname || '');
                       setEditingNickname(true);
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-1 text-sm font-medium text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-[4px] border border-slate-200 bg-fd-cream-subtle px-3 py-1 text-sm font-medium text-fd-charcoal hover:border-fd-olive dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
                     title="Edit ship label"
                   >
                     “{ship.nickname}”
-                    <Pencil className="h-3.5 w-3.5 text-slate-400" />
+                    <Pencil className="h-3.5 w-3.5 text-fd-khaki" />
                   </button>
                 ) : (
                   <button
@@ -369,9 +375,9 @@ export function ShipDetailView({
                       setNicknameDraft('');
                       setEditingNickname(true);
                     }}
-                    className="rounded-xl border border-dashed border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-500 hover:border-slate-400 hover:text-slate-700 dark:border-slate-700 dark:text-slate-400 dark:hover:border-slate-500 dark:hover:text-slate-200 cursor-pointer"
+                    className="rounded-[4px] border border-dashed border-slate-300 px-2.5 py-1 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-khaki-dark hover:border-fd-olive hover:text-fd-charcoal dark:border-fd-steel dark:text-fd-khaki dark:hover:border-fd-khaki dark:hover:text-fd-cream cursor-pointer"
                   >
-                    + Add label
+                    + Add Label
                   </button>
                 )
               ) : (
@@ -385,63 +391,67 @@ export function ShipDetailView({
                       if (e.key === 'Escape') setEditingNickname(false);
                     }}
                     placeholder="e.g. Quantanium Build"
-                    className="rounded-xl border border-slate-300 bg-white px-3 py-1 text-sm text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    className="rounded-[4px] border border-slate-300 bg-fd-cream px-3 py-1 text-sm text-fd-charcoal focus:border-fd-vermilion focus:outline-none dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream"
                     autoFocus
                   />
                   <button
                     onClick={saveNickname}
-                    className="rounded-xl bg-slate-900 px-3 py-1 text-sm font-medium text-white dark:bg-amber-500 dark:text-slate-950 cursor-pointer"
+                    className="rounded-[4px] bg-fd-vermilion px-3 py-1 font-display text-xs font-bold uppercase tracking-[0.05em] text-fd-cream cursor-pointer"
                   >
                     Save
                   </button>
                   <button
                     onClick={() => setEditingNickname(false)}
-                    className="rounded-xl border border-slate-200 px-2.5 py-1 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-300 cursor-pointer"
+                    className="rounded-[4px] border border-slate-200 px-2.5 py-1 text-xs text-slate-600 dark:border-fd-steel dark:text-fd-khaki cursor-pointer"
                   >
                     Cancel
                   </button>
                 </div>
               )}
               {isNotUpdated ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3.5 py-1 text-sm font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                  <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-fd-pending/40 bg-fd-pending/12 px-3 py-1 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-pending">
+                  <AlertCircle className="h-3.5 w-3.5" />
                   Not Updated
                 </span>
               ) : totalUpgrades > 0 ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3.5 py-1 text-sm font-semibold text-amber-900 dark:bg-amber-500/15 dark:text-amber-300">
-                  <Sparkles className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-fd-vermilion/45 bg-fd-vermilion/15 px-3 py-1 font-mono text-xs font-bold uppercase tabular-nums text-fd-vermilion dark:text-fd-cream">
+                  <Sparkles className="h-3.5 w-3.5 text-fd-vermilion" />
                   {totalUpgrades} Upgraded
                 </span>
               ) : stockProfile ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3.5 py-1 text-sm font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
-                  <CheckCircle2 className="h-4 w-4" />
+                <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-fd-olive/45 bg-fd-olive/15 px-3 py-1 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-olive dark:bg-fd-olive/35 dark:text-fd-cream">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
                   All Stock
                 </span>
               ) : null}
               {ship.rsiPledge?.inHangar && (
                 <span
-                  className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-sm font-semibold text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-300"
+                  className={`inline-flex items-center gap-1.5 rounded-[2px] border px-3 py-1 font-mono text-xs font-semibold uppercase ${
+                    /lifetime|lti/i.test(ship.rsiPledge.insurance || '')
+                      ? 'border-fd-vermilion/50 bg-fd-vermilion/15 text-fd-vermilion dark:bg-fd-vermilion/25 dark:text-fd-cream'
+                      : 'border-fd-olive/50 bg-fd-olive/15 text-fd-olive dark:bg-fd-olive/35 dark:text-fd-cream'
+                  }`}
                   title={`Pledge: ${ship.rsiPledge.pledgeName}`}
                 >
-                  <Award className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-                  RSI Hangar Pledge
+                  <Award className="h-3.5 w-3.5" />
+                  RSI Pledge
                   {ship.rsiPledge.insurance ? ` · ${ship.rsiPledge.insurance}` : ''}
                 </span>
               )}
             </div>
-            <p className="mt-1.5 text-base text-slate-500 dark:text-slate-400">
+            <p className="mt-1.5 text-sm text-fd-khaki-dark dark:text-fd-khaki">
               {ship.role} · {ship.manufacturer}
             </p>
             {ship.rsiPledge?.inHangar && (
-              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-slate-500 dark:text-fd-khaki">
                 <span>
                   Pledge:{' '}
-                  <strong className="font-semibold text-slate-700 dark:text-slate-200">
+                  <strong className="font-semibold text-fd-charcoal dark:text-fd-cream">
                     {ship.rsiPledge.pledgeName}
                   </strong>
                 </span>
                 {ship.rsiPledge.pledgeDate && <span>· {ship.rsiPledge.pledgeDate}</span>}
-                {ship.rsiPledge.meltValue && <span>· Value: {ship.rsiPledge.meltValue}</span>}
+                {ship.rsiPledge.meltValue && <span>· Melt: {ship.rsiPledge.meltValue}</span>}
                 <button
                   type="button"
                   onClick={() => {
@@ -449,16 +459,16 @@ export function ShipDetailView({
                     delete copy.rsiPledge;
                     onUpdateShip(copy);
                   }}
-                  className="font-medium text-slate-400 hover:text-rose-600 hover:underline dark:hover:text-rose-400 cursor-pointer"
+                  className="font-sans font-medium text-fd-khaki hover:text-fd-vermilion hover:underline cursor-pointer"
                 >
                   Unlink pledge
                 </button>
               </div>
             )}
             {stockProfile?.attachedVehicles && stockProfile.attachedVehicles.length > 0 && (
-              <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+              <p className="mt-2 text-xs text-slate-500 dark:text-fd-khaki">
                 Includes stock comparison for attached sub-vessel:{' '}
-                <span className="font-medium text-slate-700 dark:text-slate-200">
+                <span className="font-semibold text-fd-charcoal dark:text-fd-cream">
                   {stockProfile.attachedVehicles.join(', ')}
                 </span>
               </p>
@@ -466,46 +476,44 @@ export function ShipDetailView({
           </div>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="rounded-xl bg-slate-50 px-4 py-3 dark:bg-slate-800/70">
-              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            <div className="rounded-[4px] border border-slate-200/80 bg-fd-cream px-4 py-3 dark:border-fd-steel dark:bg-fd-charcoal/70">
+              <div className="font-display text-[11px] font-semibold uppercase tracking-[0.06em] text-fd-khaki-dark dark:text-fd-khaki">
                 Replacement Fee
               </div>
-              <div className="mt-0.5 text-lg font-bold text-slate-900 dark:text-white">
+              <div className="mt-1 font-mono text-base font-bold tabular-nums text-fd-charcoal dark:text-fd-cream">
                 {ship.replacementFee != null ? `${ship.replacementFee.toLocaleString()} aUEC` : '—'}
               </div>
             </div>
-            <div className="rounded-xl bg-slate-50 px-4 py-3 dark:bg-slate-800/70">
-              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            <div className="rounded-[4px] border border-slate-200/80 bg-fd-cream px-4 py-3 dark:border-fd-steel dark:bg-fd-charcoal/70">
+              <div className="font-display text-[11px] font-semibold uppercase tracking-[0.06em] text-fd-khaki-dark dark:text-fd-khaki">
                 Insured Items
               </div>
-              <div className="mt-0.5 text-lg font-bold text-slate-900 dark:text-white">
+              <div className="mt-1 font-mono text-base font-bold tabular-nums text-fd-charcoal dark:text-fd-cream">
                 {ship.totalItems ?? ship.items.reduce((acc, it) => acc + it.quantity, 0)}
               </div>
             </div>
             <div
-              className={`rounded-xl px-4 py-3 ${
+              className={`rounded-[4px] border px-4 py-3 ${
                 summary.liveries.length > 0
-                  ? 'bg-violet-50 border border-violet-200/70 dark:bg-violet-500/15 dark:border-violet-500/30'
-                  : 'bg-slate-50 dark:bg-slate-800/70'
+                  ? 'border-fd-olive/50 bg-fd-olive/12 dark:border-fd-olive-light/50 dark:bg-fd-olive/25'
+                  : 'border-slate-200/80 bg-fd-cream dark:border-fd-steel dark:bg-fd-charcoal/70'
               }`}
             >
-              <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+              <div className="flex items-center gap-1.5 font-display text-[11px] font-semibold uppercase tracking-[0.06em] text-fd-khaki-dark dark:text-fd-khaki">
                 <Palette
                   className={`h-3.5 w-3.5 ${
-                    summary.liveries.length > 0
-                      ? 'text-violet-600 dark:text-violet-400'
-                      : 'text-slate-400 dark:text-slate-500'
+                    summary.liveries.length > 0 ? 'text-fd-olive dark:text-fd-olive-pale' : 'text-fd-khaki'
                   }`}
                 />
                 Livery / Paint
               </div>
               {summary.liveries.length > 0 ? (
-                <div className="mt-0.5 text-sm font-bold text-violet-900 dark:text-violet-200">
+                <div className="mt-1 text-sm font-bold text-fd-olive dark:text-fd-cream">
                   {summary.liveries.map((l) => l.name).join(', ')}
                 </div>
               ) : (
-                <div className="mt-0.5 flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-slate-600 dark:text-slate-300">
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-slate-600 dark:text-fd-cream/80">
                     Stock Paint
                   </span>
                   <button
@@ -515,18 +523,18 @@ export function ShipDetailView({
                       setNewQty(1);
                       setAddingItem(true);
                     }}
-                    className="text-xs font-semibold text-violet-700 hover:underline dark:text-violet-400 cursor-pointer"
+                    className="font-display text-xs font-bold uppercase text-fd-vermilion hover:underline cursor-pointer"
                   >
                     + Add
                   </button>
                 </div>
               )}
             </div>
-            <div className="rounded-xl bg-slate-50 px-4 py-3 dark:bg-slate-800/70">
-              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                Wiki Stock Baseline
+            <div className="rounded-[4px] border border-slate-200/80 bg-fd-cream px-4 py-3 dark:border-fd-steel dark:bg-fd-charcoal/70">
+              <div className="font-display text-[11px] font-semibold uppercase tracking-[0.06em] text-fd-khaki-dark dark:text-fd-khaki">
+                Wiki Baseline
               </div>
-              <div className="mt-0.5 text-sm font-semibold text-slate-800 dark:text-slate-200">
+              <div className="mt-1 text-sm font-semibold text-fd-charcoal dark:text-fd-cream">
                 {stockProfile ? `${stockProfile.name}` : 'Not synced'}
               </div>
             </div>
@@ -534,16 +542,16 @@ export function ShipDetailView({
         </div>
 
         {/* Notes & Screenshot Strip */}
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-5 dark:border-slate-800">
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-4 dark:border-fd-steel">
           {!editingNotes ? (
-            <div className="flex items-center gap-3 text-sm text-slate-600 dark:text-slate-400">
+            <div className="flex items-center gap-3 text-sm text-slate-600 dark:text-fd-khaki">
               <span>{ship.notes || 'No notes added for this ship yet.'}</span>
               <button
                 onClick={() => {
                   setNotesDraft(ship.notes || '');
                   setEditingNotes(true);
                 }}
-                className="font-medium text-amber-700 hover:underline dark:text-amber-400 cursor-pointer"
+                className="font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-vermilion hover:underline cursor-pointer"
               >
                 {ship.notes ? 'Edit note' : 'Add note'}
               </button>
@@ -555,18 +563,18 @@ export function ShipDetailView({
                 value={notesDraft}
                 onChange={(e) => setNotesDraft(e.target.value)}
                 placeholder="e.g. Quantanium mining build — keep Helix I + Rieger-C3"
-                className="flex-1 rounded-xl border border-slate-300 bg-white px-4 py-2 text-base text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                className="flex-1 rounded-[4px] border border-slate-300 bg-fd-cream px-3.5 py-2 text-sm text-fd-charcoal focus:border-fd-vermilion focus:outline-none dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream"
                 autoFocus
               />
               <button
                 onClick={saveNotes}
-                className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-medium text-white dark:bg-amber-500 dark:text-slate-950 cursor-pointer"
+                className="rounded-[4px] bg-fd-vermilion px-4 py-2 font-display text-xs font-bold uppercase tracking-[0.05em] text-fd-cream cursor-pointer"
               >
                 Save
               </button>
               <button
                 onClick={() => setEditingNotes(false)}
-                className="rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-600 dark:border-slate-700 dark:text-slate-300 cursor-pointer"
+                className="rounded-[4px] border border-slate-200 px-3 py-2 text-xs text-slate-600 dark:border-fd-steel dark:text-fd-khaki cursor-pointer"
               >
                 Cancel
               </button>
@@ -576,20 +584,20 @@ export function ShipDetailView({
           {(ship.screenshotUrl || ship.screenshotDataUrl) && (
             <button
               onClick={() => setShowScreenshot((v) => !v)}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-[4px] border border-slate-200 bg-fd-cream px-3.5 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-charcoal hover:border-fd-olive dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
             >
-              <ImageIcon className="h-4 w-4" />
+              <ImageIcon className="h-3.5 w-3.5" />
               {showScreenshot ? 'Hide Screenshot' : 'View Saved Screenshot'}
             </button>
           )}
         </div>
 
         {showScreenshot && (ship.screenshotUrl || ship.screenshotDataUrl) && (
-          <div className="mt-5 overflow-hidden rounded-xl border border-slate-200 bg-slate-950 p-3 dark:border-slate-800">
+          <div className="mt-5 overflow-hidden rounded-[4px] border border-slate-200 bg-fd-charcoal p-3 dark:border-fd-steel">
             <img
               src={ship.screenshotUrl || ship.screenshotDataUrl}
               alt={`${ship.name} Loadout Estimate`}
-              className="mx-auto max-h-[420px] rounded-lg object-contain"
+              className="mx-auto max-h-[420px] rounded-[2px] object-contain"
             />
           </div>
         )}
@@ -597,39 +605,43 @@ export function ShipDetailView({
 
       {/* Component Tabs + Add Button */}
       <section className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <TabButton active={activeTab === 'all'} onClick={() => setActiveTab('all')}>
-            All Components ({summary.diffs.filter((d) => showSystemItems || d.status !== 'system').length})
+            All Components{' '}
+            <span className="ml-1 font-mono tabular-nums opacity-80">
+              {summary.diffs.filter((d) => showSystemItems || d.status !== 'system').length}
+            </span>
           </TabButton>
           <TabButton active={activeTab === 'upgrades'} onClick={() => setActiveTab('upgrades')}>
-            Upgrades Only ({totalUpgrades})
+            Upgrades Only <span className="ml-1 font-mono tabular-nums opacity-80">{totalUpgrades}</span>
           </TabButton>
           <TabButton active={activeTab === 'stock'} onClick={() => setActiveTab('stock')}>
-            Stock ({summary.stockCount})
+            Stock <span className="ml-1 font-mono tabular-nums opacity-80">{summary.stockCount}</span>
           </TabButton>
           {summary.missingStock.length > 0 && (
             <TabButton active={activeTab === 'replaced'} onClick={() => setActiveTab('replaced')}>
-              Swapped-Out Stock ({summary.missingStock.length})
+              Swapped-Out Stock{' '}
+              <span className="ml-1 font-mono tabular-nums opacity-80">{summary.missingStock.length}</span>
             </TabButton>
           )}
         </div>
 
         <div className="flex items-center gap-3">
           {summary.systemCount > 0 && activeTab !== 'replaced' && (
-            <label className="inline-flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400 cursor-pointer select-none">
+            <label className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-fd-khaki cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={showSystemItems}
                 onChange={(e) => setShowSystemItems(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-amber-600 focus:ring-amber-500 dark:border-slate-700 dark:bg-slate-800"
+                className="h-4 w-4 rounded-[2px] border-slate-300 accent-fd-vermilion focus:ring-fd-vermilion dark:border-fd-khaki/50 dark:bg-fd-steel"
               />
-              Show fuses & system items ({summary.systemCount})
+              Show fuses &amp; system items (<span className="font-mono">{summary.systemCount}</span>)
             </label>
           )}
 
           <button
             onClick={() => setAddingItem((v) => !v)}
-            className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-medium text-white shadow-xs transition hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:font-semibold dark:hover:bg-amber-400 cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-[4px] bg-fd-vermilion px-4 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream shadow-xs transition hover:bg-fd-vermilion-hover cursor-pointer"
           >
             <Plus className="h-4 w-4" />
             Add Component
@@ -639,21 +651,21 @@ export function ShipDetailView({
 
       {/* Clean Spacious Add Component Card */}
       {addingItem && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-5 shadow-xs dark:border-amber-500/30 dark:bg-amber-500/10">
+        <div className="rounded-[4px] border border-fd-vermilion/40 bg-fd-vermilion/6 p-5 shadow-xs dark:border-fd-vermilion/35 dark:bg-fd-vermilion/10">
           <div className="mb-3 flex items-center justify-between">
-            <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+            <h3 className="font-display text-sm font-bold uppercase tracking-[0.05em] text-fd-charcoal dark:text-fd-cream">
               Add Component to Loadout
             </h3>
             <button
               onClick={() => setAddingItem(false)}
-              className="rounded-lg p-1 text-slate-500 hover:bg-white dark:text-slate-400 dark:hover:bg-slate-800 cursor-pointer"
+              className="rounded-[4px] p-1 text-fd-khaki hover:bg-fd-cream-card dark:hover:bg-fd-steel cursor-pointer"
             >
-              <X className="h-5 w-5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
             <div className="sm:col-span-5">
-              <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+              <label className="mb-1 block font-display text-[11px] font-semibold uppercase tracking-[0.05em] text-slate-600 dark:text-fd-khaki">
                 Component Name
               </label>
               <input
@@ -663,18 +675,18 @@ export function ShipDetailView({
                 onChange={(e) => setNewName(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleAddItem()}
                 placeholder="e.g. FR-76, Helix I Mining Laser"
-                className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-base text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                className="w-full rounded-[4px] border border-slate-300 bg-fd-cream-card px-3.5 py-2 text-sm text-fd-charcoal focus:border-fd-vermilion focus:outline-none dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream"
                 autoFocus
               />
             </div>
             <div className="sm:col-span-4">
-              <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+              <label className="mb-1 block font-display text-[11px] font-semibold uppercase tracking-[0.05em] text-slate-600 dark:text-fd-khaki">
                 Category
               </label>
               <select
                 value={newCategory}
                 onChange={(e) => setNewCategory(e.target.value as ComponentCategory)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-base text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                className="w-full rounded-[4px] border border-slate-300 bg-fd-cream-card px-3.5 py-2 text-sm text-fd-charcoal focus:border-fd-vermilion focus:outline-none dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream"
               >
                 {ALL_CATEGORIES.map((cat) => (
                   <option key={cat} value={cat}>
@@ -684,7 +696,7 @@ export function ShipDetailView({
               </select>
             </div>
             <div className="sm:col-span-1">
-              <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+              <label className="mb-1 block font-display text-[11px] font-semibold uppercase tracking-[0.05em] text-slate-600 dark:text-fd-khaki">
                 Qty
               </label>
               <input
@@ -693,13 +705,13 @@ export function ShipDetailView({
                 max={99}
                 value={newQty}
                 onChange={(e) => setNewQty(Math.max(1, parseInt(e.target.value, 10) || 1))}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base text-center text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                className="w-full rounded-[4px] border border-slate-300 bg-fd-cream-card px-2 py-2 text-center font-mono text-sm text-fd-charcoal focus:border-fd-vermilion focus:outline-none dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream"
               />
             </div>
             <div className="flex items-end sm:col-span-2">
               <button
                 onClick={handleAddItem}
-                className="w-full rounded-xl bg-amber-600 px-4 py-2.5 text-base font-semibold text-white transition hover:bg-amber-700 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+                className="w-full rounded-[4px] bg-fd-vermilion px-4 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream transition hover:bg-fd-vermilion-hover cursor-pointer"
               >
                 Add
               </button>
@@ -716,16 +728,16 @@ export function ShipDetailView({
 
       {/* Main Component List */}
       {activeTab === 'replaced' ? (
-        <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <div className="border-b border-slate-100 bg-slate-50/70 px-6 py-4 dark:border-slate-800 dark:bg-slate-800/50">
-            <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+        <section className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card shadow-xs dark:border-fd-steel dark:bg-fd-carbon">
+          <div className="border-b border-slate-200 bg-fd-cream-subtle/80 px-6 py-4 dark:border-fd-steel dark:bg-fd-charcoal/70">
+            <h3 className="font-display text-sm font-bold uppercase tracking-[0.05em] text-fd-charcoal dark:text-fd-cream">
               Factory Stock Parts No Longer Installed
             </h3>
-            <p className="text-sm text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-slate-500 dark:text-fd-khaki">
               These default components from the Star Citizen Wiki are not in your current insured loadout.
             </p>
           </div>
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+          <div className="divide-y divide-slate-200/70 dark:divide-fd-steel">
             {summary.missingStock.map((sc, idx) => {
               const resolvedStock = resolveComponentInfo(
                 sc.name,
@@ -743,7 +755,7 @@ export function ShipDetailView({
                 >
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-base font-semibold text-slate-800 dark:text-slate-100">
+                      <span className="font-display text-base font-semibold uppercase tracking-[0.03em] text-fd-charcoal dark:text-fd-cream">
                         {resolvedStock.normalizedName}
                       </span>
                       {stockSize != null ? (
@@ -751,12 +763,12 @@ export function ShipDetailView({
                       ) : null}
                       <ComponentTypeBadge itemClass={stockClass} grade={stockGrade} />
                     </div>
-                    <div className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
+                    <div className="mt-0.5 text-xs text-fd-khaki-dark dark:text-fd-khaki">
                       {sc.category}
                       {sc.sourceShip ? ` · ${sc.sourceShip}` : ''}
                     </div>
                   </div>
-                  <span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                  <span className="rounded-[2px] bg-fd-cream-subtle px-2.5 py-1 font-mono text-xs font-semibold tabular-nums text-slate-600 dark:bg-fd-steel dark:text-fd-khaki">
                     ×{sc.quantity} stock
                   </span>
                 </div>
@@ -765,13 +777,13 @@ export function ShipDetailView({
           </div>
         </section>
       ) : (
-        <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <section className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card shadow-xs dark:border-fd-steel dark:bg-fd-carbon">
           {visibleDiffs.length === 0 ? (
-            <div className="p-12 text-center text-base text-slate-500 dark:text-slate-400">
+            <div className="p-12 text-center text-sm text-slate-500 dark:text-fd-khaki">
               No components in this view.
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            <div className="divide-y divide-slate-200/70 dark:divide-fd-steel">
               {visibleDiffs.map((diff) => {
                 const isEditing = editingItemId === diff.item.id;
                 const installedInfo = resolveComponentInfo(
@@ -835,7 +847,7 @@ export function ShipDetailView({
                   return (
                     <div
                       key={diff.item.id}
-                      className="bg-amber-50/40 px-6 py-4 dark:bg-amber-500/10"
+                      className="bg-fd-vermilion/8 px-6 py-4"
                     >
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
                         <input
@@ -844,13 +856,13 @@ export function ShipDetailView({
                           value={editName}
                           onChange={(e) => setEditName(e.target.value)}
                           onKeyDown={(e) => e.key === 'Enter' && saveEditItem()}
-                          className="sm:col-span-5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-base text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                          className="sm:col-span-5 rounded-[4px] border border-slate-300 bg-fd-cream-card px-3 py-2 text-sm text-fd-charcoal dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream"
                           autoFocus
                         />
                         <select
                           value={editCategory}
                           onChange={(e) => setEditCategory(e.target.value as ComponentCategory)}
-                          className="sm:col-span-3 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-base text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                          className="sm:col-span-3 rounded-[4px] border border-slate-300 bg-fd-cream-card px-3 py-2 text-sm text-fd-charcoal dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream"
                         >
                           {ALL_CATEGORIES.map((cat) => (
                             <option key={cat} value={cat}>
@@ -864,19 +876,19 @@ export function ShipDetailView({
                           max={99}
                           value={editQty}
                           onChange={(e) => setEditQty(Math.max(1, parseInt(e.target.value, 10) || 1))}
-                          className="sm:col-span-1 rounded-xl border border-slate-300 bg-white px-2 py-2 text-center text-base text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                          className="sm:col-span-1 rounded-[4px] border border-slate-300 bg-fd-cream-card px-2 py-2 text-center font-mono text-sm text-fd-charcoal dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream"
                         />
                         <div className="flex items-center justify-end gap-2 sm:col-span-3">
                           <button
                             onClick={saveEditItem}
-                            className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3.5 py-2 text-sm font-medium text-white dark:bg-amber-500 dark:text-slate-950 cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-[4px] bg-fd-vermilion px-3.5 py-2 font-display text-xs font-bold uppercase tracking-[0.05em] text-fd-cream cursor-pointer"
                           >
-                            <Check className="h-4 w-4" />
+                            <Check className="h-3.5 w-3.5" />
                             Save
                           </button>
                           <button
                             onClick={() => setEditingItemId(null)}
-                            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
+                            className="rounded-[4px] border border-slate-200 bg-fd-cream-card px-3 py-2 text-xs text-slate-600 dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
                           >
                             Cancel
                           </button>
@@ -891,23 +903,23 @@ export function ShipDetailView({
                     key={diff.item.id}
                     className={`group flex flex-col gap-3 px-6 py-4 transition sm:flex-row sm:items-center sm:justify-between ${
                       diff.item.category === 'Livery'
-                        ? 'bg-violet-50/40 hover:bg-violet-50/70 dark:bg-violet-500/10 dark:hover:bg-violet-500/15'
+                        ? 'bg-fd-olive/8 hover:bg-fd-olive/12 dark:bg-fd-olive/18 dark:hover:bg-fd-olive/24'
                         : diff.status === 'upgraded' || diff.status === 'partial'
-                          ? 'bg-amber-50/35 hover:bg-amber-50/60 dark:bg-amber-500/[0.07] dark:hover:bg-amber-500/[0.12]'
+                          ? 'bg-fd-vermilion/6 hover:bg-fd-vermilion/10 dark:bg-fd-vermilion/10 dark:hover:bg-fd-vermilion/15'
                           : diff.status === 'added'
-                            ? 'bg-indigo-50/25 hover:bg-indigo-50/50 dark:bg-indigo-500/[0.08] dark:hover:bg-indigo-500/[0.14]'
-                            : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/60'
+                            ? 'bg-fd-olive/6 hover:bg-fd-olive/12 dark:bg-fd-olive/15 dark:hover:bg-fd-olive/22'
+                            : 'hover:bg-fd-cream-subtle/60 dark:hover:bg-fd-steel/55'
                     }`}
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-base font-semibold text-slate-900 dark:text-white">
+                        <span className="font-display text-base font-bold uppercase tracking-[0.03em] text-fd-charcoal dark:text-fd-cream">
                           {installedInfo.normalizedName}
                         </span>
-                        <span className="rounded-lg bg-slate-100 px-2.5 py-0.5 text-sm font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                        <span className="rounded-[2px] bg-fd-cream-subtle px-2 py-0.5 font-mono text-xs font-bold tabular-nums text-fd-charcoal dark:bg-fd-steel dark:text-fd-cream">
                           ×{diff.item.quantity}
                         </span>
-                        <span className="rounded-lg border border-slate-200/80 bg-white px-2.5 py-0.5 text-xs font-medium text-slate-500 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300">
+                        <span className="rounded-[2px] border border-slate-200 bg-fd-cream px-2 py-0.5 font-mono text-[11px] uppercase text-slate-500 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki">
                           {diff.item.category}
                         </span>
                         <ComponentSizeBadge sizeValue={installedSize} />
@@ -918,14 +930,14 @@ export function ShipDetailView({
                       </div>
 
                       {/* Helpful Stock Replacement / Source Subline */}
-                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-500 dark:text-slate-400">
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-fd-khaki">
                         {diff.item.category === 'Livery' && (
-                          <span className="font-medium text-violet-800 dark:text-violet-300">
+                          <span className="font-medium text-fd-olive dark:text-fd-olive-pale">
                             Non-stock paint applied (stock ships have no livery item)
                           </span>
                         )}
                         {replacedEntries.length > 0 && (
-                          <span className="inline-flex flex-wrap items-center gap-1.5 font-medium text-amber-800 dark:text-amber-300">
+                          <span className="inline-flex flex-wrap items-center gap-1.5 font-medium text-fd-vermilion dark:text-fd-cream/90">
                             <span>Replaces stock:</span>
                             {replacedEntries.map((rep, idx) => (
                               <span
@@ -951,16 +963,14 @@ export function ShipDetailView({
                             <span>Wiki name: {diff.matchedStockName}</span>
                           )}
                         {diff.sourceShip && (
-                          <span className="text-slate-400 dark:text-slate-500">
-                            Part of {diff.sourceShip}
-                          </span>
+                          <span className="text-fd-khaki">Part of {diff.sourceShip}</span>
                         )}
                       </div>
 
                       {/* Planned Shopping List Upgrade Pill */}
                       {plannedUpgrade && (
-                        <div className="mt-2 inline-flex flex-wrap items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-medium text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-200">
-                          <ShoppingCart className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                        <div className="mt-2 inline-flex flex-wrap items-center gap-2 rounded-[4px] border border-fd-olive/45 bg-fd-olive/12 px-3 py-1.5 text-xs font-medium text-fd-charcoal dark:border-fd-olive-light/45 dark:bg-fd-olive/25 dark:text-fd-cream">
+                          <ShoppingCart className="h-3.5 w-3.5 text-fd-olive dark:text-fd-olive-pale" />
                           <span className="inline-flex flex-wrap items-center gap-1.5">
                             <span>
                               Planned upgrade →{' '}
@@ -972,7 +982,7 @@ export function ShipDetailView({
                               grade={plannedGrade}
                               size="xs"
                             />
-                            <span>
+                            <span className="font-mono tabular-nums">
                               {plannedUpgrade.unitPrice
                                 ? `(${(plannedUpgrade.unitPrice * plannedUpgrade.quantity).toLocaleString()} aUEC)`
                                 : ''}
@@ -981,13 +991,13 @@ export function ShipDetailView({
                           </span>
                           <button
                             onClick={onOpenShoppingList}
-                            className="font-bold underline hover:text-sky-700 dark:hover:text-white cursor-pointer"
+                            className="font-display font-bold uppercase tracking-[0.04em] text-fd-vermilion underline cursor-pointer"
                           >
-                            List
+                            Manifest
                           </button>
                           <button
                             onClick={() => onRemoveShoppingPlan(plannedUpgrade.id)}
-                            className="rounded p-0.5 text-sky-600 hover:bg-sky-200/60 dark:text-sky-300 dark:hover:bg-sky-500/30 cursor-pointer"
+                            className="rounded-[2px] p-0.5 text-fd-khaki hover:bg-fd-olive/25 hover:text-fd-cream cursor-pointer"
                             title="Cancel planned upgrade"
                           >
                             <X className="h-3.5 w-3.5" />
@@ -1002,8 +1012,8 @@ export function ShipDetailView({
                       {canPlanUpgrade && (
                         <button
                           onClick={() => setUpgradeTargetItem(diff.item)}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-sky-500/40 dark:hover:bg-sky-500/15 dark:hover:text-sky-300 cursor-pointer"
-                          title="Plan an in-game upgrade and add it to your shopping list"
+                          className="inline-flex items-center gap-1.5 rounded-[4px] border border-slate-200 bg-fd-cream px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-charcoal transition hover:border-fd-vermilion hover:bg-fd-vermilion hover:text-fd-cream dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream dark:hover:border-fd-vermilion dark:hover:bg-fd-vermilion cursor-pointer"
+                          title="Plan an in-game upgrade and add it to your manifest"
                         >
                           <ShoppingCart className="h-3.5 w-3.5" />
                           {plannedUpgrade ? 'Change Plan' : 'Plan Upgrade'}
@@ -1013,14 +1023,14 @@ export function ShipDetailView({
                       <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition">
                         <button
                           onClick={() => startEditItem(diff.item)}
-                          className="rounded-lg p-2 text-slate-400 hover:bg-white hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                          className="rounded-[4px] p-2 text-fd-khaki hover:bg-fd-cream-subtle hover:text-fd-charcoal dark:hover:bg-fd-steel dark:hover:text-fd-cream cursor-pointer"
                           title="Edit item"
                         >
                           <Pencil className="h-4 w-4" />
                         </button>
                         <button
                           onClick={() => removeItem(diff.item.id)}
-                          className="rounded-lg p-2 text-slate-400 hover:bg-white hover:text-rose-600 dark:hover:bg-slate-800 dark:hover:text-rose-400 cursor-pointer"
+                          className="rounded-[4px] p-2 text-fd-khaki hover:bg-fd-vermilion/10 hover:text-fd-vermilion cursor-pointer"
                           title="Remove item"
                         >
                           <Trash2 className="h-4 w-4" />
@@ -1068,12 +1078,12 @@ function ComponentSizeBadge({
 
   const sizeClasses =
     size === 'xs'
-      ? 'rounded-md px-1.5 py-0.5 text-[11px] font-semibold leading-none'
-      : 'rounded-lg px-2 py-0.5 text-xs font-semibold';
+      ? 'rounded-[2px] px-1.5 py-0.5 text-[11px] font-semibold leading-none'
+      : 'rounded-[2px] px-2 py-0.5 text-xs font-semibold';
 
   return (
     <span
-      className={`inline-flex items-center border border-slate-200/90 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 ${sizeClasses}`}
+      className={`inline-flex items-center border border-slate-200 bg-fd-cream-subtle font-mono tabular-nums text-fd-charcoal dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream ${sizeClasses}`}
     >
       S{sizeValue}
     </span>
@@ -1095,22 +1105,22 @@ function ComponentTypeBadge({
   const normalizedClass = (itemClass || '').toLowerCase();
   const colorClasses =
     normalizedClass === 'military'
-      ? 'border-rose-200/80 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300'
+      ? 'border-fd-vermilion/45 bg-fd-vermilion/12 text-fd-vermilion dark:border-fd-vermilion/50 dark:bg-fd-vermilion/22 dark:text-fd-cream'
       : normalizedClass === 'stealth'
-        ? 'border-purple-200/80 bg-purple-50 text-purple-700 dark:border-purple-500/30 dark:bg-purple-500/15 dark:text-purple-300'
+        ? 'border-purple-400/40 bg-purple-500/12 text-purple-800 dark:text-purple-200'
         : normalizedClass === 'industrial'
-          ? 'border-orange-200/80 bg-orange-50 text-orange-800 dark:border-orange-500/30 dark:bg-orange-500/15 dark:text-orange-300'
+          ? 'border-fd-pending/45 bg-fd-pending/12 text-amber-900 dark:text-amber-200'
           : normalizedClass === 'competition'
-            ? 'border-cyan-200/80 bg-cyan-50 text-cyan-800 dark:border-cyan-500/30 dark:bg-cyan-500/15 dark:text-cyan-300'
-            : 'border-slate-200/90 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300';
+            ? 'border-sky-400/40 bg-sky-500/12 text-sky-900 dark:text-sky-200'
+            : 'border-fd-olive/40 bg-fd-olive/12 text-fd-olive dark:border-fd-olive-light/40 dark:bg-fd-olive/30 dark:text-fd-cream';
 
   const sizeClasses =
     size === 'xs'
-      ? 'rounded-md px-1.5 py-0.5 text-[11px] font-semibold leading-none'
-      : 'rounded-lg px-2.5 py-0.5 text-xs font-semibold';
+      ? 'rounded-[2px] px-1.5 py-0.5 text-[11px] font-semibold leading-none'
+      : 'rounded-[2px] px-2 py-0.5 text-xs font-semibold';
 
   return (
-    <span className={`inline-flex items-center border ${sizeClasses} ${colorClasses}`}>
+    <span className={`inline-flex items-center border font-mono ${sizeClasses} ${colorClasses}`}>
       {label}
     </span>
   );
@@ -1128,10 +1138,10 @@ function TabButton({
   return (
     <button
       onClick={onClick}
-      className={`rounded-xl px-4 py-2.5 text-sm font-medium transition cursor-pointer ${
+      className={`rounded-[4px] px-3.5 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] transition cursor-pointer ${
         active
-          ? 'bg-slate-900 text-white shadow-xs dark:bg-amber-500 dark:text-slate-950 dark:font-semibold'
-          : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 hover:text-slate-900 dark:bg-slate-900 dark:text-slate-300 dark:border-slate-800 dark:hover:bg-slate-800 dark:hover:text-white'
+          ? 'bg-fd-vermilion text-fd-cream shadow-xs'
+          : 'border border-slate-200 bg-fd-cream-card text-slate-600 hover:border-fd-olive hover:text-fd-charcoal dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki dark:hover:border-fd-khaki/50 dark:hover:text-fd-cream'
       }`}
     >
       {children}
@@ -1142,31 +1152,31 @@ function TabButton({
 function StatusBadge({ diff }: { diff: ComponentDiff }) {
   if (diff.item.category === 'Livery') {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-100 px-3.5 py-1 text-sm font-semibold text-violet-900 dark:bg-violet-500/15 dark:text-violet-300">
-        <Palette className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
-        Custom Livery
+      <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-fd-olive/45 bg-fd-olive/15 px-2.5 py-1 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-olive dark:bg-fd-olive/35 dark:text-fd-cream">
+        <Palette className="h-3.5 w-3.5" />
+        Livery
       </span>
     );
   }
   if (diff.status === 'upgraded') {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3.5 py-1 text-sm font-semibold text-amber-900 dark:bg-amber-500/15 dark:text-amber-300">
-        <Sparkles className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+      <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-fd-vermilion/45 bg-fd-vermilion/15 px-2.5 py-1 font-display text-xs font-bold uppercase tracking-[0.05em] text-fd-vermilion dark:bg-fd-vermilion/25 dark:text-fd-cream">
+        <Sparkles className="h-3.5 w-3.5 text-fd-vermilion" />
         Upgraded
       </span>
     );
   }
   if (diff.status === 'partial') {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3.5 py-1 text-sm font-semibold text-amber-900 dark:bg-amber-500/15 dark:text-amber-300">
-        <Sparkles className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+      <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-fd-vermilion/45 bg-fd-vermilion/15 px-2.5 py-1 font-mono text-xs font-bold tabular-nums text-fd-vermilion dark:bg-fd-vermilion/25 dark:text-fd-cream">
+        <Sparkles className="h-3.5 w-3.5 text-fd-vermilion" />
         {diff.stockQty} Stock · {diff.upgradedQty} Upgraded
       </span>
     );
   }
   if (diff.status === 'added') {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-100 px-3.5 py-1 text-sm font-semibold text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-300">
+      <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-fd-olive/45 bg-fd-olive/15 px-2.5 py-1 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-olive dark:bg-fd-olive/35 dark:text-fd-cream">
         <Plus className="h-3.5 w-3.5" />
         Added
       </span>
@@ -1174,14 +1184,14 @@ function StatusBadge({ diff }: { diff: ComponentDiff }) {
   }
   if (diff.status === 'system') {
     return (
-      <span className="inline-flex items-center rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+      <span className="inline-flex items-center rounded-[2px] bg-fd-cream-subtle px-2.5 py-1 font-mono text-xs uppercase text-fd-khaki dark:bg-fd-steel">
         System
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3.5 py-1 text-sm font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-      <CheckCircle2 className="h-3.5 w-3.5 text-slate-400 dark:text-slate-500" />
+    <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-slate-200 bg-fd-cream-subtle px-2.5 py-1 font-display text-xs font-semibold uppercase tracking-[0.05em] text-slate-600 dark:border-fd-steel dark:bg-fd-steel dark:text-fd-khaki">
+      <CheckCircle2 className="h-3.5 w-3.5 text-fd-olive dark:text-fd-olive-pale" />
       Stock
     </span>
   );
