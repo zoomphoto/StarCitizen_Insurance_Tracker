@@ -65,10 +65,21 @@ export interface PartDetail {
 }
 
 export interface VehicleStockSlotItem {
+  uuid?: string;
   name: string;
   size?: number;
   grade?: string;
   itemClass?: string;
+}
+
+export interface VehicleStockEntry {
+  uuid?: string;
+  name: string;
+  category: ComponentCategory;
+  size?: number;
+  quantity: number;
+  /** True when every stock mount for this part on the ship is non-editable/bespoke. */
+  locked?: boolean;
 }
 
 export interface VehiclePortSlot {
@@ -89,6 +100,8 @@ export interface VehicleCompatibilityEntry {
   manufacturerCode: string;
   role: string;
   slots: VehiclePortSlot[];
+  /** All stock components equipped on this ship (including locked/bespoke ports). */
+  stockComponents?: VehicleStockEntry[];
 }
 
 export type ComponentCatalogByCategory = Partial<Record<ComponentCategory, ComponentSpec[]>>;

@@ -11,6 +11,7 @@ import type {
   TrackedShip,
   VehicleCompatibilityEntry,
   VehiclePortSlot,
+  VehicleStockEntry,
   VehicleStockSlotItem,
 } from '../types';
 import { formatComponentType, resolveComponentInfo } from './componentCatalog';
@@ -23,7 +24,8 @@ import {
 } from './wikiApi';
 
 const API_BASE = 'https://api.star-citizen.wiki/api';
-const VEHICLE_COMPAT_STORAGE_KEY = 'hangar_ledger_vehicle_compat_v1';
+const LEGACY_VEHICLE_COMPAT_STORAGE_KEY = 'hangar_ledger_vehicle_compat_v1';
+const VEHICLE_COMPAT_STORAGE_KEY = 'hangar_ledger_vehicle_compat_v2';
 const VEHICLE_COMPAT_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 const MANUFACTURER_DISPLAY_PREFIX: Record<string, string> = {
@@ -451,6 +453,7 @@ interface RawCompatPort {
   sizes?: { min?: number | null; max?: number | null } | null;
   installed_size?: number | null;
   equipped_item?: {
+    uuid?: string;
     name?: string;
     type?: string;
     sub_type?: string;
@@ -475,10 +478,15 @@ interface RawCompatVehicle {
 
 const SKIP_PORT_CATEGORIES = new Set<ComponentCategory>(['Livery', 'Docking Collar', 'Vehicle', 'Misc']);
 
-function extractEditableSlotsFromPorts(
-  ports: RawCompatPort[] | null | undefined,
-): VehiclePortSlot[] {
+function extractVehiclePortData(ports: RawCompatPort[] | null | undefined): {
+  slots: VehiclePortSlot[];
+  stockComponents: VehicleStockEntry[];
+} {
   const slotMap = new Map<string, VehiclePortSlot>();
+  const stockMap = new Map<
+    string,
+    { entry: VehicleStockEntry; hasEditable: boolean }
+  >();
 
   function walk(list: RawCompatPort[] | null | undefined) {
     if (!Array.isArray(list)) return;
@@ -490,9 +498,47 @@ function extractEditableSlotsFromPorts(
       const rawType = port.type || item?.type || '';
       const subType = port.sub_type || port.subtype || item?.sub_type || item?.subtype || '';
       const category = rawType ? mapRawTypeToCategory(rawType, subType) : null;
+      const isEditable = port.editable !== false;
+
+      // Record ALL equipped stock components (including non-editable / bespoke mounts)
+      const itemName = item?.name?.trim();
+      const itemCategory = item?.type
+        ? mapRawTypeToCategory(item.type, item.sub_type || item.subtype || '')
+        : category;
+      if (
+        itemName &&
+        !itemName.includes('PLACEHOLDER') &&
+        itemCategory &&
+        !SKIP_PORT_CATEGORIES.has(itemCategory)
+      ) {
+        const itemSize =
+          typeof item?.size === 'number' && item.size >= 0
+            ? item.size
+            : typeof port.installed_size === 'number' && port.installed_size >= 0
+              ? port.installed_size
+              : undefined;
+        const itemUuid = typeof item?.uuid === 'string' && item.uuid.trim() ? item.uuid.trim() : undefined;
+        const stockKey = `${itemCategory}::${itemUuid || itemName.toLowerCase()}::${itemSize ?? ''}`;
+        const existingStock = stockMap.get(stockKey);
+        if (existingStock) {
+          existingStock.entry.quantity += 1;
+          if (isEditable) existingStock.hasEditable = true;
+        } else {
+          stockMap.set(stockKey, {
+            entry: {
+              uuid: itemUuid,
+              name: itemName,
+              category: itemCategory,
+              size: itemSize,
+              quantity: 1,
+            },
+            hasEditable: isEditable,
+          });
+        }
+      }
 
       // Only record editable component ports (always still recurse into child ports like mining arms/turrets)
-      if (category && !SKIP_PORT_CATEGORIES.has(category) && port.editable !== false) {
+      if (category && !SKIP_PORT_CATEGORIES.has(category) && isEditable) {
         const rawMin = port.sizes?.min;
         const rawMax = port.sizes?.max;
         const fallbackSize =
@@ -525,7 +571,6 @@ function extractEditableSlotsFromPorts(
           }
           slot.count += 1;
 
-          const itemName = item?.name?.trim();
           if (itemName && !itemName.includes('PLACEHOLDER')) {
             const itemClass =
               typeof item?.class === 'string' && item.class.trim() ? item.class.trim() : undefined;
@@ -533,11 +578,14 @@ function extractEditableSlotsFromPorts(
               itemClass && typeof item?.grade === 'string' && /^[A-D]$/i.test(item.grade.trim())
                 ? item.grade.trim().toUpperCase()
                 : undefined;
+            const itemUuid =
+              typeof item?.uuid === 'string' && item.uuid.trim() ? item.uuid.trim() : undefined;
             const alreadyInList = slot.stockItems.some(
               (s) => s.name.toLowerCase() === itemName.toLowerCase(),
             );
             if (!alreadyInList) {
               slot.stockItems.push({
+                uuid: itemUuid,
                 name: itemName,
                 size: typeof item?.size === 'number' && item.size >= 0 ? item.size : undefined,
                 grade,
@@ -554,7 +602,13 @@ function extractEditableSlotsFromPorts(
   }
 
   walk(ports);
-  return Array.from(slotMap.values());
+  const stockComponents: VehicleStockEntry[] = Array.from(stockMap.values()).map(
+    ({ entry, hasEditable }) => (hasEditable ? entry : { ...entry, locked: true }),
+  );
+  return {
+    slots: Array.from(slotMap.values()),
+    stockComponents,
+  };
 }
 
 let memoryVehicleCompat: VehicleCompatibilityEntry[] | null = null;
@@ -627,13 +681,17 @@ export async function fetchVehicleCompatibilityIndex(
         const displayName = formatDisplayName(v.name, mfrCode);
         const className = v.class_name || v.name;
         const key = normalizeShipMatchKey(displayName);
-        const slots = extractEditableSlotsFromPorts(v.ports);
+        const { slots, stockComponents } = extractVehiclePortData(v.ports);
 
         const existing = byDisplay.get(key);
+        const hasData = slots.length > 0 || stockComponents.length > 0;
+        const existingHasData =
+          existing != null &&
+          (existing.slots.length > 0 || (existing.stockComponents?.length ?? 0) > 0);
         if (
           !existing ||
-          (existing.slots.length === 0 && slots.length > 0) ||
-          (slots.length > 0 && className.length < existing.className.length)
+          (!existingHasData && hasData) ||
+          (hasData && className.length < existing.className.length)
         ) {
           byDisplay.set(key, {
             uuid: v.uuid,
@@ -644,6 +702,7 @@ export async function fetchVehicleCompatibilityIndex(
             manufacturerCode: mfrCode,
             role: v.role || v.career || 'Spaceship',
             slots,
+            stockComponents,
           });
         }
       }
@@ -654,6 +713,7 @@ export async function fetchVehicleCompatibilityIndex(
       memoryVehicleCompat = list;
 
       try {
+        localStorage.removeItem(LEGACY_VEHICLE_COMPAT_STORAGE_KEY);
         localStorage.setItem(
           VEHICLE_COMPAT_STORAGE_KEY,
           JSON.stringify({ fetchedAt: Date.now(), vehicles: list }),
@@ -696,7 +756,15 @@ export interface FleetCompatibilityMatch {
   installedItems: InstalledSlotItemInfo[];
   stockItems: VehicleStockSlotItem[];
   alreadyInstalledQty: number;
+  comesStockWithPart: boolean;
   isLoadoutNotUpdated: boolean;
+}
+
+export interface StockShipMatch {
+  vehicle: VehicleCompatibilityEntry;
+  quantity: number;
+  locked: boolean;
+  ownedShip?: TrackedShip;
 }
 
 export interface OtherShipCompatibilityMatch {
@@ -763,8 +831,100 @@ function slotFitsPart(slot: VehiclePortSlot, category: ComponentCategory, size?:
   return slot.minSize <= size && size <= slot.maxSize;
 }
 
+function normalizeExactPartName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[“”"'’`]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function stockEntryMatchesPart(
+  entry: { uuid?: string; name: string; category?: ComponentCategory; size?: number },
+  part: { uuid?: string; name: string; category: ComponentCategory; size?: number },
+): boolean {
+  if (entry.uuid && part.uuid && entry.uuid === part.uuid) {
+    return true;
+  }
+  if (entry.category && entry.category !== part.category) {
+    return false;
+  }
+  if (entry.size != null && part.size != null && entry.size !== part.size) {
+    return false;
+  }
+  const a = normalizeExactPartName(entry.name);
+  const b = normalizeExactPartName(part.name);
+  if (!a || !b) return false;
+  return a === b;
+}
+
+/**
+ * Returns every ship in Star Citizen that comes stock with the given component,
+ * tagging any ship the user already owns in their fleet.
+ */
+export function findShipsWithStockPart(
+  part: { uuid?: string; name: string; category: ComponentCategory; size?: number },
+  fleetShips: TrackedShip[],
+  vehicleIndex: VehicleCompatibilityEntry[],
+): StockShipMatch[] {
+  const matches: StockShipMatch[] = [];
+
+  for (const vehicle of vehicleIndex) {
+    let quantity = 0;
+    let hasEditableMatch = false;
+
+    if (Array.isArray(vehicle.stockComponents)) {
+      for (const sc of vehicle.stockComponents) {
+        if (stockEntryMatchesPart(sc, part)) {
+          quantity += sc.quantity;
+          if (!sc.locked) hasEditableMatch = true;
+        }
+      }
+    } else {
+      // Fallback for any cached entry lacking stockComponents
+      for (const slot of vehicle.slots) {
+        if (slot.category !== part.category) continue;
+        const matched = slot.stockItems.some((st) =>
+          stockEntryMatchesPart({ ...st, category: slot.category }, part),
+        );
+        if (matched) {
+          quantity += slot.stockItems.length === 1 ? slot.count : 1;
+          hasEditableMatch = true;
+        }
+      }
+    }
+
+    if (quantity === 0) continue;
+
+    const ownedShip = fleetShips.find(
+      (s) =>
+        (s.shipUuid && s.shipUuid === vehicle.uuid) ||
+        shipsMatchSameModel(s.name, vehicle.displayName) ||
+        shipsMatchSameModel(s.name, vehicle.name),
+    );
+
+    matches.push({
+      vehicle,
+      quantity,
+      locked: !hasEditableMatch,
+      ownedShip,
+    });
+  }
+
+  // Sort: ships in user's fleet first, then editable stock before locked/bespoke, then alphabetically
+  matches.sort((a, b) => {
+    const aOwned = a.ownedShip ? 0 : 1;
+    const bOwned = b.ownedShip ? 0 : 1;
+    if (aOwned !== bOwned) return aOwned - bOwned;
+    if (a.locked !== b.locked) return a.locked ? 1 : -1;
+    return a.vehicle.displayName.localeCompare(b.vehicle.displayName);
+  });
+
+  return matches;
+}
+
 export function evaluateFleetCompatibility(
-  part: { name: string; category: ComponentCategory; size?: number },
+  part: { uuid?: string; name: string; category: ComponentCategory; size?: number },
   ships: TrackedShip[],
   stockCache: Record<string, ShipStockProfile>,
   componentCatalog: ComponentCatalogByCategory,
@@ -895,6 +1055,14 @@ export function evaluateFleetCompatibility(
       .filter((it) => it.isSameAsTarget)
       .reduce((sum, it) => sum + it.item.quantity, 0);
 
+    const comesStockWithPart =
+      (vehicleEntry?.stockComponents?.some((sc) => stockEntryMatchesPart(sc, part)) ?? false) ||
+      (stockProfile?.stockComponents.some((sc) =>
+        stockEntryMatchesPart({ name: sc.name, category: sc.category, size: sc.size }, part),
+      ) ??
+        false) ||
+      stockItems.some((st) => stockEntryMatchesPart({ ...st, category: part.category }, part));
+
     results.push({
       ship,
       slotCount,
@@ -906,6 +1074,7 @@ export function evaluateFleetCompatibility(
       installedItems: relevantInstalled,
       stockItems,
       alreadyInstalledQty,
+      comesStockWithPart,
       isLoadoutNotUpdated: isNotUpdated,
     });
   }
@@ -921,7 +1090,7 @@ export function evaluateFleetCompatibility(
 }
 
 export function evaluateOtherShipsCompatibility(
-  part: { name: string; category: ComponentCategory; size?: number },
+  part: { uuid?: string; name: string; category: ComponentCategory; size?: number },
   fleetShips: TrackedShip[],
   vehicleIndex: VehicleCompatibilityEntry[],
 ): OtherShipCompatibilityMatch[] {
@@ -962,7 +1131,9 @@ export function evaluateOtherShipsCompatibility(
       }
     }
 
-    const comesStockWithPart = stockItems.some((st) => namesMatch(st.name, part.name));
+    const comesStockWithPart =
+      (vehicle.stockComponents?.some((sc) => stockEntryMatchesPart(sc, part)) ?? false) ||
+      stockItems.some((st) => stockEntryMatchesPart({ ...st, category: part.category }, part));
 
     matches.push({
       vehicle,

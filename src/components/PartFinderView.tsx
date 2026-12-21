@@ -12,6 +12,7 @@ import {
   Hammer,
   Layers,
   Loader2,
+  Lock,
   MapPin,
   Package,
   Search,
@@ -34,6 +35,7 @@ import {
   evaluateOtherShipsCompatibility,
   fetchPartDetail,
   fetchVehicleCompatibilityIndex,
+  findShipsWithStockPart,
   getCachedVehicleCompatibilityIndex,
   type FleetCompatibilityMatch,
 } from '../services/partFinderApi';
@@ -203,6 +205,7 @@ export function PartFinderView({
     error: string | null;
   }>({ key: '', detail: null, error: null });
   const [shopsExpandedKey, setShopsExpandedKey] = useState<string | null>(null);
+  const [stockShipsExpandedKey, setStockShipsExpandedKey] = useState<string | null>(null);
   const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
 
   // Full Star Citizen ship compatibility index ("What ships will it fit in?")
@@ -408,6 +411,7 @@ export function PartFinderView({
   }, [selectedPart]);
 
   const shopsExpanded = Boolean(selectedPartKey && shopsExpandedKey === selectedPartKey);
+  const stockShipsExpanded = Boolean(selectedPartKey && stockShipsExpandedKey === selectedPartKey);
   const equippingShipId =
     selectedPartKey && equippingTarget?.partKey === selectedPartKey
       ? equippingTarget.shipId
@@ -421,6 +425,7 @@ export function PartFinderView({
   const compatTarget = useMemo(() => {
     if (selectedPart) {
       return {
+        uuid: activeDetail?.uuid ?? selectedPart.uuid,
         name: activeDetail?.name || selectedPart.name,
         category: activeDetail?.category || selectedPart.category,
         size: activeDetail?.size ?? selectedPart.size,
@@ -431,6 +436,7 @@ export function PartFinderView({
     }
     if (selectedCategory !== 'all' && typeof selectedSize === 'number') {
       return {
+        uuid: undefined,
         name: `Any S${selectedSize} ${selectedCategory}`,
         category: selectedCategory,
         size: selectedSize,
@@ -441,6 +447,27 @@ export function PartFinderView({
     }
     return null;
   }, [selectedPart, activeDetail, selectedCategory, selectedSize]);
+
+  // Ships across the entire game that come stock with this exact part
+  const stockOnShips = useMemo(() => {
+    if (!selectedPart || vehicleIndex.length === 0) return [];
+    return findShipsWithStockPart(
+      {
+        uuid: activeDetail?.uuid ?? selectedPart.uuid,
+        name: activeDetail?.name || selectedPart.name,
+        category: activeDetail?.category || selectedPart.category,
+        size: activeDetail?.size ?? selectedPart.size,
+      },
+      ships,
+      vehicleIndex,
+    );
+  }, [selectedPart, activeDetail, ships, vehicleIndex]);
+
+  const ownedStockShipCount = useMemo(
+    () => stockOnShips.filter((m) => Boolean(m.ownedShip)).length,
+    [stockOnShips],
+  );
+  const STOCK_SHIPS_PREVIEW_LIMIT = 8;
 
   // 1. Evaluate compatibility with YOUR FLEET (shown at the top!)
   const fleetMatches = useMemo(() => {
@@ -912,6 +939,150 @@ export function PartFinderView({
                       </div>
                     )}
 
+                    {/* Stock on Ships in the Game */}
+                    {vehicleIndexLoading ? (
+                      <div className="mt-4 flex items-center gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-500" />
+                        <span>Checking if this part is stock on any ship…</span>
+                      </div>
+                    ) : vehicleIndexError && vehicleIndex.length === 0 ? (
+                      <div className="mt-4 flex items-center gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400">
+                        <Ship className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
+                        <span>Could not check stock ships (ship catalog unavailable).</span>
+                      </div>
+                    ) : stockOnShips.length === 0 ? (
+                      <div className="mt-4 flex items-center gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400">
+                        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
+                        <span>Not stock on any ship in the game</span>
+                      </div>
+                    ) : (
+                      <div className="mt-4 rounded-xl border border-indigo-200/70 bg-indigo-50/50 px-3.5 py-3 dark:border-indigo-500/25 dark:bg-indigo-500/10">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <ShieldCheck className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
+                            <span className="text-xs font-bold text-indigo-950 dark:text-indigo-200">
+                              Stock on {stockOnShips.length}{' '}
+                              {stockOnShips.length === 1 ? 'ship' : 'ships'}
+                            </span>
+                            {ownedStockShipCount > 0 && (
+                              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                                {ownedStockShipCount} in your fleet
+                              </span>
+                            )}
+                          </div>
+
+                          {stockOnShips.length > STOCK_SHIPS_PREVIEW_LIMIT && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setStockShipsExpandedKey((prev) =>
+                                  prev === selectedPartKey ? null : selectedPartKey,
+                                )
+                              }
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:text-indigo-900 dark:text-indigo-300 dark:hover:text-indigo-200 cursor-pointer"
+                            >
+                              <span>
+                                {stockShipsExpanded
+                                  ? 'Show fewer'
+                                  : `Show all ${stockOnShips.length}`}
+                              </span>
+                              {stockShipsExpanded ? (
+                                <ChevronUp className="h-3.5 w-3.5" />
+                              ) : (
+                                <ChevronDown className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="mt-2.5 flex flex-wrap gap-1.5">
+                          {(stockShipsExpanded
+                            ? stockOnShips
+                            : stockOnShips.slice(0, STOCK_SHIPS_PREVIEW_LIMIT)
+                          ).map((m) => {
+                            const chipContent = (
+                              <>
+                                {m.ownedShip && (
+                                  <span
+                                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500 dark:bg-amber-400"
+                                    title="In your fleet"
+                                  />
+                                )}
+                                <span className="font-semibold">{m.vehicle.displayName}</span>
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[11px] leading-none font-bold ${
+                                    m.ownedShip
+                                      ? 'bg-amber-200/80 text-amber-900 dark:bg-amber-500/25 dark:text-amber-200'
+                                      : 'bg-slate-200/80 text-slate-700 dark:bg-slate-700/80 dark:text-slate-200'
+                                  }`}
+                                >
+                                  {m.quantity}×
+                                </span>
+                                {m.locked && (
+                                  <span
+                                    title="Locked / non-editable stock mount"
+                                    className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400"
+                                  >
+                                    <Lock className="h-2.5 w-2.5" />
+                                    Bespoke
+                                  </span>
+                                )}
+                              </>
+                            );
+
+                            if (m.ownedShip) {
+                              const ownedSlug = m.ownedShip.slug;
+                              const ownedUrl = buildAppUrl({ page: 'ship', slug: ownedSlug });
+                              return (
+                                <a
+                                  key={m.vehicle.uuid}
+                                  href={ownedUrl}
+                                  onClick={(e) => {
+                                    if (
+                                      e.metaKey ||
+                                      e.ctrlKey ||
+                                      e.shiftKey ||
+                                      e.altKey ||
+                                      e.button !== 0
+                                    ) {
+                                      return;
+                                    }
+                                    e.preventDefault();
+                                    onSelectShip(ownedSlug);
+                                  }}
+                                  title={`${m.vehicle.displayName} (In your fleet — click to view)`}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300/90 bg-amber-50 px-2.5 py-1 text-xs text-amber-950 transition hover:border-amber-400 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:border-amber-400/60 dark:hover:bg-amber-500/25"
+                                >
+                                  {chipContent}
+                                </a>
+                              );
+                            }
+
+                            return (
+                              <span
+                                key={m.vehicle.uuid}
+                                title={`${m.vehicle.displayName} · ${m.vehicle.role} (${m.vehicle.manufacturer})`}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white px-2.5 py-1 text-xs text-slate-700 dark:border-slate-700/80 dark:bg-slate-800/80 dark:text-slate-200"
+                              >
+                                {chipContent}
+                              </span>
+                            );
+                          })}
+
+                          {!stockShipsExpanded &&
+                            stockOnShips.length > STOCK_SHIPS_PREVIEW_LIMIT && (
+                              <button
+                                type="button"
+                                onClick={() => setStockShipsExpandedKey(selectedPartKey)}
+                                className="inline-flex items-center rounded-lg border border-indigo-200 bg-indigo-100/70 px-2.5 py-1 text-xs font-semibold text-indigo-800 transition hover:bg-indigo-200/70 dark:border-indigo-500/30 dark:bg-indigo-500/20 dark:text-indigo-200 dark:hover:bg-indigo-500/30 cursor-pointer"
+                              >
+                                +{stockOnShips.length - STOCK_SHIPS_PREVIEW_LIMIT} more
+                              </button>
+                            )}
+                        </div>
+                      </div>
+                    )}
+
                     {/* Shop Locations + Wiki Link Footer */}
                     {activeDetail && (activeDetail.shops.length > 0 || activeDetail.webUrl) && (
                       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3.5 dark:border-slate-800">
@@ -1101,6 +1272,12 @@ export function PartFinderView({
                                 {match.sourceShips.length > 0 && (
                                   <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-400">
                                     via {match.sourceShips.join(', ')}
+                                  </span>
+                                )}
+                                {match.comesStockWithPart && !compatTarget.isGenericSlotPreview && (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                                    <ShieldCheck className="h-3 w-3" />
+                                    Comes Stock
                                   </span>
                                 )}
                               </div>
