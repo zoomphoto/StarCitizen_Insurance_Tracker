@@ -221,7 +221,44 @@ export function shipsMatchSameModel(nameA: string, nameB: string): boolean {
   const strippedB = normalizeShipMatchKey(stripManufacturerPrefix(nameB));
   if (strippedA.length >= 2 && strippedA === strippedB) return true;
 
+  // Handle Wiki naming updates like "Constellation Taurus" <-> "Constellation Mk IV Taurus"
+  const noMkA = strippedA.replace(/\bmk\s+(?:iv|v|iii|ii|i|\d+)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const noMkB = strippedB.replace(/\bmk\s+(?:iv|v|iii|ii|i|\d+)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  if (
+    noMkA.length >= 4 &&
+    noMkA === noMkB &&
+    // Only ignore Mk when one side omitted Mk altogether (keep "Hornet" vs "Hornet Mk II" distinct only if both specify Mk, or avoid conflating Hornet Mk I & Mk II)
+    (/\bmk\b/.test(strippedA) !== /\bmk\b/.test(strippedB)) &&
+    // Ensure a ship that has distinct Mk I / Mk II variants (e.g. Hornet, Zeus) isn't conflated unless it's a Constellation Mk IV rename
+    (/\bconstellation\b/.test(noMkA) || /\bmk\s+iv\b/.test(strippedA) || /\bmk\s+iv\b/.test(strippedB))
+  ) {
+    return true;
+  }
+
   return false;
+}
+
+/**
+ * Resolves the best matching cached ShipStockProfile for a tracked ship:
+ * checks exact `shipUuid` first, then falls back to model-name matching so ships
+ * without a linked `shipUuid` (or with a stale UUID) still get their Wiki baseline.
+ */
+export function findStockProfileForShip(
+  ship: { shipUuid?: string; name: string },
+  stockCache: Record<string, ShipStockProfile>,
+): ShipStockProfile | undefined {
+  if (ship.shipUuid) {
+    const direct = stockCache[ship.shipUuid];
+    if (direct && direct.stockComponents.length > 0) return direct;
+  }
+  const shipName = (ship.name || '').trim();
+  if (!shipName) return undefined;
+  for (const profile of Object.values(stockCache)) {
+    if (profile.stockComponents.length > 0 && shipsMatchSameModel(shipName, profile.name)) {
+      return profile;
+    }
+  }
+  return undefined;
 }
 
 function formatWikiVehicleDisplayName(name: string, manufacturerCode?: string): string {
@@ -582,38 +619,97 @@ export async function fetchVehicleStockByUuid(
   };
 }
 
-export async function findAndFetchVehicleStock(shipName: string): Promise<ShipStockProfile | null> {
-  const candidates = await searchVehicles(shipName);
-  if (candidates.length === 0) return null;
+const SPECIAL_EDITION_RE =
+  /\b(wikelo|war\s+special|bis|best\s+in\s+show|executive|pirate|emerald|carbon|talus|invictus|citizencon|citcon|295\d|edition|heartseeker|wildfire|valiant|comets?)\b/i;
 
+function scoreVehicleCandidate(shipName: string, candidateName: string): number {
   const targetFull = normalizeForMatch(shipName);
   const targetStripped = normalizeForMatch(stripManufacturerPrefix(shipName));
+  const cFull = normalizeForMatch(candidateName);
+  const cStripped = normalizeForMatch(stripManufacturerPrefix(candidateName));
+  if (!targetStripped || !cStripped) return 0;
 
-  // Score candidates to pick the exact ship (avoiding variants like "Prospector Alliance" when looking for "MISC Prospector")
-  const scored = candidates.map((c) => {
-    const cFull = normalizeForMatch(c.name);
-    const cStripped = normalizeForMatch(stripManufacturerPrefix(c.name));
-    let score = 0;
-    if (cFull === targetFull) score = 100;
-    else if (cStripped === targetStripped) score = 95;
-    else if (cFull.includes(targetStripped) || targetFull.includes(cStripped)) {
+  let score = 0;
+  if (cFull === targetFull) {
+    score = 100;
+  } else if (cStripped === targetStripped) {
+    score = 96;
+  } else if (shipsMatchSameModel(shipName, candidateName)) {
+    score = 93;
+  } else {
+    const tTokens = targetStripped.split(' ').filter(Boolean);
+    const cTokens = cStripped.split(' ').filter(Boolean);
+    const cTokenSet = new Set(cTokens);
+    const tTokenSet = new Set(tTokens);
+
+    const allTargetInCand = tTokens.length > 0 && tTokens.every((t) => cTokenSet.has(t));
+    const allCandInTarget = cTokens.length > 0 && cTokens.every((t) => tTokenSet.has(t));
+
+    if (allTargetInCand) {
+      // e.g. "Constellation Taurus" inside "Constellation Mk IV Taurus"
+      const extraTokens = cTokens.length - tTokens.length;
+      score = Math.max(55, 90 - extraTokens * 6);
+    } else if (cFull.includes(targetStripped)) {
       const lengthDiff = Math.abs(cStripped.length - targetStripped.length);
-      score = Math.max(40, 85 - lengthDiff * 2);
+      score = Math.max(45, 85 - lengthDiff * 2);
+    } else if (allCandInTarget && cStripped.length >= 4) {
+      // e.g. "600i Explorer" matching Wiki base "600i"
+      const extraTokens = tTokens.length - cTokens.length;
+      score = Math.max(45, 82 - extraTokens * 10);
+    } else if (targetFull.includes(cStripped) && cStripped.length >= 4) {
+      const lengthDiff = Math.abs(cStripped.length - targetStripped.length);
+      score = Math.max(35, 76 - lengthDiff * 2);
     } else {
-      // Token overlap
-      const tWords = new Set(targetStripped.split(' '));
-      const cWords = cStripped.split(' ');
-      const hits = cWords.filter((w) => tWords.has(w)).length;
-      score = hits * 15;
+      const hits = cTokens.filter((w) => tTokenSet.has(w) && w.length >= 2).length;
+      const missing = tTokens.length - hits;
+      score = hits > 0 ? Math.max(0, hits * 20 - missing * 12) : 0;
     }
-    return { candidate: c, score };
-  });
+  }
 
-  scored.sort((a, b) => b.score - a.score);
-  const best = scored[0];
-  if (!best || best.score < 20) return null;
+  // Penalize special editions (Wikelo, BIS, Executive, Pirate, etc.) unless the query explicitly asked for them
+  const candSpecial = SPECIAL_EDITION_RE.test(candidateName);
+  const querySpecial = SPECIAL_EDITION_RE.test(shipName);
+  if (candSpecial && !querySpecial) {
+    score -= 22;
+  }
 
-  return fetchVehicleStockByUuid(best.candidate.uuid);
+  return score;
+}
+
+export async function findAndFetchVehicleStock(
+  shipName: string,
+  forceRefresh = false,
+): Promise<ShipStockProfile | null> {
+  const candidates = await searchVehicles(shipName);
+
+  const scoreList = (list: Array<{ uuid: string; name: string }>) =>
+    list
+      .map((c) => ({ candidate: c, score: scoreVehicleCandidate(shipName, c.name) }))
+      .sort((a, b) => b.score - a.score || a.candidate.name.length - b.candidate.name.length);
+
+  let scored = scoreList(candidates);
+  let best = scored[0];
+
+  // Fallback to full Wiki vehicle catalog when direct filter[name] misses renamed ships
+  // (e.g. "Constellation Taurus" -> "Constellation Mk IV Taurus", "600i Explorer" -> "600i")
+  if (!best || best.score < 70) {
+    try {
+      const catalog = await fetchAllVehiclesCatalog(false);
+      const catalogScored = scoreList(
+        catalog.map((v) => ({ uuid: v.uuid, name: v.name })),
+      );
+      const catalogBest = catalogScored[0];
+      if (catalogBest && (!best || catalogBest.score > best.score)) {
+        best = catalogBest;
+      }
+    } catch {
+      // Non-fatal; proceed with direct search result if any
+    }
+  }
+
+  if (!best || best.score < 40) return null;
+
+  return fetchVehicleStockByUuid(best.candidate.uuid, forceRefresh);
 }
 
 const CATEGORY_TO_WIKI_ITEM_TYPE: Partial<Record<ComponentCategory, string>> = {

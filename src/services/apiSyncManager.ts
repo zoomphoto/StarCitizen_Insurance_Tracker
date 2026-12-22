@@ -93,10 +93,19 @@ export function clearAllLocalApiCaches(): void {
 export interface StockRefreshTarget {
   uuid?: string;
   name: string;
+  shipId?: string;
+}
+
+export interface MatchedShipUuidInfo {
+  uuid: string;
+  manufacturer?: string;
+  role?: string;
 }
 
 export interface StockBatchRefreshResult {
   updatedProfiles: Record<string, ShipStockProfile>;
+  /** Maps TrackedShip.id -> resolved Wiki UUID & metadata so ships missing/with stale shipUuid get linked. */
+  matchedShipUuids: Record<string, MatchedShipUuidInfo>;
   succeeded: number;
   failed: Array<{ name: string; error: string }>;
   detectedVersion?: string;
@@ -104,22 +113,36 @@ export interface StockBatchRefreshResult {
 
 /**
  * Refreshes a list of ship stock baselines from api.star-citizen.wiki in polite batches.
+ * Falls back to name search if a cached/saved UUID fails or returns empty components.
  */
 export async function refreshStockBaselinesBatch(
   targets: StockRefreshTarget[],
   onProgress?: (completed: number, total: number, currentName: string) => void,
 ): Promise<StockBatchRefreshResult> {
-  // Deduplicate by uuid or lowercase name
-  const uniqueMap = new Map<string, StockRefreshTarget>();
+  // Deduplicate by uuid or lowercase name while preserving every shipId that maps to that target
+  const uniqueMap = new Map<string, { uuid?: string; name: string; shipIds: string[] }>();
   for (const t of targets) {
-    const key = t.uuid ? `uuid:${t.uuid}` : `name:${t.name.trim().toLowerCase()}`;
-    if (!uniqueMap.has(key)) {
-      uniqueMap.set(key, t);
+    const cleanName = (t.name || '').trim();
+    if (!t.uuid && !cleanName) continue;
+    const key = t.uuid ? `uuid:${t.uuid}` : `name:${cleanName.toLowerCase()}`;
+    const existing = uniqueMap.get(key);
+    if (existing) {
+      if (t.shipId && !existing.shipIds.includes(t.shipId)) {
+        existing.shipIds.push(t.shipId);
+      }
+      if (!existing.name && cleanName) existing.name = cleanName;
+    } else {
+      uniqueMap.set(key, {
+        uuid: t.uuid,
+        name: cleanName || t.uuid || '',
+        shipIds: t.shipId ? [t.shipId] : [],
+      });
     }
   }
 
   const list = Array.from(uniqueMap.values());
   const updatedProfiles: Record<string, ShipStockProfile> = {};
+  const matchedShipUuids: Record<string, MatchedShipUuidInfo> = {};
   const failed: Array<{ name: string; error: string }> = [];
   let succeeded = 0;
   let completed = 0;
@@ -131,17 +154,39 @@ export async function refreshStockBaselinesBatch(
     await Promise.all(
       batch.map(async (target) => {
         try {
-          const profile = target.uuid
-            ? await fetchVehicleStockByUuid(target.uuid, true)
-            : await findAndFetchVehicleStock(target.name);
-          if (profile) {
+          let profile: ShipStockProfile | null = null;
+          if (target.uuid) {
+            try {
+              const byUuid = await fetchVehicleStockByUuid(target.uuid, true);
+              if (byUuid && byUuid.stockComponents.length > 0) {
+                profile = byUuid;
+              }
+            } catch {
+              // Stale or removed UUID — fall back to name lookup below
+            }
+          }
+          if (!profile && target.name) {
+            profile = await findAndFetchVehicleStock(target.name, true);
+          }
+
+          if (profile && profile.stockComponents.length > 0) {
             updatedProfiles[profile.uuid] = profile;
+            for (const shipId of target.shipIds) {
+              matchedShipUuids[shipId] = {
+                uuid: profile.uuid,
+                manufacturer: profile.manufacturer,
+                role: profile.role,
+              };
+            }
             succeeded++;
             if (!detectedVersion && profile.gameVersion) {
               detectedVersion = profile.gameVersion;
             }
           } else {
-            failed.push({ name: target.name, error: 'Not found on Star Citizen Wiki' });
+            failed.push({
+              name: target.name,
+              error: profile ? 'No stock components listed on Wiki' : 'Not found on Star Citizen Wiki',
+            });
           }
         } catch (err) {
           failed.push({
@@ -158,6 +203,7 @@ export async function refreshStockBaselinesBatch(
 
   return {
     updatedProfiles,
+    matchedShipUuids,
     succeeded,
     failed,
     detectedVersion,
@@ -178,8 +224,10 @@ export interface FullApiSyncResult {
   componentsCount: number;
   componentCatalog: ComponentCatalogByCategory;
   updatedStockProfiles: Record<string, ShipStockProfile>;
+  matchedShipUuids: Record<string, MatchedShipUuidInfo>;
   stockSucceeded: number;
   stockFailed: number;
+  stockFailedNames: string[];
   detectedVersion?: string;
 }
 
@@ -245,7 +293,7 @@ export async function syncAllApiDatasets(options: {
   // Step 4: Cached Ship Stock Baselines + any ships in current fleet
   const stockTargets: StockRefreshTarget[] = [
     ...Object.values(stockCache).map((p) => ({ uuid: p.uuid, name: p.name })),
-    ...fleetShips.map((s) => ({ uuid: s.shipUuid, name: s.name })),
+    ...fleetShips.map((s) => ({ uuid: s.shipUuid, name: s.name, shipId: s.id })),
   ];
 
   onProgress?.({
@@ -282,8 +330,10 @@ export async function syncAllApiDatasets(options: {
     componentsCount: compMeta.totalItems,
     componentCatalog,
     updatedStockProfiles: stockRes.updatedProfiles,
+    matchedShipUuids: stockRes.matchedShipUuids,
     stockSucceeded: stockRes.succeeded,
     stockFailed: stockRes.failed.length,
+    stockFailedNames: stockRes.failed.map((f) => f.name),
     detectedVersion,
   };
 }

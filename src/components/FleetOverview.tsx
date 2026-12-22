@@ -10,6 +10,7 @@ import {
   Coins,
   Copy,
   Link2,
+  Loader2,
   Palette,
   ShoppingCart,
   Sparkles,
@@ -27,7 +28,7 @@ import {
 import { normalizeLoadoutItems } from '../services/componentCatalog';
 import { compareLoadoutToStock } from '../services/diffEngine';
 import { buildAppUrl } from '../services/router';
-import { shipsMatchSameModel } from '../services/wikiApi';
+import { findStockProfileForShip, shipsMatchSameModel } from '../services/wikiApi';
 import type {
   ComponentCatalogByCategory,
   ShipStockProfile,
@@ -40,6 +41,7 @@ interface FleetOverviewProps {
   stockCache: Record<string, ShipStockProfile>;
   componentCatalog: ComponentCatalogByCategory;
   shoppingItems: ShoppingListItem[];
+  syncingStockShipIds?: Set<string>;
   onSelectShip: (slug: string) => void;
   onDeleteShip: (shipId: string) => void;
   onDeleteShipsBulk: (shipIds: string[], reasonLabel?: string) => void;
@@ -98,6 +100,7 @@ export function FleetOverview({
   stockCache,
   componentCatalog,
   shoppingItems,
+  syncingStockShipIds,
   onSelectShip,
   onDeleteShip,
   onDeleteShipsBulk,
@@ -118,7 +121,7 @@ export function FleetOverview({
   const shipsWithDiffs = useMemo(() => {
     return ships.map((ship) => {
       const isNotUpdated = ship.loadoutUpdated === false;
-      const stockProfile = ship.shipUuid ? stockCache[ship.shipUuid] : undefined;
+      const stockProfile = findStockProfileForShip(ship, stockCache);
       const normalizedItems = isNotUpdated
         ? []
         : normalizeLoadoutItems(ship.items, componentCatalog, stockProfile?.stockComponents);
@@ -806,9 +809,16 @@ export function FleetOverview({
                               Not Updated
                             </span>
                           ) : !summary.hasStockProfile ? (
-                            <span className="font-mono text-xs text-fd-khaki">
-                              — <span>(No Wiki stock)</span>
-                            </span>
+                            syncingStockShipIds?.has(ship.id) ? (
+                              <span className="inline-flex items-center gap-1.5 font-mono text-xs text-fd-khaki">
+                                <Loader2 className="h-3 w-3 animate-spin text-fd-olive dark:text-fd-olive-pale" />
+                                <span>Syncing Wiki…</span>
+                              </span>
+                            ) : (
+                              <span className="font-mono text-xs text-fd-khaki">
+                                — <span>(No Wiki stock)</span>
+                              </span>
+                            )
                           ) : upgradedPartsCount > 0 ? (
                             <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-fd-vermilion/45 bg-fd-vermilion/12 px-2.5 py-1 font-mono text-xs font-bold tabular-nums text-fd-vermilion dark:border-fd-vermilion/50 dark:bg-fd-vermilion/22 dark:text-fd-cream">
                               <Sparkles className="h-3.5 w-3.5 text-fd-vermilion" />

@@ -39,13 +39,18 @@ import {
   getAppliedCacheEpoch,
   setAppliedCacheEpoch,
 } from './services/apiConfig';
-import { clearAllLocalApiCaches, refreshStockBaselinesBatch } from './services/apiSyncManager';
+import {
+  clearAllLocalApiCaches,
+  refreshStockBaselinesBatch,
+  type MatchedShipUuidInfo,
+} from './services/apiSyncManager';
 import {
   deleteShipFromCloud,
   deleteShipsFromCloud,
   getCloudUserProfile,
   loadCloudHangar,
   saveCloudMeta,
+  saveCloudStockCache,
   saveShipToCloud,
   syncCloudUserProfile,
   syncFullHangarToCloud,
@@ -77,6 +82,7 @@ import {
 import {
   fetchVehicleStockByUuid,
   findAndFetchVehicleStock,
+  findStockProfileForShip,
   shipsMatchSameModel,
 } from './services/wikiApi';
 import type {
@@ -89,6 +95,37 @@ import type {
 } from './types';
 
 const THEME_STORAGE_KEY = 'hangar_ledger_theme';
+
+function mergeStockCaches(
+  local: Record<string, ShipStockProfile>,
+  remote: Record<string, ShipStockProfile>,
+): Record<string, ShipStockProfile> {
+  const merged: Record<string, ShipStockProfile> = { ...local };
+  for (const [uuid, rProf] of Object.entries(remote)) {
+    if (!rProf || !Array.isArray(rProf.stockComponents) || rProf.stockComponents.length === 0) {
+      continue;
+    }
+    const lProf = merged[uuid];
+    if (!lProf || lProf.stockComponents.length === 0) {
+      merged[uuid] = rProf;
+      continue;
+    }
+    const rTs = Date.parse(rProf.fetchedAt || '') || 0;
+    const lTs = Date.parse(lProf.fetchedAt || '') || 0;
+    if (rTs >= lTs) {
+      merged[uuid] = rProf;
+    }
+  }
+  return merged;
+}
+
+function stockCacheSignature(cache: Record<string, ShipStockProfile>): string {
+  return Object.entries(cache)
+    .filter(([, p]) => Boolean(p && p.uuid && p.stockComponents.length > 0))
+    .map(([uuid, p]) => `${uuid}@${p.fetchedAt || ''}`)
+    .sort()
+    .join('|');
+}
 
 function getInitialTheme(): 'light' | 'dark' {
   try {
@@ -116,6 +153,7 @@ export default function App() {
 
   // Firebase Auth & Cloud Sync state
   const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authInitialized, setAuthInitialized] = useState(!isFirebaseConfigured);
   const [cloudSyncState, setCloudSyncState] = useState<CloudSyncState>('local');
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -124,11 +162,23 @@ export default function App() {
   const [blockedReason, setBlockedReason] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [syncingStockShipIds, setSyncingStockShipIds] = useState<Set<string>>(() => new Set());
   const hydratedUidRef = useRef<string | null>(null);
   const cloudReadyRef = useRef(false);
   const lastSyncedMetaJsonRef = useRef<string>('');
+  const lastSyncedStockCacheSigRef = useRef<string>('');
   const userProfileRef = useRef<CloudUserProfile | null>(null);
   const lastSyncedProfileSigRef = useRef<string>('');
+  const attemptedAutoStockRef = useRef<Set<string>>(new Set());
+  const autoStockInflightRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Refs to read latest local state during first-time sign-in migration without stale closures
   const shipsRef = useRef(ships);
@@ -143,49 +193,6 @@ export default function App() {
     rsiMetaRef.current = rsiMeta;
   }, [ships, stockCache, shoppingList, rsiMeta]);
 
-  // Check global admin API sync config on startup so every user picks up newly pushed Star Citizen patches
-  useEffect(() => {
-    let cancelled = false;
-    fetchGlobalApiSyncConfig(false)
-      .then((res) => {
-        if (cancelled) return;
-        const appliedEpoch = getAppliedCacheEpoch();
-        if (res.config.cacheEpoch <= Math.max(1, appliedEpoch)) {
-          if (appliedEpoch === 0) {
-            setAppliedCacheEpoch(res.config.cacheEpoch);
-          }
-          return;
-        }
-        clearAllLocalApiCaches();
-        setAppliedCacheEpoch(res.config.cacheEpoch);
-        setComponentCatalog({});
-
-        const targets = Object.values(stockCacheRef.current).map((p) => ({
-          uuid: p.uuid,
-          name: p.name,
-        }));
-        if (targets.length > 0) {
-          refreshStockBaselinesBatch(targets)
-            .then((batchRes) => {
-              if (cancelled) return;
-              if (Object.keys(batchRes.updatedProfiles).length > 0) {
-                setStockCache((prev) => ({ ...prev, ...batchRes.updatedProfiles }));
-              }
-            })
-            .catch(() => {
-              // Non-fatal if offline
-            });
-        }
-      })
-      .catch(() => {
-        // Non-fatal if offline or rules not yet deployed
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   // RSI Hangar sync modal state (header button hidden for now; re-add button to trigger)
   const [rsiModalOpen, setRsiModalOpen] = useState(false);
 
@@ -195,11 +202,13 @@ export default function App() {
 
     const unsubscribe = subscribeToAuth((user) => {
       setAuthUser(user);
+      setAuthInitialized(true);
 
       if (!user) {
         hydratedUidRef.current = null;
         cloudReadyRef.current = false;
         lastSyncedMetaJsonRef.current = '';
+        lastSyncedStockCacheSigRef.current = '';
         lastSyncedProfileSigRef.current = '';
         userProfileRef.current = null;
         setIsAdmin(false);
@@ -216,6 +225,7 @@ export default function App() {
       cloudReadyRef.current = false;
       userProfileRef.current = null;
       lastSyncedProfileSigRef.current = '';
+      lastSyncedStockCacheSigRef.current = '';
       setIsAccountBlocked(false);
       setBlockedReason(null);
       setIsAdmin(isAdminUser(user));
@@ -268,6 +278,12 @@ export default function App() {
         let activeShopping = cloud.shoppingList;
         let activeRsiMeta = cloud.rsiMeta ?? rsiMetaRef.current;
 
+        const mergedStock = mergeStockCaches(stockCacheRef.current, cloud.stockCache || {});
+        stockCacheRef.current = mergedStock;
+        setStockCache(mergedStock);
+        // Mark synced only if cloud already has every profile in mergedStock; otherwise let debounced sync push local additions up
+        lastSyncedStockCacheSigRef.current = stockCacheSignature(cloud.stockCache || {});
+
         if (cloud.hasCloudData) {
           lastSyncedMetaJsonRef.current = JSON.stringify({
             shoppingList: cloud.shoppingList,
@@ -297,6 +313,13 @@ export default function App() {
             rsiMeta: activeRsiMeta,
           });
           setShips(activeShips);
+          saveCloudStockCache(user.uid, mergedStock, activeShips)
+            .then(() => {
+              lastSyncedStockCacheSigRef.current = stockCacheSignature(mergedStock);
+            })
+            .catch(() => {
+              // Non-fatal
+            });
           cloudReadyRef.current = true;
           setCloudSyncState('synced');
           setToastMessage('Connected to Firebase! Uploaded your fleet and screenshots to the cloud.');
@@ -440,6 +463,207 @@ export default function App() {
     },
     [authUser, isAccountBlocked],
   );
+
+  // Merge newly fetched Wiki stock profiles and permanently link missing/stale shipUuid on tracked ships
+  const applyFetchedStockProfiles = useCallback(
+    (
+      updates: Record<string, ShipStockProfile>,
+      matchedShipUuids?: Record<string, MatchedShipUuidInfo>,
+    ) => {
+      const mergedStockCache = { ...stockCacheRef.current, ...updates };
+      stockCacheRef.current = mergedStockCache;
+      if (Object.keys(updates).length > 0) {
+        setStockCache((prev) => ({ ...prev, ...updates }));
+      }
+
+      const shipsToPersist: TrackedShip[] = [];
+      const currentShips = shipsRef.current;
+      const nextShips = currentShips.map((ship) => {
+        const explicit = matchedShipUuids?.[ship.id];
+        const resolved =
+          explicit ??
+          (() => {
+            const prof = findStockProfileForShip(ship, mergedStockCache);
+            return prof
+              ? { uuid: prof.uuid, manufacturer: prof.manufacturer, role: prof.role }
+              : undefined;
+          })();
+        if (!resolved) return ship;
+
+        const needsUuidUpdate = ship.shipUuid !== resolved.uuid;
+        const needsMfrUpdate =
+          (!ship.manufacturer || ship.manufacturer === 'Unknown Manufacturer') &&
+          Boolean(resolved.manufacturer);
+        const needsRoleUpdate =
+          (!ship.role || ship.role === 'Spaceship') && Boolean(resolved.role);
+        if (!needsUuidUpdate && !needsMfrUpdate && !needsRoleUpdate) return ship;
+
+        const updated: TrackedShip = {
+          ...ship,
+          shipUuid: resolved.uuid,
+          manufacturer: needsMfrUpdate ? resolved.manufacturer! : ship.manufacturer,
+          role: needsRoleUpdate ? resolved.role! : ship.role,
+        };
+        shipsToPersist.push(updated);
+        return updated;
+      });
+
+      if (shipsToPersist.length > 0) {
+        shipsRef.current = nextShips;
+        setShips(nextShips);
+        persistShipsToCloud(shipsToPersist);
+      }
+
+      // Immediately persist updated stock baselines to Firestore so reloading right after an Admin sync sticks
+      if (authUser && cloudReadyRef.current && !isAccountBlocked && Object.keys(updates).length > 0) {
+        const sig = stockCacheSignature(mergedStockCache);
+        if (sig && sig !== lastSyncedStockCacheSigRef.current) {
+          saveCloudStockCache(authUser.uid, mergedStockCache, nextShips)
+            .then(() => {
+              lastSyncedStockCacheSigRef.current = sig;
+            })
+            .catch(() => {
+              // Non-fatal; debounced sync will retry if needed
+            });
+        }
+      }
+    },
+    [authUser, isAccountBlocked, persistShipsToCloud],
+  );
+
+  const applyFetchedStockProfilesRef = useRef(applyFetchedStockProfiles);
+  useEffect(() => {
+    applyFetchedStockProfilesRef.current = applyFetchedStockProfiles;
+  }, [applyFetchedStockProfiles]);
+
+  // Persist stockCache to Firestore (`users/{uid}/meta/stockCache`) so Admin/Wiki baseline updates stick across sessions & devices
+  useEffect(() => {
+    if (!authUser || !cloudReadyRef.current || isAccountBlocked) return;
+    const sig = stockCacheSignature(stockCache);
+    if (!sig || sig === lastSyncedStockCacheSigRef.current) return;
+    const uid = authUser.uid;
+    const timer = window.setTimeout(() => {
+      saveCloudStockCache(uid, stockCache, shipsRef.current)
+        .then(() => {
+          lastSyncedStockCacheSigRef.current = sig;
+        })
+        .catch(() => {
+          // Non-fatal
+        });
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [authUser, isAccountBlocked, stockCache]);
+
+  // Check global admin API sync config on startup so every user picks up newly pushed Star Citizen patches
+  useEffect(() => {
+    let cancelled = false;
+    fetchGlobalApiSyncConfig(false)
+      .then((res) => {
+        if (cancelled) return;
+        const appliedEpoch = getAppliedCacheEpoch();
+        if (res.config.cacheEpoch <= Math.max(1, appliedEpoch)) {
+          if (appliedEpoch === 0) {
+            setAppliedCacheEpoch(res.config.cacheEpoch);
+          }
+          return;
+        }
+        clearAllLocalApiCaches();
+        setAppliedCacheEpoch(res.config.cacheEpoch);
+        setComponentCatalog({});
+        attemptedAutoStockRef.current.clear();
+
+        const targets = [
+          ...Object.values(stockCacheRef.current).map((p) => ({
+            uuid: p.uuid,
+            name: p.name,
+          })),
+          ...shipsRef.current.map((s) => ({
+            uuid: s.shipUuid,
+            name: s.name,
+            shipId: s.id,
+          })),
+        ];
+        if (targets.length > 0) {
+          refreshStockBaselinesBatch(targets)
+            .then((batchRes) => {
+              if (cancelled) return;
+              if (Object.keys(batchRes.updatedProfiles).length > 0) {
+                applyFetchedStockProfilesRef.current(
+                  batchRes.updatedProfiles,
+                  batchRes.matchedShipUuids,
+                );
+              }
+            })
+            .catch(() => {
+              // Non-fatal if offline
+            });
+        }
+      })
+      .catch(() => {
+        // Non-fatal if offline or rules not yet deployed
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const isCloudLoading = cloudSyncState === 'loading';
+
+  // Auto-hydrate missing Wiki stock baselines for fleet ships so opening the site never leaves ships stuck on "(No Wiki stock)"
+  useEffect(() => {
+    if (!authInitialized || isCloudLoading) return;
+    if (autoStockInflightRef.current) return;
+
+    const missing = ships.filter((ship) => {
+      if (findStockProfileForShip(ship, stockCache)) return false;
+      const attemptKey = `${ship.id}::${ship.shipUuid || ''}::${ship.name.trim().toLowerCase()}`;
+      return !attemptedAutoStockRef.current.has(attemptKey);
+    });
+
+    if (missing.length === 0) return;
+
+    autoStockInflightRef.current = true;
+
+    const missingIds = missing.map((s) => s.id);
+    for (const s of missing) {
+      attemptedAutoStockRef.current.add(
+        `${s.id}::${s.shipUuid || ''}::${s.name.trim().toLowerCase()}`,
+      );
+    }
+
+    setSyncingStockShipIds((prev) => {
+      const next = new Set(prev);
+      for (const id of missingIds) next.add(id);
+      return next;
+    });
+
+    refreshStockBaselinesBatch(
+      missing.map((s) => ({ uuid: s.shipUuid, name: s.name, shipId: s.id })),
+    )
+      .then((res) => {
+        if (!mountedRef.current) return;
+        if (
+          Object.keys(res.updatedProfiles).length > 0 ||
+          Object.keys(res.matchedShipUuids).length > 0
+        ) {
+          applyFetchedStockProfilesRef.current(res.updatedProfiles, res.matchedShipUuids);
+        }
+      })
+      .catch(() => {
+        // Non-fatal if offline
+      })
+      .finally(() => {
+        autoStockInflightRef.current = false;
+        if (mountedRef.current) {
+          setSyncingStockShipIds((prev) => {
+            const next = new Set(prev);
+            for (const id of missingIds) next.delete(id);
+            return next;
+          });
+        }
+      });
+  }, [authInitialized, isCloudLoading, ships, stockCache]);
 
   const ensureCatalogCategories = useCallback((categories: ComponentCategory[]) => {
     if (categories.length === 0) return;
@@ -841,6 +1065,10 @@ export default function App() {
       shoppingList: cloud.shoppingList,
       rsiMeta: cloud.rsiMeta ?? rsiMetaRef.current,
     });
+    const mergedStock = mergeStockCaches(stockCacheRef.current, cloud.stockCache || {});
+    stockCacheRef.current = mergedStock;
+    setStockCache(mergedStock);
+    lastSyncedStockCacheSigRef.current = stockCacheSignature(cloud.stockCache || {});
     setShips(cloud.ships);
     setShoppingList(cloud.shoppingList);
     if (cloud.rsiMeta) setRsiMeta(cloud.rsiMeta);
@@ -860,6 +1088,11 @@ export default function App() {
     );
     const slugged = ensureShipSlugs(uploaded);
     setShips(slugged);
+    await saveCloudStockCache(authUser.uid, stockCache, slugged)
+      .then(() => {
+        lastSyncedStockCacheSigRef.current = stockCacheSignature(stockCache);
+      })
+      .catch(() => {});
     await syncCloudUserProfile(authUser, slugged, shoppingList, rsiMeta, userProfileRef.current).catch(
       () => {},
     );
@@ -1021,10 +1254,21 @@ export default function App() {
   };
 
   const handleSyncStock = async (ship: TrackedShip) => {
-    const profile = ship.shipUuid
-      ? await fetchVehicleStockByUuid(ship.shipUuid, true)
-      : await findAndFetchVehicleStock(ship.name);
+    let profile: ShipStockProfile | null = null;
+    if (ship.shipUuid) {
+      try {
+        const byUuid = await fetchVehicleStockByUuid(ship.shipUuid, true);
+        if (byUuid && byUuid.stockComponents.length > 0) {
+          profile = byUuid;
+        }
+      } catch {
+        // Stale or removed UUID — fall back to name lookup
+      }
+    }
     if (!profile) {
+      profile = await findAndFetchVehicleStock(ship.name, true);
+    }
+    if (!profile || profile.stockComponents.length === 0) {
       throw new Error(`Could not find "${ship.name}" on api.star-citizen.wiki.`);
     }
     handleCacheStock(profile);
@@ -1322,9 +1566,10 @@ export default function App() {
               rulesNeedDeploy={adminRulesNeedDeploy}
               fleetShips={ships}
               stockCache={stockCache}
-              onUpdateStockCache={(updates) =>
-                setStockCache((prev) => ({ ...prev, ...updates }))
-              }
+              onUpdateStockCache={(updates, matchedShipUuids) => {
+                attemptedAutoStockRef.current.clear();
+                applyFetchedStockProfiles(updates, matchedShipUuids);
+              }}
               onUpdateComponentCatalog={(updated) => setComponentCatalog(updated)}
               onNotify={(msg) => setToastMessage(msg)}
             />
@@ -1390,7 +1635,7 @@ export default function App() {
           selectedShip ? (
             <ShipDetailView
               ship={selectedShip}
-              stockProfile={selectedShip.shipUuid ? stockCache[selectedShip.shipUuid] : undefined}
+              stockProfile={findStockProfileForShip(selectedShip, stockCache)}
               componentCatalog={componentCatalog}
               onEnsureCatalogCategories={ensureCatalogCategories}
               shoppingItems={shoppingList}
@@ -1431,6 +1676,7 @@ export default function App() {
             stockCache={stockCache}
             componentCatalog={componentCatalog}
             shoppingItems={shoppingList}
+            syncingStockShipIds={syncingStockShipIds}
             onSelectShip={(slug) => navigate({ page: 'ship', slug })}
             onDeleteShip={handleDeleteShip}
             onDeleteShipsBulk={handleDeleteShipsBulk}

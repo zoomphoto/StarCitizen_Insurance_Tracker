@@ -14,7 +14,12 @@ import {
   ref,
   uploadBytes,
 } from 'firebase/storage';
-import type { CloudUserProfile, ShoppingListItem, TrackedShip } from '../types';
+import type {
+  CloudUserProfile,
+  ShipStockProfile,
+  ShoppingListItem,
+  TrackedShip,
+} from '../types';
 import { getFirebaseServices } from './firebase';
 import { ensureShipSlugs } from './slugs';
 
@@ -29,6 +34,7 @@ export interface CloudHangarData {
   ships: TrackedShip[];
   shoppingList: ShoppingListItem[];
   rsiMeta?: CloudRsiMeta;
+  stockCache: Record<string, ShipStockProfile>;
   hasCloudData: boolean;
 }
 
@@ -128,13 +134,18 @@ function toFirestoreShipDoc(ship: TrackedShip): Record<string, unknown> {
 export async function loadCloudHangar(uid: string): Promise<CloudHangarData> {
   const services = getFirebaseServices();
   if (!services) {
-    return { ships: [], shoppingList: [], hasCloudData: false };
+    return { ships: [], shoppingList: [], stockCache: {}, hasCloudData: false };
   }
 
   const shipsCol = collection(services.db, 'users', uid, 'ships');
   const metaRef = doc(services.db, 'users', uid, 'meta', 'state');
+  const stockCacheRef = doc(services.db, 'users', uid, 'meta', 'stockCache');
 
-  const [shipsSnap, metaSnap] = await Promise.all([getDocs(shipsCol), getDoc(metaRef)]);
+  const [shipsSnap, metaSnap, stockSnap] = await Promise.all([
+    getDocs(shipsCol),
+    getDoc(metaRef),
+    getDoc(stockCacheRef).catch(() => null),
+  ]);
 
   const loadedShips: TrackedShip[] = [];
   shipsSnap.forEach((docSnap) => {
@@ -161,12 +172,27 @@ export async function loadCloudHangar(uid: string): Promise<CloudHangarData> {
     : [];
   const rsiMeta = metaData?.rsiMeta as CloudRsiMeta | undefined;
 
+  const stockCache: Record<string, ShipStockProfile> = {};
+  if (stockSnap && stockSnap.exists()) {
+    const rawProfiles = stockSnap.data()?.profiles;
+    if (rawProfiles && typeof rawProfiles === 'object') {
+      for (const [uuid, prof] of Object.entries(
+        rawProfiles as Record<string, Partial<ShipStockProfile>>,
+      )) {
+        if (prof && typeof prof.uuid === 'string' && Array.isArray(prof.stockComponents)) {
+          stockCache[uuid] = prof as ShipStockProfile;
+        }
+      }
+    }
+  }
+
   const hasCloudData = loadedShips.length > 0 || metaSnap.exists();
 
   return {
     ships: ensureShipSlugs(loadedShips),
     shoppingList,
     rsiMeta,
+    stockCache,
     hasCloudData,
   };
 }
@@ -269,6 +295,54 @@ export async function saveCloudMeta(
     }),
     { merge: true },
   );
+}
+
+const MAX_CLOUD_STOCK_CACHE_BYTES = 750_000;
+
+/**
+ * Persists cached Wiki ship stock baselines to `users/{uid}/meta/stockCache`
+ * so updates stick across browsers, devices, and cleared localStorage.
+ * Stays safely under Firestore's 1 MB single-document limit by prioritizing fleet ships.
+ */
+export async function saveCloudStockCache(
+  uid: string,
+  stockCache: Record<string, ShipStockProfile>,
+  fleetShips: TrackedShip[] = [],
+): Promise<void> {
+  const services = getFirebaseServices();
+  if (!services) return;
+
+  const fleetUuidSet = new Set(
+    fleetShips.map((s) => s.shipUuid).filter((u): u is string => Boolean(u)),
+  );
+  const fleetNameSet = new Set(fleetShips.map((s) => s.name.trim().toLowerCase()));
+
+  const entries = Object.entries(stockCache)
+    .filter(([, p]) => Boolean(p && p.uuid && Array.isArray(p.stockComponents) && p.stockComponents.length > 0))
+    .sort(([, a], [, b]) => {
+      const aInFleet =
+        fleetUuidSet.has(a.uuid) || fleetNameSet.has(a.name.trim().toLowerCase()) ? 0 : 1;
+      const bInFleet =
+        fleetUuidSet.has(b.uuid) || fleetNameSet.has(b.name.trim().toLowerCase()) ? 0 : 1;
+      if (aInFleet !== bInFleet) return aInFleet - bInFleet;
+      return (Date.parse(b.fetchedAt || '') || 0) - (Date.parse(a.fetchedAt || '') || 0);
+    });
+
+  const packed: Record<string, ShipStockProfile> = {};
+  let approxBytes = 64;
+  for (const [uuid, profile] of entries) {
+    const clean = stripUndefined(profile);
+    const size = JSON.stringify(clean).length + uuid.length + 8;
+    if (approxBytes + size > MAX_CLOUD_STOCK_CACHE_BYTES) break;
+    packed[uuid] = clean;
+    approxBytes += size;
+  }
+
+  const stockCacheRef = doc(services.db, 'users', uid, 'meta', 'stockCache');
+  await setDoc(stockCacheRef, {
+    profiles: packed,
+    updatedAt: new Date().toISOString(),
+  });
 }
 
 /**

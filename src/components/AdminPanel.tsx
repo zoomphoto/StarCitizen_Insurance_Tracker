@@ -40,6 +40,7 @@ import {
   type AdminDeleteMode,
   type AdminUserRecord,
 } from '../services/admin';
+import type { MatchedShipUuidInfo } from '../services/apiSyncManager';
 import { firebaseProjectId } from '../services/firebase';
 import type { ComponentCatalogByCategory, ShipStockProfile, TrackedShip } from '../types';
 import { AdminApiDataPanel } from './AdminApiDataPanel';
@@ -49,7 +50,10 @@ interface AdminPanelProps {
   rulesNeedDeploy?: boolean;
   fleetShips: TrackedShip[];
   stockCache: Record<string, ShipStockProfile>;
-  onUpdateStockCache: (updates: Record<string, ShipStockProfile>) => void;
+  onUpdateStockCache: (
+    updates: Record<string, ShipStockProfile>,
+    matchedShipUuids?: Record<string, MatchedShipUuidInfo>,
+  ) => void;
   onUpdateComponentCatalog: (catalog: ComponentCatalogByCategory) => void;
   onNotify: (message: string) => void;
 }

@@ -18,6 +18,7 @@ import { applyWikiVersionToParams, applyWikiVersionToUrl } from './apiConfig';
 import { formatComponentType, resolveComponentInfo } from './componentCatalog';
 import { compareLoadoutToStock, namesMatch } from './diffEngine';
 import {
+  findStockProfileForShip,
   mapRawTypeToCategory,
   normalizeShipMatchKey,
   shipsMatchSameModel,
@@ -1013,7 +1014,7 @@ export function evaluateFleetCompatibility(
   const results: FleetCompatibilityMatch[] = [];
 
   for (const ship of ships) {
-    const stockProfile = ship.shipUuid ? stockCache[ship.shipUuid] : undefined;
+    const stockProfile = findStockProfileForShip(ship, stockCache);
     const vehicleEntry = findMatchingVehicleEntry(ship, vehicleIndex);
 
     // Combine main vehicle slots + any attached-vehicle slots from stockProfile (e.g. Command Module)

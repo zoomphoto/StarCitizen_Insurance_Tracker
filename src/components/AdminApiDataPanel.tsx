@@ -35,6 +35,7 @@ import {
   syncAllApiDatasets,
   type ApiCacheSnapshot,
   type FullApiSyncProgress,
+  type MatchedShipUuidInfo,
 } from '../services/apiSyncManager';
 import {
   clearComponentCatalogCache,
@@ -52,6 +53,7 @@ import {
   clearVehiclesCatalogCache,
   fetchAllVehiclesCatalog,
   fetchVehicleStockByUuid,
+  findStockProfileForShip,
 } from '../services/wikiApi';
 import type {
   ComponentCatalogByCategory,
@@ -66,7 +68,10 @@ interface AdminApiDataPanelProps {
   currentUser: User;
   fleetShips: TrackedShip[];
   stockCache: Record<string, ShipStockProfile>;
-  onUpdateStockCache: (updates: Record<string, ShipStockProfile>) => void;
+  onUpdateStockCache: (
+    updates: Record<string, ShipStockProfile>,
+    matchedShipUuids?: Record<string, MatchedShipUuidInfo>,
+  ) => void;
   onUpdateComponentCatalog: (catalog: ComponentCatalogByCategory) => void;
   onNotify: (message: string) => void;
   onLiveVersionDetected?: (info: {
@@ -286,7 +291,7 @@ export function AdminApiDataPanel({
       });
 
       onUpdateComponentCatalog(result.componentCatalog);
-      onUpdateStockCache(result.updatedStockProfiles);
+      onUpdateStockCache(result.updatedStockProfiles, result.matchedShipUuids);
       refreshSnapshot();
 
       const activeVer = result.detectedVersion || effectiveTargetVersion;
@@ -303,7 +308,10 @@ export function AdminApiDataPanel({
       setApiConfig(saved.config);
       setAppConfigRulesNeedDeploy(saved.appConfigRulesNeedDeploy);
 
-      const failSuffix = result.stockFailed > 0 ? ` (${result.stockFailed} ship baselines failed)` : '';
+      const failSuffix =
+        result.stockFailed > 0
+          ? ` (${result.stockFailed} failed: ${result.stockFailedNames.slice(0, 4).join(', ')}${result.stockFailedNames.length > 4 ? '…' : ''})`
+          : '';
       const pushSuffix = alsoPushToAllUsers
         ? ` · Published Epoch #${saved.config.cacheEpoch} to all users`
         : '';
@@ -454,12 +462,12 @@ export function AdminApiDataPanel({
     onNotify('Cleared all cached component categories.');
   };
 
-  const handleRefreshAllBaselines = async (includeFleetMissing = false) => {
+  const handleRefreshAllBaselines = async (includeFleetMissing = true) => {
     setBusyKey('baselines-all');
     const targets = [
       ...Object.values(stockCache).map((p) => ({ uuid: p.uuid, name: p.name })),
       ...(includeFleetMissing
-        ? fleetShips.map((s) => ({ uuid: s.shipUuid, name: s.name }))
+        ? fleetShips.map((s) => ({ uuid: s.shipUuid, name: s.name, shipId: s.id }))
         : []),
     ];
     if (targets.length === 0) {
@@ -473,11 +481,16 @@ export function AdminApiDataPanel({
       const res = await refreshStockBaselinesBatch(targets, (done, total, name) => {
         setBatchStatusMsg(`Refreshing stock baseline: ${name} (${done}/${total})…`);
       });
-      onUpdateStockCache(res.updatedProfiles);
+      onUpdateStockCache(res.updatedProfiles, res.matchedShipUuids);
       refreshSnapshot();
+      const failedNames = res.failed.map((f) => f.name);
+      const failDetail =
+        failedNames.length > 0
+          ? ` (${failedNames.length} failed: ${failedNames.slice(0, 4).join(', ')}${failedNames.length > 4 ? '…' : ''})`
+          : '';
       const msg = `Refreshed ${res.succeeded} ship stock baseline${
         res.succeeded === 1 ? '' : 's'
-      }${res.failed.length > 0 ? ` (${res.failed.length} failed)` : ''}.`;
+      }${failDetail}.`;
       setBatchStatusMsg(msg);
       onNotify(msg);
     } catch (err) {
@@ -530,7 +543,7 @@ export function AdminApiDataPanel({
   }, [stockCache, baselineSearch]);
 
   const missingFleetBaselineCount = useMemo(() => {
-    return fleetShips.filter((s) => !s.shipUuid || !stockCache[s.shipUuid]).length;
+    return fleetShips.filter((s) => !findStockProfileForShip(s, stockCache)).length;
   }, [fleetShips, stockCache]);
 
   const staleBaselineCount = useMemo(() => {
@@ -1170,7 +1183,7 @@ export function AdminApiDataPanel({
             <button
               type="button"
               disabled={isAnyBusy}
-              onClick={() => void handleRefreshAllBaselines(false)}
+              onClick={() => void handleRefreshAllBaselines(true)}
               className="inline-flex items-center gap-1.5 rounded-[4px] bg-fd-olive px-3.5 py-2 font-display text-xs font-bold uppercase tracking-[0.05em] text-fd-cream transition hover:bg-fd-olive-soft disabled:opacity-50 cursor-pointer"
             >
               {busyKey === 'baselines-all' ? (
@@ -1178,7 +1191,8 @@ export function AdminApiDataPanel({
               ) : (
                 <RefreshCw className="h-3.5 w-3.5" />
               )}
-              Refresh All ({snapshot.stockBaselines.count})
+              Refresh All ({snapshot.stockBaselines.count}
+              {missingFleetBaselineCount > 0 ? ` + ${missingFleetBaselineCount} fleet` : ''})
             </button>
             {missingFleetBaselineCount > 0 && (
               <button

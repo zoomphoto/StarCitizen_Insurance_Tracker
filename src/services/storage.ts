@@ -41,13 +41,40 @@ export function loadShips(): TrackedShip[] {
   }
 }
 
+// Disposable rebuildable caches that can be evicted if localStorage nears its 5MB quota
+const EVICTABLE_CACHE_KEYS = [
+  'hangar_ledger_vehicle_compat_v1',
+  'hangar_ledger_vehicle_compat_v2',
+  'hangar_ledger_component_catalog_v2',
+];
+
 export function saveShips(ships: TrackedShip[]): void {
+  // Never keep huge inline base64 previews in localStorage when a cloud screenshotUrl exists
+  const compact = ships.map((s) =>
+    s.screenshotUrl && s.screenshotDataUrl ? { ...s, screenshotDataUrl: undefined } : s,
+  );
   try {
-    localStorage.setItem(SHIPS_STORAGE_KEY, JSON.stringify(ships));
+    localStorage.setItem(SHIPS_STORAGE_KEY, JSON.stringify(compact));
   } catch (err) {
     console.warn('Storage quota warning, retrying without large screenshot previews:', err);
-    const trimmed = ships.map((s) => ({ ...s, screenshotDataUrl: undefined }));
-    localStorage.setItem(SHIPS_STORAGE_KEY, JSON.stringify(trimmed));
+    const trimmed = compact.map((s) => ({ ...s, screenshotDataUrl: undefined }));
+    try {
+      localStorage.setItem(SHIPS_STORAGE_KEY, JSON.stringify(trimmed));
+    } catch {
+      // Last resort: evict large disposable API caches and retry
+      for (const key of EVICTABLE_CACHE_KEYS) {
+        try {
+          localStorage.removeItem(key);
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        localStorage.setItem(SHIPS_STORAGE_KEY, JSON.stringify(trimmed));
+      } catch {
+        // ignore
+      }
+    }
   }
 }
 
@@ -66,10 +93,41 @@ export function loadStockCache(): Record<string, ShipStockProfile> {
 }
 
 export function saveStockCache(cache: Record<string, ShipStockProfile>): void {
+  const serialized = JSON.stringify(cache);
   try {
-    localStorage.setItem(STOCK_CACHE_KEY, JSON.stringify(cache));
+    localStorage.setItem(STOCK_CACHE_KEY, serialized);
+    return;
   } catch {
-    // Ignore quota error on cache
+    // Quota exceeded — free space from large disposable rebuildable caches & retry
+  }
+
+  for (const key of EVICTABLE_CACHE_KEYS) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // ignore
+    }
+  }
+
+  try {
+    localStorage.setItem(STOCK_CACHE_KEY, serialized);
+    return;
+  } catch {
+    // Also strip inline base64 screenshots from stored ships if still over quota
+  }
+
+  try {
+    const rawShips = localStorage.getItem(SHIPS_STORAGE_KEY);
+    if (rawShips) {
+      const parsedShips = JSON.parse(rawShips) as TrackedShip[];
+      if (Array.isArray(parsedShips)) {
+        const trimmed = parsedShips.map((s) => ({ ...s, screenshotDataUrl: undefined }));
+        localStorage.setItem(SHIPS_STORAGE_KEY, JSON.stringify(trimmed));
+      }
+    }
+    localStorage.setItem(STOCK_CACHE_KEY, serialized);
+  } catch {
+    // Give up only if browser storage is completely unavailable
   }
 }
 
