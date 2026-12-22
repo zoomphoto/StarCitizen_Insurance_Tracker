@@ -113,7 +113,17 @@ function mergeStockCaches(
     const rTs = Date.parse(rProf.fetchedAt || '') || 0;
     const lTs = Date.parse(lProf.fetchedAt || '') || 0;
     if (rTs >= lTs) {
-      merged[uuid] = rProf;
+      merged[uuid] = {
+        ...rProf,
+        imageUrl: rProf.imageUrl || lProf.imageUrl,
+        imageOriginalUrl: rProf.imageOriginalUrl || lProf.imageOriginalUrl,
+      };
+    } else if (!lProf.imageUrl && rProf.imageUrl) {
+      merged[uuid] = {
+        ...lProf,
+        imageUrl: rProf.imageUrl,
+        imageOriginalUrl: rProf.imageOriginalUrl,
+      };
     }
   }
   return merged;
@@ -122,7 +132,7 @@ function mergeStockCaches(
 function stockCacheSignature(cache: Record<string, ShipStockProfile>): string {
   return Object.entries(cache)
     .filter(([, p]) => Boolean(p && p.uuid && p.stockComponents.length > 0))
-    .map(([uuid, p]) => `${uuid}@${p.fetchedAt || ''}`)
+    .map(([uuid, p]) => `${uuid}@${p.fetchedAt || ''}${p.imageUrl ? '#img' : ''}`)
     .sort()
     .join('|');
 }
@@ -993,6 +1003,49 @@ export default function App() {
     reconcileAndNotify(updated);
   };
 
+  const handleSetShipsPledge = (shipIds: string[], pledged: boolean) => {
+    const idSet = new Set(shipIds);
+    if (idSet.size === 0) return;
+    const now = new Date().toISOString();
+    const touched: TrackedShip[] = [];
+
+    setShips((prev) =>
+      prev.map((ship) => {
+        if (!idSet.has(ship.id)) return ship;
+        if (pledged) {
+          if (ship.rsiPledge?.inHangar) return ship;
+          const updated: TrackedShip = {
+            ...ship,
+            rsiPledge: {
+              pledgeId: `manual-${ship.id}`,
+              pledgeName: ship.name,
+              shipTitle: ship.name,
+              manufacturer: ship.manufacturer,
+              syncedAt: now,
+              inHangar: true,
+            },
+          };
+          touched.push(updated);
+          return updated;
+        }
+        if (!ship.rsiPledge) return ship;
+        const copy: TrackedShip = { ...ship };
+        delete copy.rsiPledge;
+        touched.push(copy);
+        return copy;
+      }),
+    );
+
+    if (touched.length > 0) {
+      persistShipsToCloud(touched);
+      setToastMessage(
+        touched.length === 1
+          ? `${touched[0].name} marked as ${pledged ? 'RSI Pledged' : 'In-Game'}.`
+          : `Marked ${touched.length} ships as ${pledged ? 'RSI Pledged' : 'In-Game'}.`,
+      );
+    }
+  };
+
   const handleDeleteShip = (shipId: string) => {
     const target = ships.find((s) => s.id === shipId);
     const remainingShips = ships.filter((s) => s.id !== shipId);
@@ -1638,6 +1691,7 @@ export default function App() {
               stockProfile={findStockProfileForShip(selectedShip, stockCache)}
               componentCatalog={componentCatalog}
               onEnsureCatalogCategories={ensureCatalogCategories}
+              onCacheStock={handleCacheStock}
               shoppingItems={shoppingList}
               onBack={() => navigate({ page: 'fleet' })}
               onUpdateShip={handleUpdateShip}
@@ -1680,6 +1734,7 @@ export default function App() {
             onSelectShip={(slug) => navigate({ page: 'ship', slug })}
             onDeleteShip={handleDeleteShip}
             onDeleteShipsBulk={handleDeleteShipsBulk}
+            onSetShipsPledge={handleSetShipsPledge}
             onOpenImport={() => {
               setRescanTarget(null);
               setImportInitialTab('screenshot');

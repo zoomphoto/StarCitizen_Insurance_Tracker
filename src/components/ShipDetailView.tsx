@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   Image as ImageIcon,
+  Maximize2,
   Palette,
   Pencil,
   Plus,
@@ -24,12 +25,14 @@ import {
   resolveComponentInfo,
 } from '../services/componentCatalog';
 import { compareLoadoutToStock } from '../services/diffEngine';
+import { fetchVehicleImage } from '../services/wikiApi';
 import type {
   ComponentCatalogByCategory,
   ComponentCategory,
   ComponentDiff,
   LoadoutItem,
   ReplacedStockInfo,
+  RsiPledgeInfo,
   ShipStockProfile,
   ShoppingListItem,
   TrackedShip,
@@ -41,6 +44,7 @@ interface ShipDetailViewProps {
   stockProfile?: ShipStockProfile;
   componentCatalog: ComponentCatalogByCategory;
   onEnsureCatalogCategories: (categories: ComponentCategory[]) => void;
+  onCacheStock?: (profile: ShipStockProfile) => void;
   shoppingItems: ShoppingListItem[];
   onBack: () => void;
   onUpdateShip: (updated: TrackedShip) => void;
@@ -52,6 +56,15 @@ interface ShipDetailViewProps {
   onOpenShoppingList: () => void;
 }
 
+const INSURANCE_PRESETS = [
+  { label: 'LTI', value: 'Lifetime Insurance' },
+  { label: '10 Year', value: '10 Year Insurance' },
+  { label: '24 Month', value: '24 Month Insurance' },
+  { label: '12 Month', value: '12 Month Insurance' },
+  { label: '6 Month', value: '6 Month Insurance' },
+  { label: '3 Month', value: '3 Month Insurance' },
+] as const;
+
 type DetailTab = 'all' | 'upgrades' | 'stock' | 'replaced';
 
 export function ShipDetailView({
@@ -59,6 +72,7 @@ export function ShipDetailView({
   stockProfile,
   componentCatalog,
   onEnsureCatalogCategories,
+  onCacheStock,
   shoppingItems,
   onBack,
   onUpdateShip,
@@ -76,6 +90,51 @@ export function ShipDetailView({
   const [syncError, setSyncError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [upgradeTargetItem, setUpgradeTargetItem] = useState<LoadoutItem | null>(null);
+
+  // Ship thumbnail from Star Citizen Wiki (auto-hydrates for older cached stock profiles)
+  const [fetchedShipImage, setFetchedShipImage] = useState<{
+    shipId: string;
+    imageUrl?: string;
+    imageOriginalUrl?: string;
+  } | null>(null);
+  const [brokenThumbnailUrl, setBrokenThumbnailUrl] = useState<string | null>(null);
+  const [lightboxShipId, setLightboxShipId] = useState<string | null>(null);
+
+  const shipThumbnailUrl =
+    stockProfile?.imageUrl ||
+    (fetchedShipImage?.shipId === ship.id ? fetchedShipImage.imageUrl : undefined);
+  const shipFullImageUrl =
+    stockProfile?.imageOriginalUrl ||
+    (fetchedShipImage?.shipId === ship.id ? fetchedShipImage.imageOriginalUrl : undefined) ||
+    shipThumbnailUrl;
+  const thumbnailBroken = Boolean(shipThumbnailUrl && brokenThumbnailUrl === shipThumbnailUrl);
+  const showShipImageLightbox = lightboxShipId === ship.id;
+
+  useEffect(() => {
+    if (stockProfile?.imageUrl) return;
+    let cancelled = false;
+    fetchVehicleImage({
+      uuid: ship.shipUuid || stockProfile?.uuid,
+      name: ship.name,
+    }).then((res) => {
+      if (cancelled || !res.imageUrl) return;
+      setFetchedShipImage({
+        shipId: ship.id,
+        imageUrl: res.imageUrl,
+        imageOriginalUrl: res.imageOriginalUrl,
+      });
+      if (stockProfile && onCacheStock) {
+        onCacheStock({
+          ...stockProfile,
+          imageUrl: res.imageUrl,
+          imageOriginalUrl: res.imageOriginalUrl,
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [ship.id, ship.shipUuid, ship.name, stockProfile, onCacheStock]);
 
   const shipActivePlans = useMemo(
     () => shoppingItems.filter((p) => p.shipId === ship.id && p.status !== 'installed'),
@@ -99,6 +158,52 @@ export function ShipDetailView({
   const [notesDraft, setNotesDraft] = useState(ship.notes || '');
   const [editingNickname, setEditingNickname] = useState(false);
   const [nicknameDraft, setNicknameDraft] = useState(ship.nickname || '');
+
+  // Manual RSI Pledge editing
+  const [editingPledge, setEditingPledge] = useState(false);
+  const [pledgeInsuranceDraft, setPledgeInsuranceDraft] = useState('');
+  const [pledgeNameDraft, setPledgeNameDraft] = useState('');
+  const [pledgeMeltDraft, setPledgeMeltDraft] = useState('');
+  const [pledgeDateDraft, setPledgeDateDraft] = useState('');
+
+  const openPledgeEditor = () => {
+    setPledgeInsuranceDraft(ship.rsiPledge?.insurance || '');
+    setPledgeNameDraft(
+      ship.rsiPledge?.pledgeName && ship.rsiPledge.pledgeName !== ship.name
+        ? ship.rsiPledge.pledgeName
+        : '',
+    );
+    setPledgeMeltDraft(ship.rsiPledge?.meltValue || '');
+    setPledgeDateDraft(ship.rsiPledge?.pledgeDate || '');
+    setEditingPledge(true);
+  };
+
+  const savePledge = () => {
+    const existing = ship.rsiPledge;
+    const nextPledge: RsiPledgeInfo = {
+      pledgeId: existing?.pledgeId || `manual-${ship.id}`,
+      pledgeName: pledgeNameDraft.trim() || ship.name,
+      shipTitle: existing?.shipTitle || ship.name,
+      manufacturer: existing?.manufacturer || ship.manufacturer,
+      insurance: pledgeInsuranceDraft.trim() || undefined,
+      pledgeDate: pledgeDateDraft.trim() || undefined,
+      meltValue: pledgeMeltDraft.trim() || undefined,
+      syncedAt: new Date().toISOString(),
+      inHangar: true,
+    };
+    onUpdateShip({
+      ...ship,
+      rsiPledge: nextPledge,
+    });
+    setEditingPledge(false);
+  };
+
+  const removePledge = () => {
+    const copy = { ...ship };
+    delete copy.rsiPledge;
+    onUpdateShip(copy);
+    setEditingPledge(false);
+  };
 
   // Ensure Wiki component metadata is fetched for every category on this ship & its stock profile
   useEffect(() => {
@@ -350,8 +455,29 @@ export function ShipDetailView({
           <div className="w-32 bg-fd-vermilion" />
           <div className="w-20 bg-fd-olive" />
         </div>
-        <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
-          <div>
+        <div className="flex flex-col gap-6">
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
+            {shipThumbnailUrl && !thumbnailBroken && (
+              <button
+                type="button"
+                onClick={() => setLightboxShipId(ship.id)}
+                title={`View full ${ship.name} image`}
+                className="group relative aspect-video w-full shrink-0 overflow-hidden rounded-[4px] border border-slate-200 bg-fd-charcoal shadow-xs transition hover:border-fd-vermilion sm:w-52 md:w-60 dark:border-fd-steel cursor-pointer"
+              >
+                <img
+                  src={shipThumbnailUrl}
+                  alt={ship.name}
+                  loading="eager"
+                  onError={() => setBrokenThumbnailUrl(shipThumbnailUrl)}
+                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                />
+                <span className="pointer-events-none absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-[3px] bg-fd-charcoal/80 px-1.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-fd-cream opacity-0 backdrop-blur-xs transition group-hover:opacity-100">
+                  <Maximize2 className="h-3 w-3" />
+                  Expand
+                </span>
+              </button>
+            )}
+            <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-3">
               <h1 className="font-display text-3xl font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
                 {ship.name}
@@ -424,25 +550,36 @@ export function ShipDetailView({
                   All Stock
                 </span>
               ) : null}
-              {ship.rsiPledge?.inHangar && (
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-[2px] border px-3 py-1 font-mono text-xs font-semibold uppercase ${
+              {ship.rsiPledge?.inHangar ? (
+                <button
+                  type="button"
+                  onClick={openPledgeEditor}
+                  className={`inline-flex items-center gap-1.5 rounded-[2px] border px-3 py-1 font-mono text-xs font-semibold uppercase transition hover:brightness-110 cursor-pointer ${
                     /lifetime|lti/i.test(ship.rsiPledge.insurance || '')
                       ? 'border-fd-vermilion/50 bg-fd-vermilion/15 text-fd-vermilion dark:bg-fd-vermilion/25 dark:text-fd-cream'
                       : 'border-fd-olive/50 bg-fd-olive/15 text-fd-olive dark:bg-fd-olive/35 dark:text-fd-cream'
                   }`}
-                  title={`Pledge: ${ship.rsiPledge.pledgeName}`}
+                  title={`Click to edit pledge (${ship.rsiPledge.pledgeName})`}
                 >
                   <Award className="h-3.5 w-3.5" />
                   RSI Pledge
                   {ship.rsiPledge.insurance ? ` · ${ship.rsiPledge.insurance}` : ''}
-                </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={openPledgeEditor}
+                  className="inline-flex items-center gap-1.5 rounded-[4px] border border-dashed border-slate-300 px-2.5 py-1 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-khaki-dark transition hover:border-fd-vermilion hover:text-fd-vermilion dark:border-fd-steel dark:text-fd-khaki dark:hover:border-fd-vermilion dark:hover:text-fd-cream cursor-pointer"
+                >
+                  <Award className="h-3.5 w-3.5" />
+                  + Mark as Pledge
+                </button>
               )}
             </div>
             <p className="mt-1.5 text-sm text-fd-khaki-dark dark:text-fd-khaki">
               {ship.role} · {ship.manufacturer}
             </p>
-            {ship.rsiPledge?.inHangar && (
+            {ship.rsiPledge?.inHangar && !editingPledge && (
               <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-slate-500 dark:text-fd-khaki">
                 <span>
                   Pledge:{' '}
@@ -454,15 +591,140 @@ export function ShipDetailView({
                 {ship.rsiPledge.meltValue && <span>· Melt: {ship.rsiPledge.meltValue}</span>}
                 <button
                   type="button"
-                  onClick={() => {
-                    const copy = { ...ship };
-                    delete copy.rsiPledge;
-                    onUpdateShip(copy);
-                  }}
+                  onClick={openPledgeEditor}
+                  className="font-sans font-medium text-fd-olive hover:underline dark:text-fd-olive-pale cursor-pointer"
+                >
+                  Edit pledge
+                </button>
+                <button
+                  type="button"
+                  onClick={removePledge}
                   className="font-sans font-medium text-fd-khaki hover:text-fd-vermilion hover:underline cursor-pointer"
                 >
                   Unlink pledge
                 </button>
+              </div>
+            )}
+            {editingPledge && (
+              <div className="mt-3 max-w-2xl rounded-[4px] border border-fd-olive/40 bg-fd-cream p-4 dark:border-fd-steel dark:bg-fd-charcoal/80">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-charcoal dark:text-fd-cream">
+                    <Award className="h-4 w-4 text-fd-vermilion" />
+                    {ship.rsiPledge?.inHangar ? 'Edit RSI Pledge Details' : 'Mark Ship as RSI Pledge'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditingPledge(false)}
+                    aria-label="Close pledge editor"
+                    className="rounded-[3px] p-1 text-fd-khaki hover:text-fd-charcoal dark:hover:text-fd-cream cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="mt-3 space-y-3">
+                  <div>
+                    <label className="mb-1.5 block font-display text-[11px] font-semibold uppercase tracking-[0.06em] text-fd-khaki-dark dark:text-fd-khaki">
+                      Insurance (optional)
+                    </label>
+                    <div className="mb-2 flex flex-wrap gap-1.5">
+                      {INSURANCE_PRESETS.map((preset) => {
+                        const active =
+                          pledgeInsuranceDraft.trim().toLowerCase() === preset.value.toLowerCase();
+                        return (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() =>
+                              setPledgeInsuranceDraft(active ? '' : preset.value)
+                            }
+                            className={`rounded-[3px] px-2.5 py-1 font-mono text-xs font-semibold transition cursor-pointer ${
+                              active
+                                ? 'bg-fd-vermilion text-fd-cream'
+                                : 'border border-slate-200 bg-fd-cream-card text-slate-700 hover:border-fd-olive dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="text"
+                      value={pledgeInsuranceDraft}
+                      onChange={(e) => setPledgeInsuranceDraft(e.target.value)}
+                      placeholder="e.g. Lifetime Insurance, 120 Month Insurance, 6 Month Insurance"
+                      className="w-full rounded-[4px] border border-slate-300 bg-fd-cream-card px-3 py-1.5 text-sm text-fd-charcoal placeholder:text-fd-khaki-dark/70 focus:border-fd-vermilion focus:outline-none dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream dark:placeholder:text-fd-khaki"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div>
+                      <label className="mb-1 block font-display text-[11px] font-semibold uppercase tracking-[0.06em] text-fd-khaki-dark dark:text-fd-khaki">
+                        Pledge Name (optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={pledgeNameDraft}
+                        onChange={(e) => setPledgeNameDraft(e.target.value)}
+                        placeholder={ship.name}
+                        className="w-full rounded-[4px] border border-slate-300 bg-fd-cream-card px-3 py-1.5 text-sm text-fd-charcoal placeholder:text-fd-khaki-dark/70 focus:border-fd-vermilion focus:outline-none dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream dark:placeholder:text-fd-khaki"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block font-display text-[11px] font-semibold uppercase tracking-[0.06em] text-fd-khaki-dark dark:text-fd-khaki">
+                        Melt Value (optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={pledgeMeltDraft}
+                        onChange={(e) => setPledgeMeltDraft(e.target.value)}
+                        placeholder="e.g. $175"
+                        className="w-full rounded-[4px] border border-slate-300 bg-fd-cream-card px-3 py-1.5 text-sm text-fd-charcoal placeholder:text-fd-khaki-dark/70 focus:border-fd-vermilion focus:outline-none dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream dark:placeholder:text-fd-khaki"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block font-display text-[11px] font-semibold uppercase tracking-[0.06em] text-fd-khaki-dark dark:text-fd-khaki">
+                        Pledge Date (optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={pledgeDateDraft}
+                        onChange={(e) => setPledgeDateDraft(e.target.value)}
+                        placeholder="e.g. Nov 2024"
+                        className="w-full rounded-[4px] border border-slate-300 bg-fd-cream-card px-3 py-1.5 text-sm text-fd-charcoal placeholder:text-fd-khaki-dark/70 focus:border-fd-vermilion focus:outline-none dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream dark:placeholder:text-fd-khaki"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={savePledge}
+                        className="rounded-[4px] bg-fd-vermilion px-3.5 py-1.5 font-display text-xs font-bold uppercase tracking-[0.05em] text-fd-cream hover:bg-fd-vermilion-hover cursor-pointer"
+                      >
+                        Save Pledge
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingPledge(false)}
+                        className="rounded-[4px] border border-slate-200 bg-fd-cream-card px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-fd-cream-subtle dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    {ship.rsiPledge?.inHangar && (
+                      <button
+                        type="button"
+                        onClick={removePledge}
+                        className="text-xs font-medium text-fd-vermilion hover:underline cursor-pointer"
+                      >
+                        Mark as In-Game (Remove Pledge)
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
             )}
             {stockProfile?.attachedVehicles && stockProfile.attachedVehicles.length > 0 && (
@@ -473,6 +735,7 @@ export function ShipDetailView({
                 </span>
               </p>
             )}
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -1057,6 +1320,43 @@ export function ShipDetailView({
           }}
           onClose={() => setUpgradeTargetItem(null)}
         />
+      )}
+
+      {showShipImageLightbox && shipFullImageUrl && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-fd-charcoal/85 p-4 backdrop-blur-xs"
+          onClick={() => setLightboxShipId(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${ship.name} full image`}
+        >
+          <div
+            className="relative max-h-[90vh] max-w-5xl overflow-hidden rounded-[6px] border border-fd-steel bg-fd-carbon shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-4 border-b border-fd-steel px-4 py-2.5">
+              <div className="font-display text-sm font-bold uppercase tracking-[0.05em] text-fd-cream">
+                {ship.name}
+                <span className="ml-2 font-sans text-xs font-normal normal-case text-fd-khaki">
+                  {ship.manufacturer}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLightboxShipId(null)}
+                aria-label="Close image preview"
+                className="rounded-[4px] p-1 text-fd-khaki hover:bg-fd-steel hover:text-fd-cream cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <img
+              src={shipFullImageUrl}
+              alt={ship.name}
+              className="max-h-[82vh] w-auto max-w-full object-contain bg-fd-charcoal"
+            />
+          </div>
+        </div>
       )}
     </div>
   );

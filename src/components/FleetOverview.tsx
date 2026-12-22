@@ -17,7 +17,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   CargoLoadoutIcon,
   ClaimTimerIcon,
@@ -28,6 +28,13 @@ import {
 import { normalizeLoadoutItems } from '../services/componentCatalog';
 import { compareLoadoutToStock } from '../services/diffEngine';
 import { buildAppUrl } from '../services/router';
+import {
+  loadFleetViewPrefs,
+  saveFleetViewPrefs,
+  type FleetFilter,
+  type FleetSortDir as SortDir,
+  type FleetSortKey as SortKey,
+} from '../services/storage';
 import { findStockProfileForShip, shipsMatchSameModel } from '../services/wikiApi';
 import type {
   ComponentCatalogByCategory,
@@ -45,21 +52,18 @@ interface FleetOverviewProps {
   onSelectShip: (slug: string) => void;
   onDeleteShip: (shipId: string) => void;
   onDeleteShipsBulk: (shipIds: string[], reasonLabel?: string) => void;
+  onSetShipsPledge: (shipIds: string[], pledged: boolean) => void;
   onOpenImport: () => void;
   onOpenAsopImport: () => void;
   onOpenRsiSync?: () => void;
 }
 
-type FleetFilter = 'all' | 'upgraded' | 'stock' | 'not-updated' | 'pledged' | 'in-game' | 'duplicates';
-type SortKey = 'name' | 'upgrades' | 'livery' | 'updated';
-type SortDir = 'asc' | 'desc';
-
 function formatShortInsurance(insurance?: string): string | null {
   if (!insurance) return null;
   if (/lifetime|lti/i.test(insurance)) return 'LTI';
-  const months = insurance.match(/(\d+)\s*month/i);
+  const months = insurance.match(/(\d+)\s*(?:month|mo\b|m\b)/i);
   if (months) return `${months[1]}m`;
-  const years = insurance.match(/(\d+)\s*year/i);
+  const years = insurance.match(/(\d+)\s*(?:year|yrs?\b|y\b)/i);
   if (years) return `${years[1]}yr`;
   return null;
 }
@@ -104,19 +108,25 @@ export function FleetOverview({
   onSelectShip,
   onDeleteShip,
   onDeleteShipsBulk,
+  onSetShipsPledge,
   onOpenImport,
   onOpenAsopImport,
   onOpenRsiSync,
 }: FleetOverviewProps) {
-  const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<FleetFilter>('all');
-  const [sortKey, setSortKey] = useState<SortKey>('name');
-  const [sortDir, setSortDir] = useState<SortDir>('asc');
+  const [initialPrefs] = useState(() => loadFleetViewPrefs());
+  const [search, setSearch] = useState(initialPrefs.search);
+  const [filter, setFilter] = useState<FleetFilter>(initialPrefs.filter);
+  const [sortKey, setSortKey] = useState<SortKey>(initialPrefs.sortKey);
+  const [sortDir, setSortDir] = useState<SortDir>(initialPrefs.sortDir);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [confirmRowDeleteId, setConfirmRowDeleteId] = useState<string | null>(null);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [dedupeModalOpen, setDedupeModalOpen] = useState(false);
   const [dedupeDeleteIds, setDedupeDeleteIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    saveFleetViewPrefs({ search, filter, sortKey, sortDir });
+  }, [search, filter, sortKey, sortDir]);
 
   const shipsWithDiffs = useMemo(() => {
     return ships.map((ship) => {
@@ -480,8 +490,18 @@ export function FleetOverview({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Scan ships or components (e.g. Polaris, Helix, LTI)..."
-            className="w-full rounded-[4px] border border-slate-200 bg-fd-cream-card py-2.5 pl-10 pr-4 text-sm text-fd-charcoal placeholder:text-fd-khaki-dark/70 transition focus:border-fd-vermilion focus:outline-none focus:ring-2 focus:ring-fd-vermilion/20 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream dark:placeholder:text-fd-khaki dark:focus:border-fd-vermilion"
+            className={`w-full rounded-[4px] border border-slate-200 bg-fd-cream-card py-2.5 pl-10 ${search ? 'pr-9' : 'pr-4'} text-sm text-fd-charcoal placeholder:text-fd-khaki-dark/70 transition focus:border-fd-vermilion focus:outline-none focus:ring-2 focus:ring-fd-vermilion/20 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream dark:placeholder:text-fd-khaki dark:focus:border-fd-vermilion`}
           />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-[3px] p-1 text-fd-khaki transition hover:text-fd-charcoal dark:hover:text-fd-cream cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -494,22 +514,24 @@ export function FleetOverview({
           <FilterPill active={filter === 'stock'} onClick={() => setFilter('stock')}>
             All Stock <span className="ml-1 font-mono tabular-nums opacity-80">{stats.stockShips}</span>
           </FilterPill>
-          {stats.notUpdatedShips > 0 && (
+          {(stats.notUpdatedShips > 0 || filter === 'not-updated') && (
             <FilterPill active={filter === 'not-updated'} onClick={() => setFilter('not-updated')}>
               Pending <span className="ml-1 font-mono tabular-nums opacity-80">{stats.notUpdatedShips}</span>
             </FilterPill>
           )}
-          {duplicateShipIds.size > 0 && (
+          {(duplicateShipIds.size > 0 || filter === 'duplicates') && (
             <FilterPill active={filter === 'duplicates'} onClick={() => setFilter('duplicates')}>
               Duplicates <span className="ml-1 font-mono tabular-nums opacity-80">{duplicateShipIds.size}</span>
             </FilterPill>
           )}
-          {stats.pledgedShips > 0 && (
+          {(stats.pledgedShips > 0 || filter === 'pledged' || filter === 'in-game') && (
             <>
-              <FilterPill active={filter === 'pledged'} onClick={() => setFilter('pledged')}>
-                RSI Pledged <span className="ml-1 font-mono tabular-nums opacity-80">{stats.pledgedShips}</span>
-              </FilterPill>
-              {stats.inGameShips > 0 && (
+              {(stats.pledgedShips > 0 || filter === 'pledged') && (
+                <FilterPill active={filter === 'pledged'} onClick={() => setFilter('pledged')}>
+                  RSI Pledged <span className="ml-1 font-mono tabular-nums opacity-80">{stats.pledgedShips}</span>
+                </FilterPill>
+              )}
+              {(stats.inGameShips > 0 || filter === 'in-game') && (
                 <FilterPill active={filter === 'in-game'} onClick={() => setFilter('in-game')}>
                   In-Game <span className="ml-1 font-mono tabular-nums opacity-80">{stats.inGameShips}</span>
                 </FilterPill>
@@ -581,16 +603,39 @@ export function FleetOverview({
               Clear selection
             </button>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {!confirmBulkDelete ? (
-              <button
-                type="button"
-                onClick={() => setConfirmBulkDelete(true)}
-                className="inline-flex items-center gap-1.5 rounded-[4px] border border-fd-vermilion/50 bg-fd-vermilion/10 px-3.5 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-vermilion transition hover:bg-fd-vermilion hover:text-fd-cream cursor-pointer"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Delete Selected ({activeSelectedIds.size})
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSetShipsPledge(Array.from(activeSelectedIds), true);
+                    setSelectedIds(new Set());
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-[4px] border border-fd-olive/50 bg-fd-olive/12 px-3 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-olive transition hover:bg-fd-olive hover:text-fd-cream dark:border-fd-olive-light/50 dark:bg-fd-olive/30 dark:text-fd-cream cursor-pointer"
+                >
+                  <Award className="h-3.5 w-3.5" />
+                  Mark Pledged
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSetShipsPledge(Array.from(activeSelectedIds), false);
+                    setSelectedIds(new Set());
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-[4px] border border-slate-300 bg-fd-cream-card px-3 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-slate-700 transition hover:border-fd-khaki hover:bg-fd-cream-subtle dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
+                >
+                  Mark In-Game
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmBulkDelete(true)}
+                  className="inline-flex items-center gap-1.5 rounded-[4px] border border-fd-vermilion/50 bg-fd-vermilion/10 px-3.5 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-vermilion transition hover:bg-fd-vermilion hover:text-fd-cream cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete Selected ({activeSelectedIds.size})
+                </button>
+              </>
             ) : (
               <div className="flex items-center gap-2 rounded-[4px] border border-fd-vermilion/50 bg-fd-vermilion/12 px-3 py-1.5">
                 <span className="text-xs font-semibold text-fd-vermilion dark:text-fd-cream">
@@ -631,6 +676,21 @@ export function FleetOverview({
               ? 'Import your fleet from ASOP Fleet Manager screenshots or scan a ship Loadout Estimate to start tracking upgrades.'
               : 'Try clearing your search term or switching filters.'}
           </p>
+          {ships.length > 0 && (search.trim() !== '' || filter !== 'all') && (
+            <div className="mt-5 flex justify-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setFilter('all');
+                }}
+                className="inline-flex items-center gap-2 rounded-[4px] border border-slate-300 bg-fd-cream-card px-4 py-2 font-display text-xs font-semibold uppercase tracking-[0.06em] text-fd-charcoal transition hover:border-fd-vermilion hover:text-fd-vermilion dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream dark:hover:border-fd-vermilion cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+                Clear Filter &amp; Search
+              </button>
+            </div>
+          )}
           {ships.length === 0 && (
             <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
               {onOpenRsiSync && (
@@ -910,6 +970,29 @@ export function FleetOverview({
                               </div>
                             ) : (
                               <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onSetShipsPledge([ship.id], !ship.rsiPledge?.inHangar)
+                                  }
+                                  title={
+                                    ship.rsiPledge?.inHangar
+                                      ? `Marked as RSI Pledge — click to mark ${ship.name} as In-Game`
+                                      : `Mark ${ship.name} as RSI Pledge`
+                                  }
+                                  aria-label={
+                                    ship.rsiPledge?.inHangar
+                                      ? `Unmark ${ship.name} as RSI Pledge`
+                                      : `Mark ${ship.name} as RSI Pledge`
+                                  }
+                                  className={`inline-flex items-center justify-center rounded-[4px] border p-2 transition cursor-pointer ${
+                                    ship.rsiPledge?.inHangar
+                                      ? 'border-fd-olive/45 bg-fd-olive/12 text-fd-olive hover:border-fd-vermilion/50 hover:bg-fd-vermilion/10 hover:text-fd-vermilion dark:border-fd-olive-light/45 dark:bg-fd-olive/30 dark:text-fd-olive-pale'
+                                      : 'border-transparent text-fd-khaki hover:border-fd-olive/40 hover:bg-fd-olive/10 hover:text-fd-olive dark:hover:text-fd-cream'
+                                  }`}
+                                >
+                                  <Award className="h-4 w-4" />
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => setConfirmRowDeleteId(ship.id)}

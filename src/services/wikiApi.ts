@@ -125,6 +125,12 @@ interface RawWikiPort {
   ports?: RawWikiPort[] | null;
 }
 
+interface RawWikiVehicleImage {
+  source?: string | null;
+  original_url?: string | null;
+  thumbnail_url?: string | null;
+}
+
 interface RawWikiVehicle {
   uuid: string;
   name: string;
@@ -136,7 +142,31 @@ interface RawWikiVehicle {
   size_class?: number;
   size?: { en_EN?: string } | string;
   manufacturer?: { name?: string; code?: string };
+  images?: RawWikiVehicleImage[] | null;
   ports?: RawWikiPort[];
+}
+
+function extractVehicleImage(
+  images?: RawWikiVehicleImage[] | null,
+): { imageUrl?: string; imageOriginalUrl?: string } {
+  if (!Array.isArray(images) || images.length === 0) return {};
+  const preferred =
+    images.find(
+      (img) =>
+        img &&
+        typeof img.source === 'string' &&
+        img.source.toLowerCase().includes('starcitizen.tools') &&
+        (img.thumbnail_url || img.original_url),
+    ) || images.find((img) => img && (img.thumbnail_url || img.original_url));
+
+  if (!preferred) return {};
+  const imageUrl =
+    (typeof preferred.thumbnail_url === 'string' && preferred.thumbnail_url.trim()) ||
+    (typeof preferred.original_url === 'string' && preferred.original_url.trim()) ||
+    undefined;
+  const imageOriginalUrl =
+    (typeof preferred.original_url === 'string' && preferred.original_url.trim()) || imageUrl;
+  return { imageUrl, imageOriginalUrl };
 }
 
 export function mapRawTypeToCategory(rawType: string, subType = ''): ComponentCategory | null {
@@ -605,6 +635,8 @@ export async function fetchVehicleStockByUuid(
       ? vehicle.size
       : vehicle.size?.en_EN || (vehicle.size_class ? `Size ${vehicle.size_class}` : undefined);
 
+  const { imageUrl, imageOriginalUrl } = extractVehicleImage(vehicle.images);
+
   return {
     uuid: vehicle.uuid,
     name: vehicle.name,
@@ -612,11 +644,65 @@ export async function fetchVehicleStockByUuid(
     role: vehicle.role || vehicle.career || 'Spaceship',
     career: vehicle.career,
     size: sizeLabel,
+    imageUrl,
+    imageOriginalUrl,
     fetchedAt: new Date().toISOString(),
     gameVersion: typeof vehicle.version === 'string' && vehicle.version.trim() ? vehicle.version.trim() : undefined,
     attachedVehicles: attachedNames.length > 0 ? attachedNames : undefined,
     stockComponents: allComponents,
   };
+}
+
+const vehicleImageMemoryCache = new Map<
+  string,
+  { imageUrl?: string; imageOriginalUrl?: string }
+>();
+
+export async function fetchVehicleImage(opts: {
+  uuid?: string;
+  name: string;
+}): Promise<{ imageUrl?: string; imageOriginalUrl?: string }> {
+  const cacheKey = `${opts.uuid || ''}::${opts.name.trim().toLowerCase()}`;
+  const cached = vehicleImageMemoryCache.get(cacheKey);
+  if (cached) return cached;
+
+  let result: { imageUrl?: string; imageOriginalUrl?: string } = {};
+
+  try {
+    if (opts.uuid) {
+      const res = await fetch(
+        applyWikiVersionToUrl(`${API_BASE}/vehicles/${encodeURIComponent(opts.uuid)}`),
+      );
+      if (res.ok) {
+        const json = await res.json();
+        result = extractVehicleImage(json?.data?.images);
+      }
+    }
+
+    if (!result.imageUrl && opts.name.trim().length >= 2) {
+      const stripped = stripManufacturerPrefix(opts.name.trim());
+      const searchTerm = stripped.length >= 2 ? stripped : opts.name.trim();
+      const res = await fetch(
+        applyWikiVersionToUrl(
+          `${API_BASE}/vehicles?filter[name]=${encodeURIComponent(searchTerm)}&limit=10`,
+        ),
+      );
+      if (res.ok) {
+        const json = await res.json();
+        const rows: RawWikiVehicle[] = Array.isArray(json?.data) ? json.data : [];
+        const exactWithImg = rows.find(
+          (v) => shipsMatchSameModel(v.name, opts.name) && extractVehicleImage(v.images).imageUrl,
+        );
+        const anyWithImg = rows.find((v) => extractVehicleImage(v.images).imageUrl);
+        result = extractVehicleImage((exactWithImg || anyWithImg)?.images);
+      }
+    }
+  } catch {
+    // Non-fatal if offline or API unavailable
+  }
+
+  vehicleImageMemoryCache.set(cacheKey, result);
+  return result;
 }
 
 const SPECIAL_EDITION_RE =

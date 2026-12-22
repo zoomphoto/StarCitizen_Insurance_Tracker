@@ -6,6 +6,43 @@ const SHIPS_STORAGE_KEY = 'hangar_ledger_ships_v1';
 const STOCK_CACHE_KEY = 'hangar_ledger_stock_cache_v1';
 const SHOPPING_LIST_KEY = 'hangar_ledger_shopping_v1';
 const RSI_META_KEY = 'hangar_ledger_rsi_meta_v1';
+const FLEET_VIEW_PREFS_KEY = 'hangar_ledger_fleet_view_v1';
+const FLEET_SEARCH_SESSION_KEY = 'hangar_ledger_fleet_search_v1';
+
+export type FleetFilter =
+  | 'all'
+  | 'upgraded'
+  | 'stock'
+  | 'not-updated'
+  | 'pledged'
+  | 'in-game'
+  | 'duplicates';
+export type FleetSortKey = 'name' | 'upgrades' | 'livery' | 'updated';
+export type FleetSortDir = 'asc' | 'desc';
+
+export interface FleetViewPrefs {
+  search: string;
+  filter: FleetFilter;
+  sortKey: FleetSortKey;
+  sortDir: FleetSortDir;
+}
+
+const VALID_FLEET_FILTERS: ReadonlySet<FleetFilter> = new Set([
+  'all',
+  'upgraded',
+  'stock',
+  'not-updated',
+  'pledged',
+  'in-game',
+  'duplicates',
+]);
+const VALID_FLEET_SORT_KEYS: ReadonlySet<FleetSortKey> = new Set([
+  'name',
+  'upgrades',
+  'livery',
+  'updated',
+]);
+const VALID_FLEET_SORT_DIRS: ReadonlySet<FleetSortDir> = new Set(['asc', 'desc']);
 
 export interface StoredRsiMeta {
   handle?: string;
@@ -166,6 +203,71 @@ export function saveRsiMeta(meta: StoredRsiMeta | undefined): void {
       localStorage.removeItem(RSI_META_KEY);
     } else {
       localStorage.setItem(RSI_META_KEY, JSON.stringify(meta));
+    }
+  } catch {
+    // Ignore quota error
+  }
+}
+
+export function loadFleetViewPrefs(): FleetViewPrefs {
+  const prefs: FleetViewPrefs = {
+    search: '',
+    filter: 'all',
+    sortKey: 'name',
+    sortDir: 'asc',
+  };
+
+  try {
+    const raw = localStorage.getItem(FLEET_VIEW_PREFS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<FleetViewPrefs>;
+      if (parsed && typeof parsed === 'object') {
+        if (parsed.filter && VALID_FLEET_FILTERS.has(parsed.filter)) {
+          prefs.filter = parsed.filter;
+        }
+        if (parsed.sortKey && VALID_FLEET_SORT_KEYS.has(parsed.sortKey)) {
+          prefs.sortKey = parsed.sortKey;
+        }
+        if (parsed.sortDir && VALID_FLEET_SORT_DIRS.has(parsed.sortDir)) {
+          prefs.sortDir = parsed.sortDir;
+        }
+      }
+    }
+  } catch {
+    // Ignore storage / parse errors
+  }
+
+  try {
+    const savedSearch = sessionStorage.getItem(FLEET_SEARCH_SESSION_KEY);
+    if (typeof savedSearch === 'string') {
+      prefs.search = savedSearch;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  return prefs;
+}
+
+export function saveFleetViewPrefs(prefs: FleetViewPrefs): void {
+  try {
+    localStorage.setItem(
+      FLEET_VIEW_PREFS_KEY,
+      JSON.stringify({
+        filter: prefs.filter,
+        sortKey: prefs.sortKey,
+        sortDir: prefs.sortDir,
+      }),
+    );
+  } catch {
+    // Ignore quota error
+  }
+
+  try {
+    if (prefs.search) {
+      sessionStorage.setItem(FLEET_SEARCH_SESSION_KEY, prefs.search);
+    } else {
+      sessionStorage.removeItem(FLEET_SEARCH_SESSION_KEY);
     }
   } catch {
     // Ignore quota error

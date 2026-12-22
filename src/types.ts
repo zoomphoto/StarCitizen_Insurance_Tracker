@@ -120,6 +120,8 @@ export interface ShipStockProfile {
   role: string;
   career?: string;
   size?: string;
+  imageUrl?: string;
+  imageOriginalUrl?: string;
   fetchedAt: string;
   gameVersion?: string;
   attachedVehicles?: string[];

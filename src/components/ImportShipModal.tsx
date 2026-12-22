@@ -1,4 +1,5 @@
 import {
+  Award,
   Camera,
   Check,
   CheckCircle2,
@@ -167,6 +168,11 @@ export function ImportShipModal({
     existingShip?.shipUuid ? stockCache[existingShip.shipUuid] : undefined,
   );
   const [matchingStock, setMatchingStock] = useState(false);
+  const [isPledged, setIsPledged] = useState<boolean>(Boolean(existingShip?.rsiPledge?.inHangar));
+  const [pledgeInsurance, setPledgeInsurance] = useState<string>(
+    existingShip?.rsiPledge?.insurance || '',
+  );
+  const [pledgeTouched, setPledgeTouched] = useState(false);
 
   // Duplicate handling: overwrite an existing ship vs save as a brand-new ship
   const [duplicateAction, setDuplicateAction] = useState<DuplicateAction>('overwrite');
@@ -654,6 +660,31 @@ export function ImportShipModal({
 
     const isNewDataUrl = Boolean(screenshotPreview && screenshotPreview.startsWith('data:'));
 
+    const effectivePledged = pledgeTouched
+      ? isPledged
+      : Boolean(targetBase?.rsiPledge?.inHangar || isPledged);
+    const effectiveInsurance = pledgeTouched
+      ? pledgeInsurance.trim() || undefined
+      : pledgeInsurance.trim() || targetBase?.rsiPledge?.insurance || undefined;
+
+    const resolvedPledge = effectivePledged
+      ? {
+          pledgeId: targetBase?.rsiPledge?.pledgeId || `manual-${finalId}`,
+          pledgeName: targetBase?.rsiPledge?.pledgeName || finalName,
+          shipTitle: targetBase?.rsiPledge?.shipTitle || finalName,
+          manufacturer:
+            targetBase?.rsiPledge?.manufacturer ||
+            manufacturer.trim() ||
+            matchedStock?.manufacturer ||
+            undefined,
+          insurance: effectiveInsurance,
+          pledgeDate: targetBase?.rsiPledge?.pledgeDate,
+          meltValue: targetBase?.rsiPledge?.meltValue,
+          syncedAt: now,
+          inHangar: true,
+        }
+      : undefined;
+
     const saved: TrackedShip = {
       id: finalId,
       slug: finalSlug,
@@ -671,7 +702,7 @@ export function ImportShipModal({
       screenshotDataUrl: isNewDataUrl ? screenshotPreview : targetBase?.screenshotDataUrl,
       screenshotUrl: isNewDataUrl ? targetBase?.screenshotUrl : screenshotPreview || targetBase?.screenshotUrl,
       screenshotStoragePath: targetBase?.screenshotStoragePath,
-      rsiPledge: targetBase?.rsiPledge,
+      rsiPledge: resolvedPledge,
       notes: preservedNotes,
       items: cleanItems,
     };
@@ -2068,6 +2099,64 @@ export function ImportShipModal({
                       placeholder="e.g. 9133"
                       className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     />
+                  </div>
+
+                  {/* Optional RSI Pledge Status */}
+                  <div className="sm:col-span-2 flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 dark:border-slate-700 dark:bg-slate-900">
+                    <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={
+                          pledgeTouched
+                            ? isPledged
+                            : Boolean(
+                                (duplicateAction === 'overwrite' &&
+                                  effectiveOverwriteShip?.rsiPledge?.inHangar) ||
+                                  isPledged,
+                              )
+                        }
+                        onChange={(e) => {
+                          setPledgeTouched(true);
+                          setIsPledged(e.target.checked);
+                        }}
+                        className="h-4 w-4 rounded border-slate-300 accent-amber-600 cursor-pointer"
+                      />
+                      <Award className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                      <span>RSI Pledged Ship</span>
+                    </label>
+                    {(pledgeTouched
+                      ? isPledged
+                      : Boolean(
+                          (duplicateAction === 'overwrite' &&
+                            effectiveOverwriteShip?.rsiPledge?.inHangar) ||
+                            isPledged,
+                        )) && (
+                      <select
+                        value={
+                          pledgeTouched
+                            ? pledgeInsurance
+                            : pledgeInsurance ||
+                              (duplicateAction === 'overwrite'
+                                ? effectiveOverwriteShip?.rsiPledge?.insurance || ''
+                                : '')
+                        }
+                        onChange={(e) => {
+                          setPledgeTouched(true);
+                          setIsPledged(true);
+                          setPledgeInsurance(e.target.value);
+                        }}
+                        aria-label="Pledge insurance"
+                        className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                      >
+                        <option value="">Insurance (optional)</option>
+                        <option value="Lifetime Insurance">Lifetime Insurance (LTI)</option>
+                        <option value="10 Year Insurance">10 Year Insurance</option>
+                        <option value="24 Month Insurance">24 Month Insurance</option>
+                        <option value="12 Month Insurance">12 Month Insurance</option>
+                        <option value="6 Month Insurance">6 Month Insurance</option>
+                        <option value="3 Month Insurance">3 Month Insurance</option>
+                      </select>
+                    )}
                   </div>
 
                   <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 text-sm">
