@@ -1149,7 +1149,7 @@ export function ImportShipModal({
                         >
                           aistudio.google.com/apikey
                         </a>{' '}
-                        — Gemini 2.5 Flash reads glared, dusty, or shadowed terminals with near-100% accuracy.
+                        — Gemini Flash reads glared, dusty, or shadowed terminals with near-100% accuracy.
                       </p>
                       <div className="flex gap-2">
                         <input
@@ -1243,7 +1243,7 @@ export function ImportShipModal({
                         <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 border border-slate-200 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300">
                           <ClipboardPaste className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                           {ocrEngine === 'gemini' && geminiKey.trim()
-                            ? 'Using Gemini 2.5 Flash AI Vision'
+                            ? 'Using Gemini Flash AI Vision'
                             : 'Using local glare-adaptive OCR'}
                         </span>
                         <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 border border-slate-200 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300">

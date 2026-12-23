@@ -864,6 +864,7 @@ export function loadGeminiApiKey(): string {
 }
 
 export function saveGeminiApiKey(key: string): void {
+  cachedWorkingGeminiModel = null;
   try {
     const trimmed = key.trim();
     if (trimmed) {
@@ -874,6 +875,156 @@ export function saveGeminiApiKey(key: string): void {
   } catch {
     // ignore
   }
+}
+
+const PREFERRED_GEMINI_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-flash-latest',
+  'gemini-3.8-flash',
+  'gemini-3-flash-preview',
+  'gemini-flash-lite-latest',
+] as const;
+
+let cachedWorkingGeminiModel: string | null = null;
+
+function extractGeminiErrorMessage(errText: string): string {
+  try {
+    const parsed = JSON.parse(errText);
+    const msg = parsed?.error?.message;
+    if (typeof msg === 'string' && msg.trim()) return msg.trim();
+  } catch {
+    // ignore non-JSON body
+  }
+  return errText.trim().slice(0, 180);
+}
+
+function isGeminiApiKeyError(status: number, errText: string): boolean {
+  if (status === 401 || status === 403) return true;
+  if (status === 400) {
+    return /API_KEY_INVALID|API key not valid|API key expired/i.test(errText);
+  }
+  return false;
+}
+
+function shouldFallbackGeminiModel(status: number, errText: string): boolean {
+  if (status === 404) return true;
+  if (status === 429 && /limit:\s*0\b|free_tier/i.test(errText)) return true;
+  return false;
+}
+
+async function discoverGeminiFlashModels(trimmedKey: string): Promise<string[]> {
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(trimmedKey)}`,
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    const models: Array<{ name?: string; supportedGenerationMethods?: string[] }> = Array.isArray(
+      data?.models,
+    )
+      ? data.models
+      : [];
+    const candidates = models
+      .filter(
+        (m) =>
+          typeof m.name === 'string' &&
+          Array.isArray(m.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes('generateContent'),
+      )
+      .map((m) => m.name!.replace(/^models\//, ''))
+      .filter(
+        (id) =>
+          /^gemini-/i.test(id) &&
+          /flash/i.test(id) &&
+          !/(embedding|tts|audio|live|image|robotics|computer-use|transcribe)/i.test(id),
+      );
+    return candidates.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  } catch {
+    return [];
+  }
+}
+
+async function callGeminiVisionJson<T = Record<string, unknown>>(
+  apiKey: string,
+  prompt: string,
+  mimeType: string,
+  base64Data: string,
+): Promise<{ parsed: T; rawText: string }> {
+  const trimmedKey = apiKey.trim();
+  const payload = JSON.stringify({
+    contents: [
+      {
+        parts: [
+          { text: prompt },
+          { inline_data: { mime_type: mimeType, data: base64Data } },
+        ],
+      },
+    ],
+    generationConfig: {
+      responseMimeType: 'application/json',
+    },
+  });
+
+  const tried = new Set<string>();
+  const queue: string[] = [];
+  if (cachedWorkingGeminiModel) queue.push(cachedWorkingGeminiModel);
+  for (const model of PREFERRED_GEMINI_MODELS) {
+    if (!queue.includes(model)) queue.push(model);
+  }
+
+  let discovered = false;
+  let lastError: Error | null = null;
+
+  while (queue.length > 0) {
+    const model = queue.shift()!;
+    if (tried.has(model)) continue;
+    tried.add(model);
+
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(trimmedKey)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: payload,
+    });
+
+    if (res.ok) {
+      cachedWorkingGeminiModel = model;
+      const json = await res.json();
+      const rawText: string = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      if (!rawText) {
+        throw new Error('Gemini Vision returned an empty response.');
+      }
+      const cleaned = rawText
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '');
+      return { parsed: JSON.parse(cleaned) as T, rawText };
+    }
+
+    const errText = await res.text().catch(() => '');
+    if (isGeminiApiKeyError(res.status, errText)) {
+      throw new Error('Gemini API key was rejected — double-check your key in Google AI Studio.');
+    }
+
+    const detail = extractGeminiErrorMessage(errText);
+    lastError = new Error(`Gemini Vision request failed (${res.status}): ${detail}`);
+
+    if (shouldFallbackGeminiModel(res.status, errText)) {
+      if (cachedWorkingGeminiModel === model) cachedWorkingGeminiModel = null;
+      if (queue.length === 0 && !discovered) {
+        discovered = true;
+        const extraModels = await discoverGeminiFlashModels(trimmedKey);
+        for (const extra of extraModels) {
+          if (!tried.has(extra)) queue.push(extra);
+        }
+      }
+      continue;
+    }
+
+    throw lastError;
+  }
+
+  throw lastError || new Error('No compatible Gemini Vision model is available for this API key.');
 }
 
 /**
@@ -915,43 +1066,16 @@ Return ONLY a JSON object with this exact shape:
 }
 Include EVERY single row in the NAME / QTY / TYPE table (including Liveries, Scraper Beam, Mining Modules, Guns, Turrets, Shield Generator, Quantum Drives, Jump Module, Cooler, Power Plant, Radar, Misc.). Do not include HUD elements outside the modal.`;
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [
-            { text: prompt },
-            { inline_data: { mime_type: mimeType, data: base64Data } },
-          ],
-        },
-      ],
-      generationConfig: {
-        temperature: 0.1,
-        responseMimeType: 'application/json',
-      },
-    }),
-  });
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(
-      res.status === 400 || res.status === 403
-        ? 'Gemini API key was rejected — double-check your key in Google AI Studio.'
-        : `Gemini Vision request failed (${res.status}): ${errText.slice(0, 120)}`,
-    );
-  }
+  const { parsed, rawText } = await callGeminiVisionJson<{
+    shipName?: string;
+    role?: string;
+    totalItems?: number;
+    replacementFee?: number;
+    cooldownTimer?: string;
+    items?: Array<{ name?: string; quantity?: number; rawType?: string }>;
+  }>(apiKey, prompt, mimeType, base64Data);
 
   onProgress?.({ stage: 'Parsing structured loadout...', percent: 88 });
-  const json = await res.json();
-  const rawText: string = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-  if (!rawText) {
-    throw new Error('Gemini Vision returned an empty response.');
-  }
-
-  const parsed = JSON.parse(rawText);
   const rawItems: Array<{ name?: string; quantity?: number; rawType?: string }> = Array.isArray(
     parsed.items,
   )
@@ -1624,43 +1748,11 @@ Return ONLY a JSON object with this exact shape:
 }
 Include every visible vehicle row in top-to-bottom order. Do not include column headers, buttons, or HUD overlays.`;
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [
-            { text: prompt },
-            { inline_data: { mime_type: mimeType, data: base64Data } },
-          ],
-        },
-      ],
-      generationConfig: {
-        temperature: 0.1,
-        responseMimeType: 'application/json',
-      },
-    }),
-  });
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(
-      res.status === 400 || res.status === 403
-        ? 'Gemini API key was rejected — double-check your key in Google AI Studio.'
-        : `Gemini Vision request failed (${res.status}): ${errText.slice(0, 120)}`,
-    );
-  }
+  const { parsed, rawText } = await callGeminiVisionJson<{
+    ships?: Array<{ name?: string; role?: string }>;
+  }>(apiKey, prompt, mimeType, base64Data);
 
   onProgress?.({ stage: 'Matching detected ships to Wiki catalog...', percent: 88 });
-  const json = await res.json();
-  const rawText: string = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-  if (!rawText) {
-    throw new Error('Gemini Vision returned an empty response.');
-  }
-
-  const parsed = JSON.parse(rawText);
   const rawShips: Array<{ name?: string; role?: string }> = Array.isArray(parsed.ships)
     ? parsed.ships
     : [];
