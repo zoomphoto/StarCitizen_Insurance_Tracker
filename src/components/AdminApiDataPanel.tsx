@@ -44,6 +44,12 @@ import {
   refreshComponentCategory,
 } from '../services/componentCatalog';
 import {
+  fetchLiveUexPrices,
+  fetchLocalManifest,
+  shouldUseLocalGameData,
+  type LocalGameDataManifest,
+} from '../services/localGameData';
+import {
   clearPartDetailCache,
   clearVehicleCompatibilityCache,
   fetchVehicleCompatibilityIndex,
@@ -120,6 +126,7 @@ export function AdminApiDataPanel({
   const [checkingVersions, setCheckingVersions] = useState(true);
   const [versionsError, setVersionsError] = useState<string | null>(null);
   const [versionsCheckedAt, setVersionsCheckedAt] = useState<number | null>(null);
+  const [localManifest, setLocalManifest] = useState<LocalGameDataManifest | null>(null);
 
   const [apiConfig, setApiConfig] = useState<GlobalApiSyncConfig>(() => getLocalApiSyncConfig());
   const [appConfigRulesNeedDeploy, setAppConfigRulesNeedDeploy] = useState(false);
@@ -190,6 +197,16 @@ export function AdminApiDataPanel({
         if (!cancelled) setCheckingVersions(false);
       });
 
+    fetchLocalManifest(false)
+      .then((m) => {
+        if (cancelled) return;
+        setLocalManifest(m);
+        refreshSnapshot();
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+
     fetchGlobalApiSyncConfig(true)
       .then((res) => {
         if (cancelled) return;
@@ -204,14 +221,17 @@ export function AdminApiDataPanel({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refreshSnapshot]);
 
   const liveDefaultVersion = useMemo(
     () => versions.find((v) => v.isDefault) || versions[0] || null,
     [versions],
   );
 
-  const effectiveTargetVersion = apiConfig.pinnedVersion || liveDefaultVersion?.code;
+  const usingLocalBundle = Boolean(localManifest && shouldUseLocalGameData(localManifest));
+  const effectiveTargetVersion =
+    apiConfig.pinnedVersion ||
+    (usingLocalBundle ? localManifest?.gameVersion : liveDefaultVersion?.code);
 
   // Detect any dataset whose cached version lags behind the target patch version
   const driftReasons = useMemo(() => {
@@ -249,10 +269,10 @@ export function AdminApiDataPanel({
 
   useEffect(() => {
     onLiveVersionDetected?.({
-      liveDefaultVersion: liveDefaultVersion?.code,
+      liveDefaultVersion: effectiveTargetVersion || liveDefaultVersion?.code,
       hasStaleCaches: driftReasons.length > 0,
     });
-  }, [liveDefaultVersion, driftReasons.length, onLiveVersionDetected]);
+  }, [effectiveTargetVersion, liveDefaultVersion, driftReasons.length, onLiveVersionDetected]);
 
   const isAnyBusy = fullSyncProgress !== null || busyKey !== null || pushingGlobal;
 
@@ -518,6 +538,28 @@ export function AdminApiDataPanel({
     }
   };
 
+  const handleRefreshUexPrices = async () => {
+    setBusyKey('uex-prices');
+    setBatchStatusMsg(null);
+    try {
+      clearUpgradeCatalogCache();
+      clearPartDetailCache();
+      const idx = await fetchLiveUexPrices(true);
+      refreshSnapshot();
+      if (idx) {
+        onNotify(
+          `Refreshed live store prices from UEX Corp API v2 (${idx.totalRows.toLocaleString()} listings across ${idx.uniqueItems.toLocaleString()} items).`,
+        );
+      } else {
+        onNotify('Could not reach UEX Corp API v2 — using snapshot prices in server bundle.');
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to refresh UEX store prices.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const handleClearAllLocalCaches = () => {
     clearAllLocalApiCaches();
     onUpdateComponentCatalog(getCachedComponentCatalog());
@@ -570,20 +612,41 @@ export function AdminApiDataPanel({
               </div>
               <div>
                 <h2 className="font-display text-lg font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
-                  Star Citizen Wiki API &amp; Patch Sync
+                  Game Data Bundle &amp; Live API Sync
                 </h2>
                 <p className="font-mono text-xs text-fd-khaki-dark dark:text-fd-khaki">
-                  Source:{' '}
-                  <a
-                    href="https://api.star-citizen.wiki/api/game-versions"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 underline hover:text-fd-vermilion"
-                  >
-                    api.star-citizen.wiki
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
-                  {versionsCheckedAt && <> · Checked {formatTimeAgo(versionsCheckedAt)}</>}
+                  {usingLocalBundle && localManifest ? (
+                    <>
+                      Data:{' '}
+                      <strong className="text-fd-olive dark:text-fd-olive-pale">
+                        Server JSON ({localManifest.gameVersion})
+                      </strong>{' '}
+                      · Store Prices: <strong>UEX Corp API v2</strong> · Images:{' '}
+                      <a
+                        href="https://api.star-citizen.wiki/api/game-versions"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 underline hover:text-fd-vermilion"
+                      >
+                        api.star-citizen.wiki
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </>
+                  ) : (
+                    <>
+                      Source:{' '}
+                      <a
+                        href="https://api.star-citizen.wiki/api/game-versions"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 underline hover:text-fd-vermilion"
+                      >
+                        api.star-citizen.wiki
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                      {versionsCheckedAt && <> · Checked {formatTimeAgo(versionsCheckedAt)}</>}
+                    </>
+                  )}
                 </p>
               </div>
             </div>
@@ -624,20 +687,28 @@ export function AdminApiDataPanel({
 
         {/* Version Status Strip */}
         <div className="mt-5 grid grid-cols-1 gap-3 md:grid-cols-3">
-          {/* Live Wiki Default Version */}
+          {/* Server Game Data Bundle / Live Wiki Default */}
           <div className="rounded-[4px] border border-slate-200 bg-fd-cream p-4 dark:border-fd-steel dark:bg-fd-charcoal/80">
             <div className="flex items-center justify-between">
               <span className="font-display text-[11px] font-bold uppercase tracking-[0.06em] text-fd-khaki-dark dark:text-fd-khaki">
-                Wiki API Live Default
+                {usingLocalBundle ? 'Server Data.p4k Bundle' : 'Wiki API Live Default'}
               </span>
-              {liveDefaultVersion && (
+              {usingLocalBundle && localManifest ? (
                 <span className="rounded-[2px] bg-fd-olive/15 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-fd-olive dark:bg-fd-olive/40 dark:text-fd-cream">
-                  {liveDefaultVersion.channel}
+                  {localManifest.channel} · LOCAL JSON
                 </span>
+              ) : (
+                liveDefaultVersion && (
+                  <span className="rounded-[2px] bg-fd-olive/15 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-fd-olive dark:bg-fd-olive/40 dark:text-fd-cream">
+                    {liveDefaultVersion.channel}
+                  </span>
+                )
               )}
             </div>
             <div className="mt-2 font-mono text-sm font-bold text-fd-charcoal dark:text-fd-cream">
-              {checkingVersions && !liveDefaultVersion ? (
+              {usingLocalBundle && localManifest ? (
+                localManifest.gameVersion
+              ) : checkingVersions && !liveDefaultVersion ? (
                 <span className="inline-flex items-center gap-2 text-xs text-fd-khaki">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" /> Checking API…
                 </span>
@@ -648,9 +719,16 @@ export function AdminApiDataPanel({
               )}
             </div>
             <div className="mt-1 font-mono text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
-              {liveDefaultVersion?.releasedAt
-                ? `Released ${formatReleaseDate(liveDefaultVersion.releasedAt)}`
-                : 'Live data feed'}
+              {usingLocalBundle && localManifest ? (
+                <>
+                  {localManifest.counts.vehicles} ships · {localManifest.counts.components} parts ·
+                  Wiki: {liveDefaultVersion?.code || 'checking…'}
+                </>
+              ) : liveDefaultVersion?.releasedAt ? (
+                `Released ${formatReleaseDate(liveDefaultVersion.releasedAt)}`
+              ) : (
+                'Live data feed'
+              )}
             </div>
           </div>
 
@@ -670,18 +748,32 @@ export function AdminApiDataPanel({
               className="mt-1.5 w-full rounded-[4px] border border-slate-300 bg-fd-cream-card px-2.5 py-1.5 font-mono text-xs font-semibold text-fd-charcoal focus:border-fd-vermilion focus:outline-none dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream"
             >
               <option value="">
-                Auto — Latest Live ({liveDefaultVersion?.code || 'API Default'})
+                Auto — {localManifest ? `Server Bundle (${localManifest.gameVersion})` : `Latest Live (${liveDefaultVersion?.code || 'API Default'})`}
               </option>
               {versions.map((v) => (
                 <option key={v.code} value={v.code}>
-                  {v.code} {v.isDefault ? '(Default)' : ''} — {formatReleaseDate(v.releasedAt)}
+                  Wiki: {v.code} {v.isDefault ? '(Default)' : ''} — {formatReleaseDate(v.releasedAt)}
                 </option>
               ))}
             </select>
-            <div className="mt-1.5 font-mono text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
-              {apiConfig.pinnedVersion
-                ? 'Pinned to specific build via ?version='
-                : 'Follows API default automatically'}
+            <div className="mt-1.5 flex items-center justify-between gap-2 font-mono text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
+              <span>
+                {apiConfig.pinnedVersion
+                  ? 'Pinned to Wiki build via ?version='
+                  : usingLocalBundle
+                    ? `Live UEX prices ${snapshot.uexPrices.fetchedAt ? formatTimeAgo(snapshot.uexPrices.fetchedAt) : 'snapshot'}`
+                    : 'Follows API default automatically'}
+              </span>
+              {usingLocalBundle && (
+                <button
+                  type="button"
+                  onClick={() => void handleRefreshUexPrices()}
+                  disabled={isAnyBusy}
+                  className="underline hover:text-fd-vermilion disabled:opacity-50 cursor-pointer"
+                >
+                  {busyKey === 'uex-prices' ? 'Refreshing…' : 'Refresh UEX'}
+                </button>
+              )}
             </div>
           </div>
 
@@ -708,16 +800,17 @@ export function AdminApiDataPanel({
           </div>
         </div>
 
-        {/* Informational note about newly released RSI patches */}
+        {/* Informational note about hybrid local Data.p4k + live APIs */}
         <div className="mt-4 flex items-start gap-2.5 rounded-[4px] border border-slate-200 bg-fd-cream-subtle/60 px-3.5 py-2.5 text-xs text-slate-700 dark:border-fd-steel dark:bg-fd-steel/40 dark:text-fd-khaki">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-fd-olive dark:text-fd-olive-pale" />
           <span>
-            <strong className="text-fd-charcoal dark:text-fd-cream">Patch timing note:</strong>{' '}
-            FleetDock pulls live game data from{' '}
-            <code className="font-mono">api.star-citizen.wiki</code>. When CIG drops a new major or
-            weekly patch (e.g., Alpha 5.0), click <strong>Check for New Patch</strong> above — as
-            soon as the Wiki ingests the new build it appears in the version list, and one click on{' '}
-            <strong>Sync All &amp; Push to Users</strong> updates every dataset across the app.
+            <strong className="text-fd-charcoal dark:text-fd-cream">Hybrid Data Architecture:</strong>{' '}
+            Ships, hardpoints, stock loadouts, and component stats load directly from the
+            server-hosted <code className="font-mono">/data/*.json</code> bundle extracted from{' '}
+            <code className="font-mono">Data.p4k</code> via{' '}
+            <code className="font-mono">npm run extract:gamedata</code>. Live in-game shop prices
+            &amp; locations refresh from <strong>UEX Corp API v2</strong>, while ship &amp; item
+            thumbnails load from <code className="font-mono">api.star-citizen.wiki</code>.
           </span>
         </div>
 

@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "source": "local-p4k",
+  "extractor": "StarBreaker v0.4.0",
+  "gameVersion": "5.0.0-LIVE.13468618",
+  "buildVersion": "5.0.205.33738",
+  "branch": "sc-alpha-5.0.0",
+  "channel": "LIVE",
+  "buildDate": "Fri Dec 18 2026 05:20:24 PM CST",
+  "extractedAt": "2026-12-23T23:02:20.472Z",
+  "uexSyncedAt": "2026-12-23T23:01:31.556Z",
+  "counts": {
+    "vehicles": 261,
+    "vehiclesWithStock": 259,
+    "components": 829,
+    "componentsWithUexPrices": 505,
+    "craftableComponents": 461,
+    "byCategory": {
+      "Container": 8,
+      "Cooler": 76,
+      "Jump Module": 5,
+      "Mining Laser": 17,
+      "Mining Module": 31,
+      "Missile": 66,
+      "Missile Rack": 90,
+      "Power Plant": 80,
+      "Quantum Drive": 58,
+      "Radar": 64,
+      "Salvage": 22,
+      "Shield Generator": 63,
+      "Turret": 84,
+      "Weapon": 165
+    }
+  }
+}

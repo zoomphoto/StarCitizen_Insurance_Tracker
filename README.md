@@ -7,7 +7,7 @@ A clean, modern React app for tracking your insured Star Citizen ship loadouts, 
 - **RSI Hangar Connect (`extension/`):** Companion Chrome Extension (Manifest V3) that uses your already-logged-in `robertsspaceindustries.com` session to paginate `/en/account/pledges?page=1..N` on button press, mark matching fleet ships as **Pledged** (with pledge title & insurance), and let you review & add missing pledged ships.
 - **Firebase Cloud Sync (Auth + Firestore + Storage):** Sign in with Google or Email/Password to keep your ships, RSI pledge tags, shopping list, and loadout screenshots synced online across devices.
 - **Screenshot OCR Import (`Ctrl+V`, Drag & Drop, or Browse):** Glare- and bezel-proof local OCR (`tesseract.js`) plus optional **Gemini 2.5 Flash AI Vision** for dusty/shadowed terminals, and batch ASOP Fleet Manager imports.
-- **Live Star Citizen Wiki Integration:** Pulls official stock loadouts (including nested turrets and attached sub-vessels like the Drake Command Module) and live component prices/shop locations directly from `api.star-citizen.wiki`.
+- **Local Star Citizen `Data.p4k` Game Data + Live UEX & Wiki APIs:** Extracts ships, stock loadouts (including nested turrets and attached sub-vessels like the Drake Command Module), hardpoint compatibility, and 5.0 component stats straight from your local `Data.p4k` into server-hosted `public/data/*.json`, while pulling live in-game shop prices/locations from **UEX Corp API v2** and ship/item thumbnail images from `api.star-citizen.wiki`.
 - **In-Game Upgrade Planner & Auto-Updating Shopping List:** Plan upgrades on any slot, view prices and stations grouped **By Station** or **By Ship**, and automatically check items off when you re-insure.
 - **Unique Clean URLs:** Every ship gets its own URL (`/ship/prospector`, `/ship/reclaimer`, `/ship/reclaimer-2`, `/shopping-list`).
 - **Light & Dark Mode + Local JSON Backup:** Zero-flash theme toggle, local cache fallback, and portable JSON export/import.
@@ -18,6 +18,23 @@ A clean, modern React app for tracking your insured Star Citizen ship loadouts, 
 npm install
 npm run dev
 ```
+
+## Updating Game Data from Your Local `Data.p4k`
+
+When CIG releases a new Star Citizen LIVE or PTU patch, regenerate the server-hosted JSON files in `public/data/` directly from your local game install (automatically downloads StarBreaker CLI into `.sc-extract/` and merges live UEX Corp API v2 shop prices):
+
+```powershell
+# Full extraction from C:\Program Files\Roberts Space Industries\StarCitizen\LIVE\Data.p4k
+npm run extract:gamedata
+
+# Optional: extract from PTU/Hotfix instead
+node scripts/extract-gamedata.mjs --sc-dir "C:\Program Files\Roberts Space Industries\StarCitizen\PTU"
+
+# Refresh only UEX shop prices without re-unpacking Data.p4k (~4s)
+node scripts/extract-gamedata.mjs --skip-unpack
+```
+
+Then deploy with `npm run deploy:firebase` (or `npm run deploy` for GitHub Pages) to ship the updated `dist/data/*.json` files to the server — clients automatically detect the new `manifest.json` and refresh stale caches on their next visit.
 
 ## RSI Hangar Connect (Companion Chrome Extension)
 

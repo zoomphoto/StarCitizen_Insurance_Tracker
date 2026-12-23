@@ -45,6 +45,14 @@ import {
   type MatchedShipUuidInfo,
 } from './services/apiSyncManager';
 import {
+  fetchLiveUexPrices,
+  fetchLocalManifest,
+  getAppliedLocalBundleSig,
+  getManifestSignature,
+  setAppliedLocalBundleSig,
+  shouldUseLocalGameData,
+} from './services/localGameData';
+import {
   deleteShipFromCloud,
   deleteShipsFromCloud,
   getCloudUserProfile,
@@ -563,6 +571,62 @@ export default function App() {
     }, 600);
     return () => window.clearTimeout(timer);
   }, [authUser, isAccountBlocked, stockCache]);
+
+  // Check server-hosted Data.p4k JSON bundle on startup so every user automatically upgrades
+  // whenever a new patch (e.g. 5.0.0) is deployed, and warm live UEX Corp shop prices.
+  useEffect(() => {
+    let cancelled = false;
+    fetchLocalManifest(false)
+      .then((manifest) => {
+        if (cancelled || !manifest || !shouldUseLocalGameData(manifest)) return;
+        const sig = getManifestSignature(manifest);
+        const appliedSig = getAppliedLocalBundleSig();
+
+        // Silently warm live UEX Corp store prices in background
+        fetchLiveUexPrices(false).catch(() => null);
+
+        if (appliedSig === sig) return;
+
+        clearAllLocalApiCaches();
+        setAppliedLocalBundleSig(sig);
+        setComponentCatalog({});
+        attemptedAutoStockRef.current.clear();
+
+        const targets = [
+          ...Object.values(stockCacheRef.current).map((p) => ({
+            uuid: p.uuid,
+            name: p.name,
+          })),
+          ...shipsRef.current.map((s) => ({
+            uuid: s.shipUuid,
+            name: s.name,
+            shipId: s.id,
+          })),
+        ];
+        if (targets.length > 0) {
+          refreshStockBaselinesBatch(targets)
+            .then((batchRes) => {
+              if (cancelled) return;
+              if (Object.keys(batchRes.updatedProfiles).length > 0) {
+                applyFetchedStockProfilesRef.current(
+                  batchRes.updatedProfiles,
+                  batchRes.matchedShipUuids,
+                );
+              }
+            })
+            .catch(() => {
+              // Non-fatal
+            });
+        }
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Check global admin API sync config on startup so every user picks up newly pushed Star Citizen patches
   useEffect(() => {

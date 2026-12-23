@@ -8,6 +8,14 @@ import type {
   WikiSearchResult,
 } from '../types';
 import { applyWikiVersionToParams, applyWikiVersionToUrl } from './apiConfig';
+import {
+  applyLiveUexShops,
+  fetchLiveUexPrices,
+  fetchLocalComponents,
+  fetchLocalManifest,
+  fetchLocalStockProfiles,
+  fetchLocalVehicles,
+} from './localGameData';
 
 const API_BASE = 'https://api.star-citizen.wiki/api';
 
@@ -399,6 +407,27 @@ export async function fetchAllVehiclesCatalog(
 
   inflightVehicleCatalog = (async () => {
     try {
+      // 1. Prefer server-hosted local Data.p4k JSON bundle
+      const localVehicles = await fetchLocalVehicles(forceRefresh);
+      if (localVehicles && localVehicles.length > 0) {
+        const manifest = await fetchLocalManifest(false);
+        const detectedVersion = manifest?.gameVersion;
+        const fetchedAt = Date.now();
+        memoryVehicleCatalog = localVehicles;
+        memoryVehicleCatalogFetchedAt = fetchedAt;
+        memoryVehicleCatalogVersion = detectedVersion;
+        try {
+          localStorage.setItem(
+            VEHICLE_CATALOG_STORAGE_KEY,
+            JSON.stringify({ fetchedAt, gameVersion: detectedVersion, vehicles: localVehicles }),
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
+        return localVehicles;
+      }
+
+      // 2. Fallback to api.star-citizen.wiki when local bundle unavailable or historical version pinned
       const fetchInit: RequestInit | undefined = forceRefresh ? { cache: 'no-store' } : undefined;
       const firstUrl = applyWikiVersionToUrl(`${API_BASE}/vehicles?page[size]=50&page[number]=1`);
       const firstRes = await fetch(firstUrl, fetchInit);
@@ -564,6 +593,30 @@ export async function searchVehicles(query: string): Promise<WikiSearchResult[]>
   const trimmed = query.trim();
   if (!trimmed) return [];
 
+  // 1. Search local server-hosted Data.p4k vehicles index first
+  const localVehicles = await fetchLocalVehicles(false);
+  if (localVehicles && localVehicles.length > 0) {
+    const scored = localVehicles
+      .map((v) => ({
+        v,
+        score: Math.max(
+          scoreVehicleCandidate(trimmed, v.displayName),
+          scoreVehicleCandidate(trimmed, v.name),
+        ),
+      }))
+      .filter((x) => x.score >= 30)
+      .sort((a, b) => b.score - a.score || a.v.displayName.length - b.v.displayName.length)
+      .slice(0, 25);
+
+    return scored.map(({ v }) => ({
+      uuid: v.uuid,
+      name: v.name,
+      manufacturer: v.manufacturer || v.manufacturerCode || 'Unknown',
+      role: v.role || 'Spaceship',
+    }));
+  }
+
+  // 2. Fallback to api.star-citizen.wiki
   const tryFetch = async (term: string): Promise<RawWikiVehicle[]> => {
     const url = applyWikiVersionToUrl(`${API_BASE}/vehicles?filter[name]=${encodeURIComponent(term)}&limit=25`);
     const res = await fetch(url);
@@ -593,6 +646,33 @@ export async function fetchVehicleStockByUuid(
   uuid: string,
   forceRefresh = false,
 ): Promise<ShipStockProfile> {
+  // 1. Prefer server-hosted local Data.p4k stock profiles (+ enrich thumbnail from Wiki API)
+  const localProfiles = await fetchLocalStockProfiles(forceRefresh);
+  if (localProfiles) {
+    const direct =
+      localProfiles[uuid] ||
+      Object.values(localProfiles).find((p) => p.uuid.toLowerCase() === uuid.toLowerCase());
+    if (direct && direct.stockComponents.length > 0) {
+      let imageUrl = direct.imageUrl;
+      let imageOriginalUrl = direct.imageOriginalUrl;
+      if (!imageUrl) {
+        try {
+          const img = await fetchVehicleImage({ uuid: direct.uuid, name: direct.name });
+          imageUrl = img.imageUrl;
+          imageOriginalUrl = img.imageOriginalUrl;
+        } catch {
+          // Non-fatal if ship is brand-new and not yet on Wiki
+        }
+      }
+      return {
+        ...direct,
+        imageUrl,
+        imageOriginalUrl,
+      };
+    }
+  }
+
+  // 2. Fallback to api.star-citizen.wiki
   const fetchInit: RequestInit | undefined = forceRefresh ? { cache: 'no-store' } : undefined;
   const url = applyWikiVersionToUrl(`${API_BASE}/vehicles/${encodeURIComponent(uuid)}?include=ports`);
   const res = await fetch(url, fetchInit);
@@ -653,15 +733,56 @@ export async function fetchVehicleStockByUuid(
   };
 }
 
+const VEHICLE_IMAGE_STORAGE_KEY = 'hangar_ledger_vehicle_images_v1';
+const VEHICLE_IMAGE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const vehicleImageMemoryCache = new Map<
   string,
   { imageUrl?: string; imageOriginalUrl?: string }
 >();
+let vehicleImagesHydrated = false;
+
+function hydrateVehicleImageCache(): void {
+  if (vehicleImagesHydrated) return;
+  vehicleImagesHydrated = true;
+  try {
+    const raw = localStorage.getItem(VEHICLE_IMAGE_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as {
+      savedAt?: number;
+      entries?: Record<string, { imageUrl?: string; imageOriginalUrl?: string }>;
+    };
+    if (!parsed?.entries || typeof parsed.savedAt !== 'number') return;
+    if (Date.now() - parsed.savedAt >= VEHICLE_IMAGE_TTL_MS) return;
+    for (const [k, v] of Object.entries(parsed.entries)) {
+      if (v && (v.imageUrl || v.imageOriginalUrl)) {
+        vehicleImageMemoryCache.set(k, v);
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function persistVehicleImageCache(): void {
+  try {
+    const entries: Record<string, { imageUrl?: string; imageOriginalUrl?: string }> = {};
+    for (const [k, v] of vehicleImageMemoryCache.entries()) {
+      if (v.imageUrl || v.imageOriginalUrl) entries[k] = v;
+    }
+    localStorage.setItem(
+      VEHICLE_IMAGE_STORAGE_KEY,
+      JSON.stringify({ savedAt: Date.now(), entries }),
+    );
+  } catch {
+    // ignore quota errors
+  }
+}
 
 export async function fetchVehicleImage(opts: {
   uuid?: string;
   name: string;
 }): Promise<{ imageUrl?: string; imageOriginalUrl?: string }> {
+  hydrateVehicleImageCache();
   const cacheKey = `${opts.uuid || ''}::${opts.name.trim().toLowerCase()}`;
   const cached = vehicleImageMemoryCache.get(cacheKey);
   if (cached) return cached;
@@ -702,6 +823,9 @@ export async function fetchVehicleImage(opts: {
   }
 
   vehicleImageMemoryCache.set(cacheKey, result);
+  if (result.imageUrl || result.imageOriginalUrl) {
+    persistVehicleImageCache();
+  }
   return result;
 }
 
@@ -1199,6 +1323,42 @@ export async function fetchUpgradeCatalog(
     if (cached) return cached;
   }
 
+  // 1. Prefer server-hosted local Data.p4k components + live UEX Corp API v2 shop prices
+  const [localComponents, uexIndex] = await Promise.all([
+    fetchLocalComponents(Boolean(options?.forceRefresh)),
+    fetchLiveUexPrices(Boolean(options?.forceRefresh)),
+  ]);
+
+  if (localComponents && localComponents.length > 0) {
+    const qLower = query.toLowerCase();
+    const filtered = localComponents
+      .filter((it) => {
+        if (it.category !== category) return false;
+        if (size != null && size >= 0 && it.size !== size) return false;
+        if (qLower.length >= 2) {
+          const hay = `${it.name} ${it.manufacturer || ''} ${it.itemClass || ''}`.toLowerCase();
+          if (!hay.includes(qLower)) return false;
+        }
+        return true;
+      })
+      .map((it) => applyLiveUexShops(it, uexIndex));
+
+    const gradeOrder: Record<string, number> = { A: 0, B: 1, C: 2, D: 3 };
+    filtered.sort((a, b) => {
+      const aHasShop = a.shops.length > 0 ? 0 : 1;
+      const bHasShop = b.shops.length > 0 ? 0 : 1;
+      if (aHasShop !== bHasShop) return aHasShop - bHasShop;
+      const ga = a.grade ? (gradeOrder[a.grade] ?? 4) : 4;
+      const gb = b.grade ? (gradeOrder[b.grade] ?? 4) : 4;
+      if (ga !== gb) return ga - gb;
+      return a.name.localeCompare(b.name);
+    });
+
+    catalogCache.set(cacheKey, filtered);
+    return filtered;
+  }
+
+  // 2. Fallback to api.star-citizen.wiki
   const rawItems: RawWikiItem[] = [];
   const maxPages = 4;
 
@@ -1256,6 +1416,37 @@ export async function fetchCatalogItemByName(
   const wikiType = CATEGORY_TO_WIKI_ITEM_TYPE[category];
   if (!wikiType || !name.trim()) return null;
 
+  // 1. Prefer server-hosted local Data.p4k components + live UEX Corp shop prices
+  const [localComponents, uexIndex] = await Promise.all([
+    fetchLocalComponents(false),
+    fetchLiveUexPrices(false),
+  ]);
+  if (localComponents && localComponents.length > 0) {
+    const targetLower = name.trim().toLowerCase();
+    const inCategory = localComponents.filter((it) => it.category === category);
+    const exact = inCategory.find((it) => it.name.trim().toLowerCase() === targetLower);
+    if (exact) return applyLiveUexShops(exact, uexIndex);
+
+    const contains = inCategory.find(
+      (it) =>
+        it.name.toLowerCase().includes(targetLower) || targetLower.includes(it.name.toLowerCase()),
+    );
+    if (contains) return applyLiveUexShops(contains, uexIndex);
+
+    const words = name
+      .replace(/[^a-zA-Z0-9\s-]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 4)
+      .sort((a, b) => b.length - a.length);
+    for (const w of words.slice(0, 2)) {
+      const wl = w.toLowerCase();
+      const hit = inCategory.find((it) => it.name.toLowerCase().includes(wl));
+      if (hit) return applyLiveUexShops(hit, uexIndex);
+    }
+    return null;
+  }
+
+  // 2. Fallback to api.star-citizen.wiki
   const queryTerm = async (term: string): Promise<RawWikiItem[]> => {
     const params = new URLSearchParams();
     params.set('filter[type]', wikiType);

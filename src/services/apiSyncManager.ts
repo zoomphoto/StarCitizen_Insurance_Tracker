@@ -10,6 +10,15 @@ import {
   type ComponentCatalogCacheMeta,
 } from './componentCatalog';
 import {
+  clearLocalGameDataCache,
+  fetchLiveUexPrices,
+  fetchLocalManifest,
+  getCachedLocalManifest,
+  getUexPriceCacheMeta,
+  type LocalGameDataManifest,
+  type UexPriceCacheMeta,
+} from './localGameData';
+import {
   clearPartDetailCache,
   clearVehicleCompatibilityCache,
   fetchVehicleCompatibilityIndex,
@@ -29,6 +38,8 @@ import {
 } from './wikiApi';
 
 export interface ApiCacheSnapshot {
+  localBundle: LocalGameDataManifest | null;
+  uexPrices: UexPriceCacheMeta;
   vehicles: VehiclesCatalogCacheMeta;
   compatibility: VehicleCompatibilityCacheMeta;
   components: ComponentCatalogCacheMeta;
@@ -62,6 +73,8 @@ export function getApiCacheSnapshot(
   }
 
   return {
+    localBundle: getCachedLocalManifest(),
+    uexPrices: getUexPriceCacheMeta(),
     vehicles: getVehiclesCatalogCacheMeta(),
     compatibility: getVehicleCompatibilityCacheMeta(),
     components: getComponentCatalogCacheMeta(),
@@ -79,10 +92,11 @@ export function getApiCacheSnapshot(
 }
 
 /**
- * Clears all local/in-memory Star Citizen Wiki API caches so the next access
- * (or immediate refresh) pulls fresh data from api.star-citizen.wiki.
+ * Clears all local/in-memory game data, UEX price, and Wiki API caches so the next access
+ * (or immediate refresh) pulls fresh data from the server bundle + live APIs.
  */
 export function clearAllLocalApiCaches(): void {
+  clearLocalGameDataCache();
   clearVehiclesCatalogCache();
   clearVehicleCompatibilityCache();
   clearComponentCatalogCache();
@@ -245,18 +259,22 @@ export async function syncAllApiDatasets(options: {
   onProgress?: (progress: FullApiSyncProgress) => void;
 }): Promise<FullApiSyncResult> {
   const { stockCache, fleetShips, onProgress } = options;
-  const totalSteps = 4;
+  const totalSteps = 5;
 
-  // Flush transient in-memory detail/price caches immediately
+  // Flush transient in-memory detail/price caches and reload server manifest
   clearUpgradeCatalogCache();
   clearPartDetailCache();
+  const manifest = await fetchLocalManifest(true);
+  const usingLocal = Boolean(manifest);
 
   // Step 1: Vehicles Catalog
   onProgress?.({
     stepIndex: 1,
     totalSteps,
     label: 'Syncing Ships Index',
-    detail: 'Fetching full vehicle catalog from api.star-citizen.wiki…',
+    detail: usingLocal
+      ? `Loading ${manifest!.gameVersion} ships from server data bundle…`
+      : 'Fetching full vehicle catalog from api.star-citizen.wiki…',
     percent: 8,
   });
   const vehicles = await fetchAllVehiclesCatalog(true);
@@ -266,8 +284,10 @@ export async function syncAllApiDatasets(options: {
     stepIndex: 2,
     totalSteps,
     label: 'Syncing Ship Ports & Compatibility',
-    detail: 'Fetching hardpoints & stock ports for Part Finder…',
-    percent: 28,
+    detail: usingLocal
+      ? 'Loading ship hardpoints & stock ports from server bundle…'
+      : 'Fetching hardpoints & stock ports for Part Finder…',
+    percent: 25,
   });
   const compat = await fetchVehicleCompatibilityIndex(true);
 
@@ -276,11 +296,11 @@ export async function syncAllApiDatasets(options: {
     stepIndex: 3,
     totalSteps,
     label: 'Syncing Component Catalog',
-    detail: 'Fetching all 14 component categories…',
-    percent: 48,
+    detail: 'Loading all 14 component categories…',
+    percent: 42,
   });
   const componentCatalog = await refreshAllComponentCategories((done, total, cat) => {
-    const pct = 48 + Math.round((done / Math.max(1, total)) * 32);
+    const pct = 42 + Math.round((done / Math.max(1, total)) * 22);
     onProgress?.({
       stepIndex: 3,
       totalSteps,
@@ -290,24 +310,34 @@ export async function syncAllApiDatasets(options: {
     });
   });
 
-  // Step 4: Cached Ship Stock Baselines + any ships in current fleet
+  // Step 4: Live Store Prices & Terminals (UEX Corp API v2)
+  onProgress?.({
+    stepIndex: 4,
+    totalSteps,
+    label: 'Refreshing Live Store Prices',
+    detail: 'Fetching latest in-game shop prices & locations from UEX Corp API v2…',
+    percent: 68,
+  });
+  await fetchLiveUexPrices(true).catch(() => null);
+
+  // Step 5: Cached Ship Stock Baselines + any ships in current fleet (+ Wiki ship images)
   const stockTargets: StockRefreshTarget[] = [
     ...Object.values(stockCache).map((p) => ({ uuid: p.uuid, name: p.name })),
     ...fleetShips.map((s) => ({ uuid: s.shipUuid, name: s.name, shipId: s.id })),
   ];
 
   onProgress?.({
-    stepIndex: 4,
+    stepIndex: 5,
     totalSteps,
     label: 'Refreshing Ship Stock Baselines',
     detail: `Updating ${stockTargets.length} ship stock profiles…`,
-    percent: 82,
+    percent: 80,
   });
 
   const stockRes = await refreshStockBaselinesBatch(stockTargets, (done, total, shipName) => {
-    const pct = 82 + Math.round((done / Math.max(1, total)) * 18);
+    const pct = 80 + Math.round((done / Math.max(1, total)) * 20);
     onProgress?.({
-      stepIndex: 4,
+      stepIndex: 5,
       totalSteps,
       label: 'Refreshing Ship Stock Baselines',
       detail: `${shipName} (${done}/${total})`,

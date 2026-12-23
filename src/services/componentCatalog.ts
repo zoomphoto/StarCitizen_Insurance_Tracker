@@ -6,6 +6,7 @@ import type {
   StockComponent,
 } from '../types';
 import { applyWikiVersionToUrl } from './apiConfig';
+import { fetchLocalComponents, fetchLocalManifest } from './localGameData';
 
 const API_BASE = 'https://api.star-citizen.wiki/api';
 const CATALOG_STORAGE_KEY = 'hangar_ledger_component_catalog_v2';
@@ -305,6 +306,34 @@ async function fetchCategorySpecs(
   }
 
   const task = (async () => {
+    // 1. Prefer server-hosted local Data.p4k components bundle
+    const localItems = await fetchLocalComponents(forceRefresh);
+    if (localItems && localItems.length > 0) {
+      const manifest = await fetchLocalManifest(false);
+      const detectedVersion = manifest?.gameVersion;
+      const specs: ComponentSpec[] = localItems
+        .filter((it) => it.category === category)
+        .map((it) => ({
+          uuid: it.uuid,
+          name: it.name,
+          category: it.category,
+          size: it.size,
+          grade: it.grade,
+          itemClass: it.itemClass,
+          manufacturer: it.manufacturer,
+        }));
+      if (specs.length > 0) {
+        memoryCatalog[category] = specs;
+        memoryFetchedAt[category] = Date.now();
+        if (detectedVersion) {
+          memoryGameVersions[category] = detectedVersion;
+        }
+        persistToStorage();
+        return specs;
+      }
+    }
+
+    // 2. Fallback to api.star-citizen.wiki
     const batches = await Promise.all(
       wikiTypes.map((wt) => fetchSingleWikiType(wt, category, forceRefresh)),
     );
@@ -389,9 +418,44 @@ export async function refreshAllComponentCategories(
 ): Promise<ComponentCatalogByCategory> {
   hydrateFromStorage();
   const total = ALL_COMPONENT_CATALOG_CATEGORIES.length;
+
+  // Fast path: load all 14 categories at once from server-hosted local Data.p4k components.json
+  const localItems = await fetchLocalComponents(true);
+  if (localItems && localItems.length > 0) {
+    const manifest = await fetchLocalManifest(false);
+    const detectedVersion = manifest?.gameVersion;
+    const now = Date.now();
+    let completed = 0;
+
+    for (const cat of ALL_COMPONENT_CATALOG_CATEGORIES) {
+      const specs: ComponentSpec[] = localItems
+        .filter((it) => it.category === cat)
+        .map((it) => ({
+          uuid: it.uuid,
+          name: it.name,
+          category: it.category,
+          size: it.size,
+          grade: it.grade,
+          itemClass: it.itemClass,
+          manufacturer: it.manufacturer,
+        }));
+      if (specs.length > 0) {
+        memoryCatalog[cat] = specs;
+        memoryFetchedAt[cat] = now;
+        if (detectedVersion) {
+          memoryGameVersions[cat] = detectedVersion;
+        }
+      }
+      completed += 1;
+      onProgress?.(completed, total, cat);
+    }
+    persistToStorage();
+    return { ...memoryCatalog };
+  }
+
   let completed = 0;
 
-  // Fetch in small batches of 3 to stay fast and polite to api.star-citizen.wiki
+  // Fallback: fetch in small batches of 3 from api.star-citizen.wiki
   const BATCH_SIZE = 3;
   for (let i = 0; i < total; i += BATCH_SIZE) {
     const batch = ALL_COMPONENT_CATALOG_CATEGORIES.slice(i, i + BATCH_SIZE);

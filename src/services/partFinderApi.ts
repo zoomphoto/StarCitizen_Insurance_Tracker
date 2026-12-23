@@ -1,4 +1,5 @@
 import type {
+  CatalogItemStats,
   ComponentCatalogByCategory,
   ComponentCategory,
   ComponentSpec,
@@ -17,6 +18,13 @@ import type {
 import { applyWikiVersionToParams, applyWikiVersionToUrl } from './apiConfig';
 import { formatComponentType, resolveComponentInfo } from './componentCatalog';
 import { compareLoadoutToStock, namesMatch } from './diffEngine';
+import {
+  applyLiveUexShops,
+  fetchLiveUexPrices,
+  fetchLocalCompatibility,
+  fetchLocalComponents,
+  fetchLocalManifest,
+} from './localGameData';
 import {
   findStockProfileForShip,
   mapRawTypeToCategory,
@@ -400,11 +408,226 @@ function parseRawItemDetail(raw: RawWikiItemDetail, fallbackSpec: ComponentSpec)
   };
 }
 
+function buildPartStatsFromCatalogStats(
+  s: CatalogItemStats,
+  category: ComponentCategory,
+): PartStatItem[] {
+  const stats: PartStatItem[] = [];
+  const push = (label: string, value: string | null | undefined, hint?: string) => {
+    if (!value || value === '—') return;
+    stats.push({ label, value, hint });
+  };
+
+  if (category === 'Cooler' && typeof s.coolantGen === 'number' && s.coolantGen > 0) {
+    push('Coolant Gen', `${formatNum(s.coolantGen)} seg/s`);
+  }
+  if (category === 'Power Plant' && typeof s.powerGen === 'number' && s.powerGen > 0) {
+    push('Power Output', `${formatNum(s.powerGen)} seg/s`);
+  }
+  if (category === 'Shield Generator') {
+    if (typeof s.shieldHealth === 'number' && s.shieldHealth > 0) {
+      push('Shield Pool', `${formatNum(s.shieldHealth)} HP`);
+    }
+    if (typeof s.shieldRegen === 'number' && s.shieldRegen > 0) {
+      push('Regen Rate', `${formatNum(s.shieldRegen)} HP/s`);
+    }
+    if (typeof s.shieldDamageDelay === 'number') {
+      push('Damage Delay', `${formatNum(s.shieldDamageDelay, 1)} s`);
+    }
+    if (typeof s.shieldDownedDelay === 'number') {
+      push('Downed Delay', `${formatNum(s.shieldDownedDelay, 1)} s`);
+    }
+  }
+  if (category === 'Quantum Drive') {
+    if (s.qtSpeedFormatted) push('QT Speed', s.qtSpeedFormatted);
+    if (s.qtTravelTime10GmFormatted) push('10 Gm Travel', s.qtTravelTime10GmFormatted);
+    if (typeof s.qtSpoolTime === 'number') push('Spool Time', `${formatNum(s.qtSpoolTime, 1)} s`);
+    if (typeof s.qtCooldownTime === 'number') {
+      push('Cooldown', `${formatNum(s.qtCooldownTime, 1)} s`);
+    }
+    if (typeof s.qtFuelEfficiency === 'number' && s.qtFuelEfficiency > 0) {
+      push('Fuel Efficiency', `${formatNum(s.qtFuelEfficiency)} Gm/SCU`);
+    }
+  }
+  if (category === 'Jump Module') {
+    if (typeof s.jumpAlignRate === 'number') push('Align Rate', formatNum(s.jumpAlignRate, 2));
+    if (typeof s.jumpTuneRate === 'number') push('Tune Rate', formatNum(s.jumpTuneRate, 2));
+    if (typeof s.jumpFuelEff === 'number') push('Fuel Mult', `${formatNum(s.jumpFuelEff, 2)}×`);
+  }
+  if (category === 'Weapon') {
+    if (s.weaponType) push('Weapon Type', s.weaponType);
+    if (typeof s.burstDps === 'number' && s.burstDps > 0) {
+      push('Burst DPS', formatNum(s.burstDps, 1));
+    }
+    if (typeof s.sustainedDps === 'number' && s.sustainedDps > 0) {
+      push('Sustained DPS', formatNum(s.sustainedDps, 1));
+    }
+    if (typeof s.alphaDamage === 'number' && s.alphaDamage > 0) {
+      push('Alpha Damage', formatNum(s.alphaDamage, 1));
+    }
+    if (typeof s.rpm === 'number' && s.rpm > 0) push('Fire Rate', `${formatNum(s.rpm)} RPM`);
+    if (typeof s.ammoSpeed === 'number' && s.ammoSpeed > 0) {
+      push('Ammo Speed', `${formatNum(s.ammoSpeed)} m/s`);
+    }
+    if (typeof s.weaponRange === 'number' && s.weaponRange > 0) {
+      push('Range', `${formatNum(s.weaponRange)} m`);
+    }
+  }
+  if (category === 'Mining Laser') {
+    if (typeof s.miningPowerMax === 'number' && s.miningPowerMax > 0) {
+      push('Laser Power', formatNum(s.miningPowerMax));
+    }
+    if (typeof s.miningMaxRange === 'number' && s.miningMaxRange > 0) {
+      push('Max Range', `${formatNum(s.miningMaxRange)} m`);
+    }
+    if (typeof s.miningModuleSlots === 'number') {
+      push('Module Slots', String(s.miningModuleSlots));
+    }
+    if (typeof s.miningResistance === 'number' && s.miningResistance !== 0) {
+      push('Resistance', `${s.miningResistance > 0 ? '+' : ''}${s.miningResistance}%`);
+    }
+    if (typeof s.miningInstability === 'number' && s.miningInstability !== 0) {
+      push('Instability', `${s.miningInstability > 0 ? '+' : ''}${s.miningInstability}%`);
+    }
+  }
+  if (category === 'Mining Module') {
+    if (s.miningModType) push('Module Type', s.miningModType);
+    if (typeof s.miningModDuration === 'number' && s.miningModDuration > 0) {
+      push('Duration', `${formatNum(s.miningModDuration)} s`);
+    }
+    if (typeof s.miningModPower === 'number' && s.miningModPower > 0) {
+      push('Laser Power', `${s.miningModPower}%`);
+    }
+  }
+  if (category === 'Missile') {
+    if (s.missileSignalType) push('Tracking', s.missileSignalType);
+    if (typeof s.missileDamage === 'number' && s.missileDamage > 0) {
+      push('Damage', formatNum(s.missileDamage));
+    }
+    if (typeof s.missileSpeed === 'number' && s.missileSpeed > 0) {
+      push('Speed', `${formatNum(s.missileSpeed)} m/s`);
+    }
+    if (typeof s.missileLockTime === 'number') {
+      push('Lock Time', `${formatNum(s.missileLockTime, 2)} s`);
+    }
+    if (typeof s.missileRange === 'number' && s.missileRange > 0) {
+      push('Lock Range', `${formatNum(s.missileRange)} m`);
+    }
+  }
+  if (category === 'Missile Rack') {
+    if (typeof s.rackMissileCount === 'number') push('Capacity', `${s.rackMissileCount}×`);
+    if (typeof s.rackMissileSize === 'number') push('Missile Size', `S${s.rackMissileSize}`);
+  }
+  if (category === 'Turret') {
+    if (typeof s.turretMounts === 'number') push('Mounts', `${s.turretMounts}×`);
+    if (typeof s.turretMaxSize === 'number') push('Max Weapon Size', `S${s.turretMaxSize}`);
+  }
+  if (category === 'Radar') {
+    if (typeof s.radarCooldown === 'number') {
+      push('Ping Cooldown', `${formatNum(s.radarCooldown, 1)} s`);
+    }
+    if (s.radarSensIr || s.radarSensEm || s.radarSensCs) {
+      push(
+        'Sensitivity',
+        `IR ${s.radarSensIr ?? '—'} · EM ${s.radarSensEm ?? '—'} · CS ${s.radarSensCs ?? '—'}`,
+      );
+    }
+  }
+
+  if (typeof s.powerDraw === 'number' && s.powerDraw > 0) {
+    push('Power Draw', `${formatNum(s.powerDraw, 1)} seg`);
+  }
+  if (category !== 'Cooler' && typeof s.coolantDraw === 'number' && s.coolantDraw > 0) {
+    push('Coolant Draw', `${formatNum(s.coolantDraw, 1)} seg`);
+  }
+  if (typeof s.irSignature === 'number' && s.irSignature > 0) {
+    push('IR Signature', formatNum(s.irSignature));
+  }
+  if (typeof s.emMax === 'number' && s.emMax > 0) {
+    push('EM Signature', formatNum(s.emMax));
+  }
+  if (typeof s.health === 'number' && s.health > 0) {
+    push('Component HP', formatNum(s.health));
+  }
+  if (typeof s.mass === 'number' && s.mass > 0 && stats.length < 8) {
+    push('Mass', `${formatNum(s.mass)} kg`);
+  }
+
+  return stats.slice(0, 8);
+}
+
 export async function fetchPartDetail(spec: ComponentSpec): Promise<PartDetail> {
   const cacheKey = spec.uuid || `${spec.category}::${spec.name.toLowerCase()}::${spec.size ?? ''}`;
   const cached = partDetailCache.get(cacheKey);
   if (cached) return cached;
 
+  // 1. Prefer server-hosted local Data.p4k components + live UEX shop prices (+ Wiki image/webUrl enrichment)
+  const [localComponents, uexIndex] = await Promise.all([
+    fetchLocalComponents(false),
+    fetchLiveUexPrices(false),
+  ]);
+
+  if (localComponents && localComponents.length > 0) {
+    const nameLower = spec.name.trim().toLowerCase();
+    const localMatch =
+      (spec.uuid
+        ? localComponents.find((it) => it.uuid.toLowerCase() === spec.uuid!.toLowerCase())
+        : undefined) ||
+      localComponents.find(
+        (it) =>
+          it.category === spec.category &&
+          it.name.trim().toLowerCase() === nameLower &&
+          (spec.size == null || it.size === spec.size),
+      ) ||
+      localComponents.find((it) => it.name.trim().toLowerCase() === nameLower);
+
+    if (localMatch) {
+      const withLiveUex = applyLiveUexShops(localMatch, uexIndex);
+      let imageUrl: string | undefined;
+      let webUrl: string | undefined;
+
+      // Best-effort Wiki API enrichment strictly for thumbnail image & wiki web URL (not in Data.p4k)
+      try {
+        const res = await fetch(
+          applyWikiVersionToUrl(`${API_BASE}/items/${encodeURIComponent(withLiveUex.uuid)}`),
+        );
+        if (res.ok) {
+          const json = await res.json();
+          const wikiItem = json?.data as RawWikiItemDetail | undefined;
+          if (wikiItem) {
+            imageUrl =
+              wikiItem.images?.[0]?.thumbnail_url || wikiItem.images?.[0]?.original_url || undefined;
+            webUrl = wikiItem.web_url || undefined;
+          }
+        }
+      } catch {
+        // Non-fatal if offline or brand-new 5.0 item not yet on Wiki
+      }
+
+      const detail: PartDetail = {
+        uuid: withLiveUex.uuid,
+        name: withLiveUex.name,
+        category: withLiveUex.category,
+        rawType: withLiveUex.rawType,
+        size: withLiveUex.size,
+        grade: withLiveUex.grade,
+        itemClass: withLiveUex.itemClass,
+        manufacturer: withLiveUex.manufacturer,
+        description: withLiveUex.description,
+        imageUrl,
+        webUrl,
+        isLootable: withLiveUex.isLootable,
+        isCraftable: withLiveUex.isCraftable,
+        shops: withLiveUex.shops,
+        lowestPrice: withLiveUex.lowestPrice,
+        stats: buildPartStatsFromCatalogStats(withLiveUex.stats, withLiveUex.category),
+      };
+      partDetailCache.set(cacheKey, detail);
+      return detail;
+    }
+  }
+
+  // 2. Fallback to api.star-citizen.wiki
   let raw: RawWikiItemDetail | null = null;
 
   if (spec.uuid) {
@@ -721,6 +944,28 @@ export async function fetchVehicleCompatibilityIndex(
 
   inflightVehicleCompat = (async () => {
     try {
+      // 1. Prefer server-hosted local Data.p4k compatibility index
+      const localCompat = await fetchLocalCompatibility(forceRefresh);
+      if (localCompat && localCompat.length > 0) {
+        const manifest = await fetchLocalManifest(false);
+        const detectedVersion = manifest?.gameVersion;
+        const fetchedAt = Date.now();
+        memoryVehicleCompat = localCompat;
+        memoryVehicleCompatFetchedAt = fetchedAt;
+        memoryVehicleCompatVersion = detectedVersion;
+        try {
+          localStorage.removeItem(LEGACY_VEHICLE_COMPAT_STORAGE_KEY);
+          localStorage.setItem(
+            VEHICLE_COMPAT_STORAGE_KEY,
+            JSON.stringify({ fetchedAt, gameVersion: detectedVersion, vehicles: localCompat }),
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
+        return localCompat;
+      }
+
+      // 2. Fallback to api.star-citizen.wiki
       const fetchInit: RequestInit | undefined = forceRefresh ? { cache: 'no-store' } : undefined;
       const firstRes = await fetch(
         applyWikiVersionToUrl(`${API_BASE}/vehicles?page[size]=50&page[number]=1&include=ports`),

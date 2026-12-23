@@ -1,0 +1,564 @@
+import type {
+  CatalogItem,
+  ComponentCategory,
+  ShipStockProfile,
+  ShopLocation,
+  VehicleCompatibilityEntry,
+} from '../types';
+import { getActiveWikiVersion } from './apiConfig';
+
+export interface LocalGameDataManifest {
+  schemaVersion: number;
+  source: string;
+  extractor: string;
+  gameVersion: string;
+  buildVersion: string;
+  branch: string;
+  channel: string;
+  buildDate?: string;
+  extractedAt: string;
+  uexSyncedAt?: string | null;
+  counts: {
+    vehicles: number;
+    vehiclesWithStock: number;
+    components: number;
+    componentsWithUexPrices: number;
+    craftableComponents: number;
+    byCategory: Partial<Record<ComponentCategory, number>>;
+  };
+}
+
+export interface LocalVehicleSummary {
+  uuid: string;
+  name: string;
+  displayName: string;
+  className: string;
+  manufacturer: string;
+  manufacturerCode: string;
+  role: string;
+}
+
+export interface LocalCatalogItem extends CatalogItem {
+  description?: string;
+}
+
+export interface LiveUexPriceIndex {
+  byUuid: Map<string, ShopLocation[]>;
+  byName: Map<string, ShopLocation[]>;
+  fetchedAt: number;
+  totalRows: number;
+  uniqueItems: number;
+}
+
+export interface UexPriceCacheMeta {
+  fetchedAt: number | null;
+  uniqueItems: number;
+  totalRows: number;
+  isExpired: boolean;
+}
+
+const UEX_API_BASE = 'https://api.uexcorp.uk/2.0';
+const UEX_STORAGE_KEY = 'hangar_ledger_uex_prices_v1';
+const UEX_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const APPLIED_LOCAL_BUNDLE_KEY = 'hangar_ledger_local_bundle_sig_v1';
+
+// In-memory caches for server-hosted JSON datasets
+let cachedManifest: LocalGameDataManifest | null = null;
+let inflightManifest: Promise<LocalGameDataManifest | null> | null = null;
+
+let cachedVehicles: LocalVehicleSummary[] | null = null;
+let inflightVehicles: Promise<LocalVehicleSummary[] | null> | null = null;
+
+let cachedCompatibility: VehicleCompatibilityEntry[] | null = null;
+let inflightCompatibility: Promise<VehicleCompatibilityEntry[] | null> | null = null;
+
+let cachedStockProfiles: Record<string, ShipStockProfile> | null = null;
+let inflightStockProfiles: Promise<Record<string, ShipStockProfile> | null> | null = null;
+
+let cachedComponents: LocalCatalogItem[] | null = null;
+let inflightComponents: Promise<LocalCatalogItem[] | null> | null = null;
+
+// Live UEX prices cache
+let memoryUexIndex: LiveUexPriceIndex | null = null;
+let inflightUexFetch: Promise<LiveUexPriceIndex | null> | null = null;
+
+function resolveServerDataUrl(filename: string, cacheBust?: string): string {
+  const base = import.meta.env.BASE_URL || '/';
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  const url = `${normalizedBase}data/${filename}`;
+  return cacheBust ? `${url}?v=${encodeURIComponent(cacheBust)}` : url;
+}
+
+/**
+ * Returns whether local server-hosted Data.p4k JSON datasets should be used.
+ * Uses local server JSON by default (Auto) or whenever the pinned version matches
+ * the server bundle's gameVersion. Returns false only if an admin explicitly pinned
+ * a different historical Wiki API patch version.
+ */
+export function shouldUseLocalGameData(manifest?: LocalGameDataManifest | null): boolean {
+  const pinned = getActiveWikiVersion();
+  if (!pinned) return true;
+  const activeManifest = manifest ?? cachedManifest;
+  if (activeManifest && activeManifest.gameVersion === pinned) return true;
+  return false;
+}
+
+export function getCachedLocalManifest(): LocalGameDataManifest | null {
+  return cachedManifest;
+}
+
+export function getAppliedLocalBundleSig(): string | null {
+  try {
+    return localStorage.getItem(APPLIED_LOCAL_BUNDLE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAppliedLocalBundleSig(sig: string): void {
+  try {
+    localStorage.setItem(APPLIED_LOCAL_BUNDLE_KEY, sig);
+  } catch {
+    // ignore
+  }
+}
+
+export function getManifestSignature(m: LocalGameDataManifest): string {
+  return `${m.gameVersion}@${m.extractedAt}`;
+}
+
+export async function fetchLocalManifest(forceRefresh = false): Promise<LocalGameDataManifest | null> {
+  if (!forceRefresh && cachedManifest) return cachedManifest;
+  if (!forceRefresh && inflightManifest) return inflightManifest;
+
+  const task = (async () => {
+    try {
+      const res = await fetch(resolveServerDataUrl('manifest.json'), {
+        cache: 'no-store',
+      });
+      if (!res.ok) return null;
+      const json = (await res.json()) as LocalGameDataManifest;
+      if (!json || typeof json.gameVersion !== 'string') return null;
+      cachedManifest = json;
+      return json;
+    } catch {
+      return null;
+    } finally {
+      inflightManifest = null;
+    }
+  })();
+
+  inflightManifest = task;
+  return task;
+}
+
+async function fetchServerJson<T>(filename: string, forceRefresh = false): Promise<T | null> {
+  try {
+    const manifest = await fetchLocalManifest(forceRefresh);
+    if (!manifest || !shouldUseLocalGameData(manifest)) return null;
+    const bust = forceRefresh ? `${manifest.extractedAt}-${Date.now()}` : manifest.extractedAt;
+    const res = await fetch(resolveServerDataUrl(filename, bust), {
+      cache: forceRefresh ? 'no-store' : 'default',
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchLocalVehicles(forceRefresh = false): Promise<LocalVehicleSummary[] | null> {
+  if (!shouldUseLocalGameData()) return null;
+  if (!forceRefresh && cachedVehicles) return cachedVehicles;
+  if (!forceRefresh && inflightVehicles) return inflightVehicles;
+
+  const task = (async () => {
+    const data = await fetchServerJson<LocalVehicleSummary[]>('vehicles.json', forceRefresh);
+    if (Array.isArray(data) && data.length > 0) {
+      cachedVehicles = data;
+      return data;
+    }
+    return null;
+  })().finally(() => {
+    inflightVehicles = null;
+  });
+
+  inflightVehicles = task;
+  return task;
+}
+
+export async function fetchLocalCompatibility(
+  forceRefresh = false,
+): Promise<VehicleCompatibilityEntry[] | null> {
+  if (!shouldUseLocalGameData()) return null;
+  if (!forceRefresh && cachedCompatibility) return cachedCompatibility;
+  if (!forceRefresh && inflightCompatibility) return inflightCompatibility;
+
+  const task = (async () => {
+    const data = await fetchServerJson<VehicleCompatibilityEntry[]>(
+      'compatibility.json',
+      forceRefresh,
+    );
+    if (Array.isArray(data) && data.length > 0) {
+      cachedCompatibility = data;
+      return data;
+    }
+    return null;
+  })().finally(() => {
+    inflightCompatibility = null;
+  });
+
+  inflightCompatibility = task;
+  return task;
+}
+
+export async function fetchLocalStockProfiles(
+  forceRefresh = false,
+): Promise<Record<string, ShipStockProfile> | null> {
+  if (!shouldUseLocalGameData()) return null;
+  if (!forceRefresh && cachedStockProfiles) return cachedStockProfiles;
+  if (!forceRefresh && inflightStockProfiles) return inflightStockProfiles;
+
+  const task = (async () => {
+    const data = await fetchServerJson<Record<string, ShipStockProfile>>(
+      'stock-profiles.json',
+      forceRefresh,
+    );
+    if (data && typeof data === 'object' && Object.keys(data).length > 0) {
+      cachedStockProfiles = data;
+      return data;
+    }
+    return null;
+  })().finally(() => {
+    inflightStockProfiles = null;
+  });
+
+  inflightStockProfiles = task;
+  return task;
+}
+
+export async function fetchLocalComponents(
+  forceRefresh = false,
+): Promise<LocalCatalogItem[] | null> {
+  if (!shouldUseLocalGameData()) return null;
+  if (!forceRefresh && cachedComponents) return cachedComponents;
+  if (!forceRefresh && inflightComponents) return inflightComponents;
+
+  const task = (async () => {
+    const data = await fetchServerJson<LocalCatalogItem[]>('components.json', forceRefresh);
+    if (Array.isArray(data) && data.length > 0) {
+      cachedComponents = data;
+      return data;
+    }
+    return null;
+  })().finally(() => {
+    inflightComponents = null;
+  });
+
+  inflightComponents = task;
+  return task;
+}
+
+export function clearLocalGameDataCache(): void {
+  cachedManifest = null;
+  cachedVehicles = null;
+  cachedCompatibility = null;
+  cachedStockProfiles = null;
+  cachedComponents = null;
+  clearUexPriceCache();
+}
+
+// ============================================================================
+// Live Store Prices & Locations (UEX Corp API v2 — not present in Data.p4k)
+// ============================================================================
+
+interface RawUexPriceRow {
+  id_terminal?: number;
+  price_buy?: number;
+  item_name?: string;
+  item_uuid?: string;
+  terminal_name?: string;
+}
+
+interface RawUexTerminalRow {
+  id?: number;
+  name?: string;
+  nickname?: string;
+  displayname?: string;
+  city_name?: string | null;
+  space_station_name?: string | null;
+  outpost_name?: string | null;
+  planet_name?: string | null;
+  star_system_name?: string | null;
+}
+
+// Compact tuple persisted in localStorage to stay well below quota
+type CompactShopTuple = [
+  terminalName: string,
+  locationName: string | null,
+  starSystem: string | null,
+  priceBuy: number,
+];
+
+interface PersistedUexCache {
+  fetchedAt: number;
+  totalRows: number;
+  byUuid: Record<string, CompactShopTuple[]>;
+  byName: Record<string, CompactShopTuple[]>;
+}
+
+function hydrateUexFromStorage(): LiveUexPriceIndex | null {
+  if (memoryUexIndex) return memoryUexIndex;
+  try {
+    const raw = localStorage.getItem(UEX_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PersistedUexCache;
+    if (!parsed || typeof parsed.fetchedAt !== 'number') return null;
+    if (Date.now() - parsed.fetchedAt >= UEX_TTL_MS) return null;
+
+    const toShops = (tuples: CompactShopTuple[]): ShopLocation[] =>
+      tuples.map(([terminalName, locationName, starSystem, priceBuy]) => ({
+        terminalName,
+        ...(locationName ? { locationName } : {}),
+        ...(starSystem ? { starSystem } : {}),
+        priceBuy,
+      }));
+
+    const byUuid = new Map<string, ShopLocation[]>();
+    for (const [k, v] of Object.entries(parsed.byUuid || {})) {
+      byUuid.set(k, toShops(v));
+    }
+    const byName = new Map<string, ShopLocation[]>();
+    for (const [k, v] of Object.entries(parsed.byName || {})) {
+      byName.set(k, toShops(v));
+    }
+
+    memoryUexIndex = {
+      byUuid,
+      byName,
+      fetchedAt: parsed.fetchedAt,
+      totalRows: parsed.totalRows || 0,
+      uniqueItems: byUuid.size,
+    };
+    return memoryUexIndex;
+  } catch {
+    return null;
+  }
+}
+
+export function getUexPriceCacheMeta(): UexPriceCacheMeta {
+  const existing = hydrateUexFromStorage();
+  if (!existing) {
+    return { fetchedAt: null, uniqueItems: 0, totalRows: 0, isExpired: true };
+  }
+  return {
+    fetchedAt: existing.fetchedAt,
+    uniqueItems: existing.uniqueItems,
+    totalRows: existing.totalRows,
+    isExpired: Date.now() - existing.fetchedAt >= UEX_TTL_MS,
+  };
+}
+
+export function clearUexPriceCache(): void {
+  memoryUexIndex = null;
+  try {
+    localStorage.removeItem(UEX_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Fetches live in-game shop prices & terminal locations directly from UEX Corp API v2
+ * (since CIG stores shop inventories & pricing server-side, outside Data.p4k).
+ * Filters persisted entries to ship component UUIDs/names when local components are known
+ * to keep localStorage tiny and fast.
+ */
+export async function fetchLiveUexPrices(
+  forceRefresh = false,
+): Promise<LiveUexPriceIndex | null> {
+  if (!forceRefresh) {
+    const cached = hydrateUexFromStorage();
+    if (cached) return cached;
+  }
+  if (!forceRefresh && inflightUexFetch) return inflightUexFetch;
+
+  const task = (async (): Promise<LiveUexPriceIndex | null> => {
+    try {
+      const fetchInit: RequestInit | undefined = forceRefresh ? { cache: 'no-store' } : undefined;
+      const [pricesRes, terminalsRes, localItems] = await Promise.all([
+        fetch(`${UEX_API_BASE}/items_prices_all`, fetchInit),
+        fetch(`${UEX_API_BASE}/terminals`, fetchInit),
+        fetchLocalComponents(false).catch(() => null),
+      ]);
+
+      if (!pricesRes.ok) return null;
+      const pricesJson = (await pricesRes.json()) as { data?: RawUexPriceRow[] };
+      const terminalsJson = terminalsRes.ok
+        ? ((await terminalsRes.json()) as { data?: RawUexTerminalRow[] })
+        : { data: [] };
+
+      const pricesRows = Array.isArray(pricesJson?.data) ? pricesJson.data : [];
+      const terminalRows = Array.isArray(terminalsJson?.data) ? terminalsJson.data : [];
+
+      const terminalById = new Map<number, RawUexTerminalRow>();
+      for (const t of terminalRows) {
+        if (t && t.id != null) terminalById.set(Number(t.id), t);
+      }
+
+      // Build allow-list from local ship components so localStorage only keeps ship-component prices
+      const knownUuids = new Set<string>();
+      const knownNames = new Set<string>();
+      if (localItems) {
+        for (const it of localItems) {
+          if (it.uuid) knownUuids.add(it.uuid.toLowerCase());
+          if (it.name) knownNames.add(it.name.toLowerCase());
+        }
+      }
+
+      const byUuid = new Map<string, ShopLocation[]>();
+      const byName = new Map<string, ShopLocation[]>();
+
+      for (const row of pricesRows) {
+        const price = Number(row.price_buy || 0);
+        if (!Number.isFinite(price) || price <= 0) continue;
+
+        const uuid =
+          typeof row.item_uuid === 'string' && row.item_uuid.trim()
+            ? row.item_uuid.trim().toLowerCase()
+            : null;
+        const nameKey =
+          typeof row.item_name === 'string' && row.item_name.trim()
+            ? row.item_name.trim().toLowerCase()
+            : null;
+
+        if (!uuid && !nameKey) continue;
+
+        const term = row.id_terminal != null ? terminalById.get(Number(row.id_terminal)) : undefined;
+        const terminalName = String(
+          term?.name || row.terminal_name || term?.nickname || '',
+        ).trim();
+        if (!terminalName) continue;
+
+        const locationName =
+          term?.city_name ||
+          term?.space_station_name ||
+          term?.outpost_name ||
+          term?.displayname ||
+          term?.planet_name ||
+          undefined;
+        const starSystem = term?.star_system_name || undefined;
+
+        const shop: ShopLocation = {
+          terminalName,
+          ...(locationName ? { locationName } : {}),
+          ...(starSystem ? { starSystem } : {}),
+          priceBuy: Math.round(price),
+        };
+
+        if (uuid) {
+          let list = byUuid.get(uuid);
+          if (!list) {
+            list = [];
+            byUuid.set(uuid, list);
+          }
+          list.push(shop);
+        }
+        if (nameKey) {
+          let list = byName.get(nameKey);
+          if (!list) {
+            list = [];
+            byName.set(nameKey, list);
+          }
+          list.push(shop);
+        }
+      }
+
+      const dedupeSort = (shops: ShopLocation[]): ShopLocation[] => {
+        const seen = new Set<string>();
+        const out: ShopLocation[] = [];
+        for (const s of shops) {
+          const k = `${s.terminalName.toLowerCase()}::${s.priceBuy}`;
+          if (seen.has(k)) continue;
+          seen.add(k);
+          out.push(s);
+        }
+        out.sort((a, b) => a.priceBuy - b.priceBuy);
+        return out;
+      };
+
+      for (const [k, v] of byUuid) byUuid.set(k, dedupeSort(v));
+      for (const [k, v] of byName) byName.set(k, dedupeSort(v));
+
+      const fetchedAt = Date.now();
+      const index: LiveUexPriceIndex = {
+        byUuid,
+        byName,
+        fetchedAt,
+        totalRows: pricesRows.length,
+        uniqueItems: byUuid.size,
+      };
+      memoryUexIndex = index;
+
+      // Persist compactly (filtered to known ship components when available so storage stays ~200 KB)
+      try {
+        const toTuples = (shops: ShopLocation[]): CompactShopTuple[] =>
+          shops.map((s) => [s.terminalName, s.locationName ?? null, s.starSystem ?? null, s.priceBuy]);
+
+        const persistByUuid: Record<string, CompactShopTuple[]> = {};
+        const persistByName: Record<string, CompactShopTuple[]> = {};
+        const filterEnabled = knownUuids.size > 0;
+
+        for (const [k, v] of byUuid) {
+          if (!filterEnabled || knownUuids.has(k)) {
+            persistByUuid[k] = toTuples(v);
+          }
+        }
+        for (const [k, v] of byName) {
+          if (!filterEnabled || knownNames.has(k)) {
+            persistByName[k] = toTuples(v);
+          }
+        }
+
+        const payload: PersistedUexCache = {
+          fetchedAt,
+          totalRows: pricesRows.length,
+          byUuid: persistByUuid,
+          byName: persistByName,
+        };
+        localStorage.setItem(UEX_STORAGE_KEY, JSON.stringify(payload));
+      } catch {
+        // Ignore storage quota errors — memory cache still active
+      }
+
+      return index;
+    } catch {
+      return null;
+    } finally {
+      inflightUexFetch = null;
+    }
+  })();
+
+  inflightUexFetch = task;
+  return task;
+}
+
+/**
+ * Overlays live UEX Corp shop prices & locations onto a local Data.p4k component item,
+ * falling back to the baked-in UEX snapshot in `public/data/components.json` when offline.
+ */
+export function applyLiveUexShops<T extends { uuid?: string; name: string; shops: ShopLocation[]; lowestPrice?: number }>(
+  item: T,
+  uexIndex: LiveUexPriceIndex | null,
+): T {
+  if (!uexIndex) return item;
+  const liveShops =
+    (item.uuid ? uexIndex.byUuid.get(item.uuid.toLowerCase()) : undefined) ||
+    uexIndex.byName.get(item.name.toLowerCase());
+  if (!liveShops || liveShops.length === 0) return item;
+  return {
+    ...item,
+    shops: liveShops,
+    lowestPrice: liveShops[0].priceBuy,
+  };
+}
