@@ -77,6 +77,7 @@ interface AdminApiDataPanelProps {
   onUpdateStockCache: (
     updates: Record<string, ShipStockProfile>,
     matchedShipUuids?: Record<string, MatchedShipUuidInfo>,
+    removedUuids?: string[],
   ) => void;
   onUpdateComponentCatalog: (catalog: ComponentCatalogByCategory) => void;
   onNotify: (message: string) => void;
@@ -311,7 +312,11 @@ export function AdminApiDataPanel({
       });
 
       onUpdateComponentCatalog(result.componentCatalog);
-      onUpdateStockCache(result.updatedStockProfiles, result.matchedShipUuids);
+      onUpdateStockCache(
+        result.updatedStockProfiles,
+        result.matchedShipUuids,
+        result.replacedStockUuids,
+      );
       refreshSnapshot();
 
       const activeVer = result.detectedVersion || effectiveTargetVersion;
@@ -328,6 +333,10 @@ export function AdminApiDataPanel({
       setApiConfig(saved.config);
       setAppConfigRulesNeedDeploy(saved.appConfigRulesNeedDeploy);
 
+      const prunedSuffix =
+        result.replacedStockUuids.length > 0
+          ? ` · replaced ${result.replacedStockUuids.length} old UUID${result.replacedStockUuids.length === 1 ? '' : 's'}`
+          : '';
       const failSuffix =
         result.stockFailed > 0
           ? ` (${result.stockFailed} failed: ${result.stockFailedNames.slice(0, 4).join(', ')}${result.stockFailedNames.length > 4 ? '…' : ''})`
@@ -337,7 +346,7 @@ export function AdminApiDataPanel({
         : '';
       const summary = `Synced ${result.vehiclesCount} ships, ${result.compatCount} port maps, ${result.componentsCount} components, and ${result.stockSucceeded} stock baselines${
         activeVer ? ` (${activeVer})` : ''
-      }${failSuffix}${pushSuffix}.`;
+      }${prunedSuffix}${failSuffix}${pushSuffix}.`;
       setBatchStatusMsg(summary);
       onNotify(summary);
     } catch (err) {
@@ -521,17 +530,21 @@ export function AdminApiDataPanel({
       const res = await refreshStockBaselinesBatch(targets, (done, total, name) => {
         setBatchStatusMsg(`Refreshing stock baseline: ${name} (${done}/${total})…`);
       });
-      onUpdateStockCache(res.updatedProfiles, res.matchedShipUuids);
+      onUpdateStockCache(res.updatedProfiles, res.matchedShipUuids, res.replacedUuids);
       refreshSnapshot();
       await recordAdminDataUpdate();
       const failedNames = res.failed.map((f) => f.name);
+      const prunedSuffix =
+        res.replacedUuids.length > 0
+          ? ` · replaced ${res.replacedUuids.length} old UUID${res.replacedUuids.length === 1 ? '' : 's'}`
+          : '';
       const failDetail =
         failedNames.length > 0
           ? ` (${failedNames.length} failed: ${failedNames.slice(0, 4).join(', ')}${failedNames.length > 4 ? '…' : ''})`
           : '';
       const msg = `Refreshed ${res.succeeded} ship stock baseline${
         res.succeeded === 1 ? '' : 's'
-      }${failDetail}.`;
+      }${prunedSuffix}${failDetail}.`;
       setBatchStatusMsg(msg);
       onNotify(msg);
     } catch (err) {
@@ -544,8 +557,9 @@ export function AdminApiDataPanel({
   const handleRefreshSingleBaseline = async (profile: ShipStockProfile) => {
     setBusyKey(`stock:${profile.uuid}`);
     try {
-      const fresh = await fetchVehicleStockByUuid(profile.uuid, true);
-      onUpdateStockCache({ [fresh.uuid]: fresh });
+      const fresh = await fetchVehicleStockByUuid(profile.uuid, true, profile.name);
+      const staleUuids = fresh.uuid !== profile.uuid ? [profile.uuid] : undefined;
+      onUpdateStockCache({ [fresh.uuid]: fresh }, undefined, staleUuids);
       refreshSnapshot();
       await recordAdminDataUpdate();
       onNotify(
@@ -558,6 +572,27 @@ export function AdminApiDataPanel({
     } finally {
       setBusyKey(null);
     }
+  };
+
+  const handleRemoveSingleBaseline = (profile: ShipStockProfile) => {
+    onUpdateStockCache({}, undefined, [profile.uuid]);
+    refreshSnapshot();
+    onNotify(`Removed cached stock baseline for ${profile.name}.`);
+  };
+
+  const handlePruneOutdatedBaselines = () => {
+    if (!effectiveTargetVersion) return;
+    const staleUuids = Object.values(stockCache)
+      .filter((p) => !p.gameVersion || p.gameVersion !== effectiveTargetVersion)
+      .map((p) => p.uuid);
+    if (staleUuids.length === 0) return;
+    onUpdateStockCache({}, undefined, staleUuids);
+    refreshSnapshot();
+    const msg = `Pruned ${staleUuids.length} outdated ship stock baseline${
+      staleUuids.length === 1 ? '' : 's'
+    }.`;
+    setBatchStatusMsg(msg);
+    onNotify(msg);
   };
 
   const handleRefreshUexPrices = async () => {
@@ -1321,6 +1356,18 @@ export function AdminApiDataPanel({
                 + {missingFleetBaselineCount} Missing Fleet
               </button>
             )}
+            {staleBaselineCount > 0 && (
+              <button
+                type="button"
+                disabled={isAnyBusy}
+                onClick={handlePruneOutdatedBaselines}
+                className="inline-flex items-center gap-1.5 rounded-[4px] border border-amber-300 bg-amber-50 px-3 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-amber-800 transition hover:bg-amber-100 disabled:opacity-50 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25 cursor-pointer"
+                title="Remove cached baselines that do not match the current target patch"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Prune Outdated ({staleBaselineCount})
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setBaselinesExpanded((v) => !v)}
@@ -1390,19 +1437,30 @@ export function AdminApiDataPanel({
                           Updated {formatTimeAgo(profile.fetchedAt)}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        disabled={isAnyBusy}
-                        onClick={() => void handleRefreshSingleBaseline(profile)}
-                        className="inline-flex items-center gap-1.5 rounded-[4px] border border-slate-200 bg-fd-cream px-2.5 py-1.5 font-display text-[11px] font-semibold uppercase tracking-[0.04em] text-fd-charcoal hover:border-fd-olive disabled:opacity-40 dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
-                      >
-                        {isRefreshingThis ? (
-                          <Loader2 className="h-3 w-3 animate-spin text-fd-vermilion" />
-                        ) : (
-                          <RefreshCw className="h-3 w-3" />
-                        )}
-                        Refresh
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isAnyBusy}
+                          onClick={() => void handleRefreshSingleBaseline(profile)}
+                          className="inline-flex items-center gap-1.5 rounded-[4px] border border-slate-200 bg-fd-cream px-2.5 py-1.5 font-display text-[11px] font-semibold uppercase tracking-[0.04em] text-fd-charcoal hover:border-fd-olive disabled:opacity-40 dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
+                        >
+                          {isRefreshingThis ? (
+                            <Loader2 className="h-3 w-3 animate-spin text-fd-vermilion" />
+                          ) : (
+                            <RefreshCw className="h-3 w-3" />
+                          )}
+                          Refresh
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isAnyBusy}
+                          onClick={() => handleRemoveSingleBaseline(profile)}
+                          className="inline-flex items-center justify-center rounded-[4px] border border-rose-200 bg-rose-50 p-1.5 text-rose-700 hover:bg-rose-100 disabled:opacity-40 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:bg-rose-500/20 cursor-pointer"
+                          title={`Remove ${profile.name} from cached baselines`}
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
                     </div>
                   );
                 })}

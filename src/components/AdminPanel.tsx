@@ -53,6 +53,7 @@ interface AdminPanelProps {
   onUpdateStockCache: (
     updates: Record<string, ShipStockProfile>,
     matchedShipUuids?: Record<string, MatchedShipUuidInfo>,
+    removedUuids?: string[],
   ) => void;
   onUpdateComponentCatalog: (catalog: ComponentCatalogByCategory) => void;
   onNotify: (message: string) => void;

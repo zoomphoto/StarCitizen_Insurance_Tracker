@@ -118,6 +118,8 @@ export interface MatchedShipUuidInfo {
 
 export interface StockBatchRefreshResult {
   updatedProfiles: Record<string, ShipStockProfile>;
+  /** Old/stale stockCache UUID keys that resolved to a different canonical UUID during refresh. */
+  replacedUuids: string[];
   /** Maps TrackedShip.id -> resolved Wiki UUID & metadata so ships missing/with stale shipUuid get linked. */
   matchedShipUuids: Record<string, MatchedShipUuidInfo>;
   succeeded: number;
@@ -156,6 +158,7 @@ export async function refreshStockBaselinesBatch(
 
   const list = Array.from(uniqueMap.values());
   const updatedProfiles: Record<string, ShipStockProfile> = {};
+  const replacedUuidSet = new Set<string>();
   const matchedShipUuids: Record<string, MatchedShipUuidInfo> = {};
   const failed: Array<{ name: string; error: string }> = [];
   let succeeded = 0;
@@ -171,7 +174,7 @@ export async function refreshStockBaselinesBatch(
           let profile: ShipStockProfile | null = null;
           if (target.uuid) {
             try {
-              const byUuid = await fetchVehicleStockByUuid(target.uuid, true);
+              const byUuid = await fetchVehicleStockByUuid(target.uuid, true, target.name);
               if (byUuid && byUuid.stockComponents.length > 0) {
                 profile = byUuid;
               }
@@ -185,6 +188,9 @@ export async function refreshStockBaselinesBatch(
 
           if (profile && profile.stockComponents.length > 0) {
             updatedProfiles[profile.uuid] = profile;
+            if (target.uuid && profile.uuid !== target.uuid) {
+              replacedUuidSet.add(target.uuid);
+            }
             for (const shipId of target.shipIds) {
               matchedShipUuids[shipId] = {
                 uuid: profile.uuid,
@@ -217,6 +223,7 @@ export async function refreshStockBaselinesBatch(
 
   return {
     updatedProfiles,
+    replacedUuids: Array.from(replacedUuidSet),
     matchedShipUuids,
     succeeded,
     failed,
@@ -238,6 +245,7 @@ export interface FullApiSyncResult {
   componentsCount: number;
   componentCatalog: ComponentCatalogByCategory;
   updatedStockProfiles: Record<string, ShipStockProfile>;
+  replacedStockUuids: string[];
   matchedShipUuids: Record<string, MatchedShipUuidInfo>;
   stockSucceeded: number;
   stockFailed: number;
@@ -360,6 +368,7 @@ export async function syncAllApiDatasets(options: {
     componentsCount: compMeta.totalItems,
     componentCatalog,
     updatedStockProfiles: stockRes.updatedProfiles,
+    replacedStockUuids: stockRes.replacedUuids,
     matchedShipUuids: stockRes.matchedShipUuids,
     stockSucceeded: stockRes.succeeded,
     stockFailed: stockRes.failed.length,

@@ -642,22 +642,55 @@ export async function searchVehicles(query: string): Promise<WikiSearchResult[]>
   }));
 }
 
-export async function fetchVehicleStockByUuid(
-  uuid: string,
-  forceRefresh = false,
-): Promise<ShipStockProfile> {
-  // 1. Prefer server-hosted local Data.p4k stock profiles (+ enrich thumbnail from Wiki API)
-  const localProfiles = await fetchLocalStockProfiles(forceRefresh);
-  if (localProfiles) {
+function findBestLocalStockProfile(
+  localProfiles: Record<string, ShipStockProfile>,
+  uuid?: string,
+  fallbackName?: string,
+): ShipStockProfile | null {
+  if (uuid) {
     const direct =
       localProfiles[uuid] ||
       Object.values(localProfiles).find((p) => p.uuid.toLowerCase() === uuid.toLowerCase());
-    if (direct && direct.stockComponents.length > 0) {
-      let imageUrl = direct.imageUrl;
-      let imageOriginalUrl = direct.imageOriginalUrl;
+    if (direct && direct.stockComponents.length > 0) return direct;
+  }
+
+  const cleanName = (fallbackName || '').trim();
+  if (!cleanName) return null;
+
+  let best: ShipStockProfile | null = null;
+  let bestScore = 0;
+  for (const profile of Object.values(localProfiles)) {
+    if (!profile || profile.stockComponents.length === 0) continue;
+    const score = scoreVehicleCandidate(cleanName, profile.name);
+    if (
+      score > bestScore ||
+      (score === bestScore && best && profile.name.length < best.name.length)
+    ) {
+      best = profile;
+      bestScore = score;
+    }
+  }
+
+  return best && bestScore >= 65 ? best : null;
+}
+
+export async function fetchVehicleStockByUuid(
+  uuid: string,
+  forceRefresh = false,
+  fallbackName?: string,
+): Promise<ShipStockProfile> {
+  // 1. Prefer server-hosted local Data.p4k stock profiles (+ enrich thumbnail from Wiki API)
+  //    Try exact UUID first, then fall back to name matching within the local bundle so ships
+  //    whose UUID changed between Wiki API patches and Data.p4k still upgrade to the target patch.
+  const localProfiles = await fetchLocalStockProfiles(forceRefresh);
+  if (localProfiles) {
+    const matched = findBestLocalStockProfile(localProfiles, uuid, fallbackName);
+    if (matched) {
+      let imageUrl = matched.imageUrl;
+      let imageOriginalUrl = matched.imageOriginalUrl;
       if (!imageUrl) {
         try {
-          const img = await fetchVehicleImage({ uuid: direct.uuid, name: direct.name });
+          const img = await fetchVehicleImage({ uuid: matched.uuid, name: matched.name });
           imageUrl = img.imageUrl;
           imageOriginalUrl = img.imageOriginalUrl;
         } catch {
@@ -665,7 +698,7 @@ export async function fetchVehicleStockByUuid(
         }
       }
       return {
-        ...direct,
+        ...matched,
         imageUrl,
         imageOriginalUrl,
       };
@@ -830,7 +863,7 @@ export async function fetchVehicleImage(opts: {
 }
 
 const SPECIAL_EDITION_RE =
-  /\b(wikelo|war\s+special|bis|best\s+in\s+show|executive|pirate|emerald|carbon|talus|invictus|citizencon|citcon|295\d|edition|heartseeker|wildfire|valiant|comets?)\b/i;
+  /\b(wikelo|war\s+special|bis|best\s+in\s+show|executive|pyam|exec|teach'?s\s+special|dunlevy|pirate|emerald|carbon|talus|invictus|citizencon|citcon|295\d|edition|heartseeker|wildfire|valiant|comets?)\b/i;
 
 function scoreVehicleCandidate(shipName: string, candidateName: string): number {
   const targetFull = normalizeForMatch(shipName);
@@ -890,6 +923,15 @@ export async function findAndFetchVehicleStock(
   shipName: string,
   forceRefresh = false,
 ): Promise<ShipStockProfile | null> {
+  // 1. Prefer direct match against local Data.p4k stock profiles when local bundle is active
+  const localProfiles = await fetchLocalStockProfiles(forceRefresh);
+  if (localProfiles) {
+    const matched = findBestLocalStockProfile(localProfiles, undefined, shipName);
+    if (matched) {
+      return fetchVehicleStockByUuid(matched.uuid, false, matched.name);
+    }
+  }
+
   const candidates = await searchVehicles(shipName);
 
   const scoreList = (list: Array<{ uuid: string; name: string }>) =>

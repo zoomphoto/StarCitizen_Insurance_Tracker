@@ -483,16 +483,30 @@ export default function App() {
     [authUser, isAccountBlocked],
   );
 
-  // Merge newly fetched Wiki stock profiles and permanently link missing/stale shipUuid on tracked ships
+  // Merge newly fetched Wiki/local stock profiles, prune superseded or deleted UUIDs,
+  // and permanently link missing/stale shipUuid on tracked ships
   const applyFetchedStockProfiles = useCallback(
     (
       updates: Record<string, ShipStockProfile>,
       matchedShipUuids?: Record<string, MatchedShipUuidInfo>,
+      removedUuids?: string[],
     ) => {
-      const mergedStockCache = { ...stockCacheRef.current, ...updates };
-      stockCacheRef.current = mergedStockCache;
-      if (Object.keys(updates).length > 0) {
-        setStockCache((prev) => ({ ...prev, ...updates }));
+      const mergedStockCache = { ...stockCacheRef.current };
+      let removedAny = false;
+      if (removedUuids && removedUuids.length > 0) {
+        for (const staleUuid of removedUuids) {
+          if (staleUuid in mergedStockCache && !(staleUuid in updates)) {
+            delete mergedStockCache[staleUuid];
+            removedAny = true;
+          }
+        }
+      }
+      Object.assign(mergedStockCache, updates);
+
+      const hasStockChanges = Object.keys(updates).length > 0 || removedAny;
+      if (hasStockChanges) {
+        stockCacheRef.current = mergedStockCache;
+        setStockCache(mergedStockCache);
       }
 
       const shipsToPersist: TrackedShip[] = [];
@@ -534,9 +548,9 @@ export default function App() {
       }
 
       // Immediately persist updated stock baselines to Firestore so reloading right after an Admin sync sticks
-      if (authUser && cloudReadyRef.current && !isAccountBlocked && Object.keys(updates).length > 0) {
+      if (authUser && cloudReadyRef.current && !isAccountBlocked && hasStockChanges) {
         const sig = stockCacheSignature(mergedStockCache);
-        if (sig && sig !== lastSyncedStockCacheSigRef.current) {
+        if (sig !== lastSyncedStockCacheSigRef.current) {
           saveCloudStockCache(authUser.uid, mergedStockCache, nextShips)
             .then(() => {
               lastSyncedStockCacheSigRef.current = sig;
@@ -559,7 +573,7 @@ export default function App() {
   useEffect(() => {
     if (!authUser || !cloudReadyRef.current || isAccountBlocked) return;
     const sig = stockCacheSignature(stockCache);
-    if (!sig || sig === lastSyncedStockCacheSigRef.current) return;
+    if (sig === lastSyncedStockCacheSigRef.current) return;
     const uid = authUser.uid;
     const timer = window.setTimeout(() => {
       saveCloudStockCache(uid, stockCache, shipsRef.current)
@@ -608,10 +622,14 @@ export default function App() {
           refreshStockBaselinesBatch(targets)
             .then((batchRes) => {
               if (cancelled) return;
-              if (Object.keys(batchRes.updatedProfiles).length > 0) {
+              if (
+                Object.keys(batchRes.updatedProfiles).length > 0 ||
+                batchRes.replacedUuids.length > 0
+              ) {
                 applyFetchedStockProfilesRef.current(
                   batchRes.updatedProfiles,
                   batchRes.matchedShipUuids,
+                  batchRes.replacedUuids,
                 );
               }
             })
@@ -662,10 +680,14 @@ export default function App() {
           refreshStockBaselinesBatch(targets)
             .then((batchRes) => {
               if (cancelled) return;
-              if (Object.keys(batchRes.updatedProfiles).length > 0) {
+              if (
+                Object.keys(batchRes.updatedProfiles).length > 0 ||
+                batchRes.replacedUuids.length > 0
+              ) {
                 applyFetchedStockProfilesRef.current(
                   batchRes.updatedProfiles,
                   batchRes.matchedShipUuids,
+                  batchRes.replacedUuids,
                 );
               }
             })
@@ -1684,9 +1706,9 @@ export default function App() {
               rulesNeedDeploy={adminRulesNeedDeploy}
               fleetShips={ships}
               stockCache={stockCache}
-              onUpdateStockCache={(updates, matchedShipUuids) => {
+              onUpdateStockCache={(updates, matchedShipUuids, removedUuids) => {
                 attemptedAutoStockRef.current.clear();
-                applyFetchedStockProfiles(updates, matchedShipUuids);
+                applyFetchedStockProfiles(updates, matchedShipUuids, removedUuids);
               }}
               onUpdateComponentCatalog={(updated) => setComponentCatalog(updated)}
               onNotify={(msg) => setToastMessage(msg)}
