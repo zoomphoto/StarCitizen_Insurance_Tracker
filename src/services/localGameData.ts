@@ -65,6 +65,26 @@ const APPLIED_LOCAL_BUNDLE_KEY = 'hangar_ledger_local_bundle_sig_v1';
 // In-memory caches for server-hosted JSON datasets
 let cachedManifest: LocalGameDataManifest | null = null;
 let inflightManifest: Promise<LocalGameDataManifest | null> | null = null;
+const manifestListeners = new Set<(manifest: LocalGameDataManifest | null) => void>();
+
+export function subscribeToLocalManifest(
+  listener: (manifest: LocalGameDataManifest | null) => void,
+): () => void {
+  manifestListeners.add(listener);
+  return () => {
+    manifestListeners.delete(listener);
+  };
+}
+
+function notifyManifestListeners(manifest: LocalGameDataManifest | null): void {
+  for (const listener of manifestListeners) {
+    try {
+      listener(manifest);
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+}
 
 let cachedVehicles: LocalVehicleSummary[] | null = null;
 let inflightVehicles: Promise<LocalVehicleSummary[] | null> | null = null;
@@ -140,6 +160,7 @@ export async function fetchLocalManifest(forceRefresh = false): Promise<LocalGam
       const json = (await res.json()) as LocalGameDataManifest;
       if (!json || typeof json.gameVersion !== 'string') return null;
       cachedManifest = json;
+      notifyManifestListeners(json);
       return json;
     } catch {
       return null;

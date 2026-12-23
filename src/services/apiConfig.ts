@@ -12,6 +12,26 @@ const DEFAULT_CONFIG: GlobalApiSyncConfig = {
 };
 
 let memoryConfig: GlobalApiSyncConfig | null = null;
+const configListeners = new Set<(config: GlobalApiSyncConfig) => void>();
+
+export function subscribeToApiSyncConfig(
+  listener: (config: GlobalApiSyncConfig) => void,
+): () => void {
+  configListeners.add(listener);
+  return () => {
+    configListeners.delete(listener);
+  };
+}
+
+function notifyConfigListeners(config: GlobalApiSyncConfig): void {
+  for (const listener of configListeners) {
+    try {
+      listener(config);
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+}
 
 function normalizeConfig(raw: Partial<GlobalApiSyncConfig> | null | undefined): GlobalApiSyncConfig {
   const pinned =
@@ -61,6 +81,7 @@ export function setLocalApiSyncConfig(
   } catch {
     // Ignore storage quota errors
   }
+  notifyConfigListeners(normalized);
   return normalized;
 }
 

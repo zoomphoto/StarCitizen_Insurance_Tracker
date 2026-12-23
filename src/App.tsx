@@ -25,6 +25,7 @@ import {
   SettingsIcon,
 } from './components/FleetDockIcons';
 import { FleetOverview } from './components/FleetOverview';
+import { Footer } from './components/Footer';
 import { ImportShipModal } from './components/ImportShipModal';
 import { PartFinderView } from './components/PartFinderView';
 import {
@@ -1401,7 +1402,7 @@ export default function App() {
   };
 
   return (
-    <div className="fd-grid-bg min-h-screen bg-fd-cream text-fd-charcoal transition-colors duration-200 dark:bg-fd-charcoal dark:text-fd-cream">
+    <div className="fd-grid-bg flex min-h-screen flex-col bg-fd-cream text-fd-charcoal transition-colors duration-200 dark:bg-fd-charcoal dark:text-fd-cream">
       {/* Industrial Horizontal Top Navigation */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-fd-cream-card/95 backdrop-blur-md dark:border-fd-steel dark:bg-fd-charcoal/95">
         {/* Subtle brand accent rail */}
@@ -1675,7 +1676,7 @@ export default function App() {
       )}
 
       {/* Main Content */}
-      <main className="mx-auto max-w-[1536px] px-4 py-7 sm:px-6 lg:px-8">
+      <main className="mx-auto w-full max-w-[1536px] flex-1 px-4 py-7 sm:px-6 lg:px-8">
         {route.page === 'admin' ? (
           authUser && isAdmin ? (
             <AdminPanel
@@ -1813,6 +1814,8 @@ export default function App() {
           />
         )}
       </main>
+
+      <Footer />
 
       {/* Import / Screenshot OCR Modal */}
       {importModalOpen && (

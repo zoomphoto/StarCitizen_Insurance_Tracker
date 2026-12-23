@@ -385,12 +385,29 @@ export function AdminApiDataPanel({
     }
   };
 
+  const recordAdminDataUpdate = useCallback(async () => {
+    try {
+      const nextConfig: GlobalApiSyncConfig = {
+        ...apiConfig,
+        detectedApiVersion: effectiveTargetVersion || apiConfig.detectedApiVersion,
+        lastSyncedAt: new Date().toISOString(),
+        lastSyncedBy: currentUser.email || currentUser.uid,
+      };
+      const saved = await saveGlobalApiSyncConfig(nextConfig);
+      setApiConfig(saved.config);
+      setAppConfigRulesNeedDeploy(saved.appConfigRulesNeedDeploy);
+    } catch {
+      // Non-fatal
+    }
+  }, [apiConfig, effectiveTargetVersion, currentUser]);
+
   const handleRefreshVehicles = async () => {
     setBusyKey('vehicles');
     setBatchStatusMsg(null);
     try {
       const list = await fetchAllVehiclesCatalog(true);
       refreshSnapshot();
+      await recordAdminDataUpdate();
       onNotify(`Refreshed Ships Index (${list.length} ships) from api.star-citizen.wiki.`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to refresh Ships Index.');
@@ -411,6 +428,7 @@ export function AdminApiDataPanel({
     try {
       const list = await fetchVehicleCompatibilityIndex(true);
       refreshSnapshot();
+      await recordAdminDataUpdate();
       onNotify(`Refreshed Ship Ports & Compatibility Index (${list.length} ships).`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to refresh Ship Ports Index.');
@@ -445,6 +463,7 @@ export function AdminApiDataPanel({
       });
       onUpdateComponentCatalog(updated);
       refreshSnapshot();
+      await recordAdminDataUpdate();
       const totalItems = Object.values(updated).reduce((sum, list) => sum + (list?.length || 0), 0);
       const msg = `Refreshed all 14 component categories (${totalItems.toLocaleString()} items).`;
       setBatchStatusMsg(msg);
@@ -464,6 +483,7 @@ export function AdminApiDataPanel({
       const updated = await refreshComponentCategory(category);
       onUpdateComponentCatalog(updated);
       refreshSnapshot();
+      await recordAdminDataUpdate();
       const count = updated[category]?.length || 0;
       onNotify(`Refreshed ${category} (${count} components) from api.star-citizen.wiki.`);
     } catch (err) {
@@ -503,6 +523,7 @@ export function AdminApiDataPanel({
       });
       onUpdateStockCache(res.updatedProfiles, res.matchedShipUuids);
       refreshSnapshot();
+      await recordAdminDataUpdate();
       const failedNames = res.failed.map((f) => f.name);
       const failDetail =
         failedNames.length > 0
@@ -526,6 +547,7 @@ export function AdminApiDataPanel({
       const fresh = await fetchVehicleStockByUuid(profile.uuid, true);
       onUpdateStockCache({ [fresh.uuid]: fresh });
       refreshSnapshot();
+      await recordAdminDataUpdate();
       onNotify(
         `Refreshed ${fresh.name} stock baseline (${fresh.stockComponents.length} components${
           fresh.gameVersion ? ` · ${fresh.gameVersion}` : ''
@@ -547,6 +569,7 @@ export function AdminApiDataPanel({
       const idx = await fetchLiveUexPrices(true);
       refreshSnapshot();
       if (idx) {
+        await recordAdminDataUpdate();
         onNotify(
           `Refreshed live store prices from UEX Corp API v2 (${idx.totalRows.toLocaleString()} listings across ${idx.uniqueItems.toLocaleString()} items).`,
         );
