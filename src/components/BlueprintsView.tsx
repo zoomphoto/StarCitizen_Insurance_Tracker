@@ -536,11 +536,10 @@ export function BlueprintsView({
                 key={tab.id}
                 type="button"
                 onClick={() => setCategory(tab.id)}
-                className={`rounded-[3px] border px-2.5 py-1.5 font-display text-[11px] font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${
-                  category === tab.id
-                    ? 'border-fd-vermilion bg-fd-vermilion text-fd-cream'
-                    : 'border-slate-200 bg-fd-cream-subtle/60 text-slate-600 hover:border-fd-olive hover:text-fd-charcoal dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
-                }`}
+                className={`rounded-[3px] border px-2.5 py-1.5 font-display text-[11px] font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${category === tab.id
+                  ? 'border-fd-vermilion bg-fd-vermilion text-fd-cream'
+                  : 'border-slate-200 bg-fd-cream-subtle/60 text-slate-600 hover:border-fd-olive hover:text-fd-charcoal dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
+                  }`}
               >
                 {tab.label}
               </button>
@@ -554,11 +553,10 @@ export function BlueprintsView({
             <button
               type="button"
               onClick={() => setOpenToMeOnly((v) => !v)}
-              className={`rounded-[3px] border px-2.5 py-1 font-display text-[11px] font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${
-                openToMeOnly
-                  ? 'border-emerald-600 bg-emerald-600/15 text-emerald-700 dark:border-emerald-500/60 dark:text-emerald-300'
-                  : 'border-slate-200 bg-fd-cream-subtle/60 text-slate-600 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki'
-              }`}
+              className={`rounded-[3px] border px-2.5 py-1 font-display text-[11px] font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${openToMeOnly
+                ? 'border-emerald-600 bg-emerald-600/15 text-emerald-700 dark:border-emerald-500/60 dark:text-emerald-300'
+                : 'border-slate-200 bg-fd-cream-subtle/60 text-slate-600 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki'
+                }`}
             >
               Open to Me
             </button>
@@ -566,13 +564,12 @@ export function BlueprintsView({
             <button
               type="button"
               onClick={() => setIncludeNoMission((v) => !v)}
-              className={`rounded-[3px] border px-2.5 py-1 font-display text-[11px] font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${
-                includeNoMission
-                  ? 'border-fd-olive bg-fd-olive/15 text-fd-olive dark:border-fd-olive-light/60 dark:text-fd-cream'
-                  : 'border-slate-200 bg-fd-cream-subtle/60 text-slate-600 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki'
-              }`}
+              className={`rounded-[3px] border px-2.5 py-1 font-display text-[11px] font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${includeNoMission
+                ? 'border-fd-olive bg-fd-olive/15 text-fd-olive dark:border-fd-olive-light/60 dark:text-fd-cream'
+                : 'border-slate-200 bg-fd-cream-subtle/60 text-slate-600 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki'
+                }`}
             >
-              No Mission Too
+              Earnable In Game
             </button>
 
             <button
@@ -581,11 +578,10 @@ export function BlueprintsView({
                 setHideOwned((v) => !v);
                 setMyBlueprintsOnly(false);
               }}
-              className={`rounded-[3px] border px-2.5 py-1 font-display text-[11px] font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${
-                hideOwned
-                  ? 'border-fd-vermilion bg-fd-vermilion/15 text-fd-vermilion dark:text-fd-cream'
-                  : 'border-slate-200 bg-fd-cream-subtle/60 text-slate-600 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki'
-              }`}
+              className={`rounded-[3px] border px-2.5 py-1 font-display text-[11px] font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${hideOwned
+                ? 'border-fd-vermilion bg-fd-vermilion/15 text-fd-vermilion dark:text-fd-cream'
+                : 'border-slate-200 bg-fd-cream-subtle/60 text-slate-600 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki'
+                }`}
             >
               Hide What I Have
             </button>
@@ -596,11 +592,10 @@ export function BlueprintsView({
                 setMyBlueprintsOnly((v) => !v);
                 setHideOwned(false);
               }}
-              className={`inline-flex items-center gap-1.5 rounded-[3px] border px-2.5 py-1 font-display text-[11px] font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${
-                myBlueprintsOnly
-                  ? 'border-emerald-600 bg-emerald-600 text-white'
-                  : 'border-slate-200 bg-fd-cream-subtle/60 text-slate-700 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream'
-              }`}
+              className={`inline-flex items-center gap-1.5 rounded-[3px] border px-2.5 py-1 font-display text-[11px] font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${myBlueprintsOnly
+                ? 'border-emerald-600 bg-emerald-600 text-white'
+                : 'border-slate-200 bg-fd-cream-subtle/60 text-slate-700 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream'
+                }`}
             >
               My Blueprints
               <span className="rounded-[2px] bg-emerald-600/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
@@ -680,23 +675,21 @@ export function BlueprintsView({
                       onSelectBlueprintSlug(bp.slug, false);
                     }
                   }}
-                  className={`flex items-center justify-between gap-2 px-3 py-2.5 transition cursor-pointer ${
-                    isSelected
-                      ? 'bg-fd-vermilion/10 ring-1 ring-inset ring-fd-vermilion/50 dark:bg-fd-steel/90'
-                      : 'hover:bg-fd-cream-subtle/60 dark:hover:bg-fd-steel/40'
-                  }`}
+                  className={`flex items-center justify-between gap-2 px-3 py-2.5 transition cursor-pointer ${isSelected
+                    ? 'bg-fd-vermilion/10 ring-1 ring-inset ring-fd-vermilion/50 dark:bg-fd-steel/90'
+                    : 'hover:bg-fd-cream-subtle/60 dark:hover:bg-fd-steel/40'
+                    }`}
                 >
                   <div className="flex min-w-0 items-center gap-2">
                     <span
-                      className={`h-2 w-2 shrink-0 rounded-full ${
-                        isOwned
-                          ? 'bg-sky-500'
-                          : elig?.isOpenToUser
-                            ? 'bg-emerald-500'
-                            : (elig?.totalMissions || 0) > 0
-                              ? 'bg-amber-500'
-                              : 'bg-slate-400/50'
-                      }`}
+                      className={`h-2 w-2 shrink-0 rounded-full ${isOwned
+                        ? 'bg-sky-500'
+                        : elig?.isOpenToUser
+                          ? 'bg-emerald-500'
+                          : (elig?.totalMissions || 0) > 0
+                            ? 'bg-amber-500'
+                            : 'bg-slate-400/50'
+                        }`}
                       title={
                         isOwned
                           ? 'Owned'
@@ -731,11 +724,10 @@ export function BlueprintsView({
                         e.stopPropagation();
                         onToggleHunting(bp.id);
                       }}
-                      className={`rounded p-0.5 transition cursor-pointer ${
-                        isHunting
-                          ? 'text-amber-500'
-                          : 'text-slate-300 hover:text-amber-500 dark:text-fd-steel dark:hover:text-amber-400'
-                      }`}
+                      className={`rounded p-0.5 transition cursor-pointer ${isHunting
+                        ? 'text-amber-500'
+                        : 'text-slate-300 hover:text-amber-500 dark:text-fd-steel dark:hover:text-amber-400'
+                        }`}
                       title={isHunting ? 'Remove from Hunting list' : 'Add to Hunting list'}
                     >
                       <Star className={`h-3.5 w-3.5 ${isHunting ? 'fill-current' : ''}`} />
@@ -792,11 +784,10 @@ export function BlueprintsView({
                   <button
                     type="button"
                     onClick={() => onToggleHunting(selectedBp.id)}
-                    className={`inline-flex items-center justify-center gap-2 rounded-[4px] border px-3 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] transition cursor-pointer ${
-                      huntingSet.has(selectedBp.id)
-                        ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                        : 'border-slate-300 bg-fd-cream-subtle/60 text-slate-700 hover:border-amber-500 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream'
-                    }`}
+                    className={`inline-flex items-center justify-center gap-2 rounded-[4px] border px-3 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] transition cursor-pointer ${huntingSet.has(selectedBp.id)
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      : 'border-slate-300 bg-fd-cream-subtle/60 text-slate-700 hover:border-amber-500 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream'
+                      }`}
                   >
                     <Star
                       className={`h-3.5 w-3.5 ${huntingSet.has(selectedBp.id) ? 'fill-current' : ''}`}
@@ -807,11 +798,10 @@ export function BlueprintsView({
                   <button
                     type="button"
                     onClick={() => onToggleOwned(selectedBp.id)}
-                    className={`inline-flex items-center justify-center gap-2 rounded-[4px] border px-3 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] transition cursor-pointer ${
-                      ownedBlueprints[selectedBp.id]
-                        ? 'border-emerald-600 bg-emerald-600/15 text-emerald-700 dark:border-emerald-500 dark:text-emerald-300'
-                        : 'border-slate-300 bg-fd-cream-subtle/60 text-slate-700 hover:border-emerald-500 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream'
-                    }`}
+                    className={`inline-flex items-center justify-center gap-2 rounded-[4px] border px-3 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] transition cursor-pointer ${ownedBlueprints[selectedBp.id]
+                      ? 'border-emerald-600 bg-emerald-600/15 text-emerald-700 dark:border-emerald-500 dark:text-emerald-300'
+                      : 'border-slate-300 bg-fd-cream-subtle/60 text-slate-700 hover:border-emerald-500 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream'
+                      }`}
                   >
                     {ownedBlueprints[selectedBp.id] ? (
                       <>
@@ -870,11 +860,10 @@ export function BlueprintsView({
                         <button
                           type="button"
                           onClick={() => handleSwitchSliderMode('free')}
-                          className={`inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 font-display text-[10px] font-semibold uppercase tracking-[0.05em] transition cursor-pointer ${
-                            sliderMode === 'free'
-                              ? 'bg-fd-vermilion text-fd-cream'
-                              : 'text-slate-600 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
-                          }`}
+                          className={`inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 font-display text-[10px] font-semibold uppercase tracking-[0.05em] transition cursor-pointer ${sliderMode === 'free'
+                            ? 'bg-fd-vermilion text-fd-cream'
+                            : 'text-slate-600 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
+                            }`}
                         >
                           <SlidersHorizontal className="h-3 w-3" />
                           Free
@@ -888,11 +877,10 @@ export function BlueprintsView({
                               ? 'Snap each material slider strictly to its real obtainable quality bands (B1–B8)'
                               : 'No material quantization bands for this recipe'
                           }
-                          className={`inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 font-display text-[10px] font-semibold uppercase tracking-[0.05em] transition disabled:opacity-40 cursor-pointer ${
-                            sliderMode === 'snap'
-                              ? 'bg-sky-600 text-white dark:bg-sky-500'
-                              : 'text-slate-600 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
-                          }`}
+                          className={`inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 font-display text-[10px] font-semibold uppercase tracking-[0.05em] transition disabled:opacity-40 cursor-pointer ${sliderMode === 'snap'
+                            ? 'bg-sky-600 text-white dark:bg-sky-500'
+                            : 'text-slate-600 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
+                            }`}
                         >
                           <Grid2x2 className="h-3 w-3" />
                           Snap
@@ -1034,11 +1022,10 @@ export function BlueprintsView({
                     onClick={() =>
                       setMissionSystemFilter((prev) => (prev === sys ? null : sys))
                     }
-                    className={`rounded-[2px] border px-2 py-0.5 font-display text-[10px] font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${
-                      missionSystemFilter === sys
-                        ? 'border-fd-vermilion bg-fd-vermilion text-fd-cream'
-                        : 'border-slate-200 bg-fd-cream-subtle/70 text-slate-600 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki'
-                    }`}
+                    className={`rounded-[2px] border px-2 py-0.5 font-display text-[10px] font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${missionSystemFilter === sys
+                      ? 'border-fd-vermilion bg-fd-vermilion text-fd-cream'
+                      : 'border-slate-200 bg-fd-cream-subtle/70 text-slate-600 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki'
+                      }`}
                   >
                     {sys}
                   </button>
@@ -1066,11 +1053,10 @@ export function BlueprintsView({
                         e.preventDefault();
                         onOpenMissionDetail(mission, selectedBp || undefined);
                       }}
-                      className={`group block rounded-[4px] border bg-fd-cream-subtle/40 p-3 transition hover:border-fd-vermilion/70 hover:bg-fd-cream-subtle/80 focus:outline-none focus:ring-1 focus:ring-fd-vermilion dark:bg-fd-charcoal/70 dark:hover:border-sky-400/60 dark:hover:bg-fd-steel/50 cursor-pointer ${
-                        eligibility.eligible
-                          ? 'border-slate-200 border-l-3 border-l-emerald-600 dark:border-fd-steel dark:border-l-emerald-500'
-                          : 'border-slate-200 border-l-3 border-l-amber-500 dark:border-fd-steel dark:border-l-amber-500'
-                      }`}
+                      className={`group block rounded-[4px] border bg-fd-cream-subtle/40 p-3 transition hover:border-fd-vermilion/70 hover:bg-fd-cream-subtle/80 focus:outline-none focus:ring-1 focus:ring-fd-vermilion dark:bg-fd-charcoal/70 dark:hover:border-sky-400/60 dark:hover:bg-fd-steel/50 cursor-pointer ${eligibility.eligible
+                        ? 'border-slate-200 border-l-3 border-l-emerald-600 dark:border-fd-steel dark:border-l-emerald-500'
+                        : 'border-slate-200 border-l-3 border-l-amber-500 dark:border-fd-steel dark:border-l-amber-500'
+                        }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
@@ -1129,11 +1115,10 @@ export function BlueprintsView({
                           {eligibility.checks.map((chk, idx) => (
                             <div
                               key={`${chk.requirement.factionId}-${chk.requirement.scopeId}-${idx}`}
-                              className={`flex items-center justify-between gap-2 rounded-[3px] border px-2 py-1 text-[10px] ${
-                                chk.met
-                                  ? 'border-emerald-500/30 bg-emerald-500/5 dark:bg-emerald-500/10'
-                                  : 'border-fd-vermilion/35 bg-fd-vermilion/5 dark:bg-fd-vermilion/10'
-                              }`}
+                              className={`flex items-center justify-between gap-2 rounded-[3px] border px-2 py-1 text-[10px] ${chk.met
+                                ? 'border-emerald-500/30 bg-emerald-500/5 dark:bg-emerald-500/10'
+                                : 'border-fd-vermilion/35 bg-fd-vermilion/5 dark:bg-fd-vermilion/10'
+                                }`}
                             >
                               <span className="truncate font-display uppercase tracking-[0.04em] text-slate-600 dark:text-fd-khaki">
                                 {chk.requirement.factionName} · {chk.requirement.scopeName}{' '}
@@ -1142,11 +1127,10 @@ export function BlueprintsView({
                                 </strong>
                               </span>
                               <span
-                                className={`shrink-0 font-display font-bold uppercase ${
-                                  chk.met
-                                    ? 'text-emerald-700 dark:text-emerald-400'
-                                    : 'text-fd-vermilion dark:text-red-400'
-                                }`}
+                                className={`shrink-0 font-display font-bold uppercase ${chk.met
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : 'text-fd-vermilion dark:text-red-400'
+                                  }`}
                               >
                                 YOU: {chk.userRankName}
                               </span>
@@ -1174,11 +1158,10 @@ export function BlueprintsView({
               <button
                 type="button"
                 onClick={() => setRightTab('hunting')}
-                className={`flex items-center justify-center gap-1.5 py-2 font-display text-[11px] font-bold uppercase tracking-[0.07em] transition cursor-pointer ${
-                  rightTab === 'hunting'
-                    ? 'border-b-2 border-fd-vermilion bg-fd-cream-subtle/60 text-fd-charcoal dark:bg-fd-steel/70 dark:text-fd-cream'
-                    : 'text-slate-500 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
-                }`}
+                className={`flex items-center justify-center gap-1.5 py-2 font-display text-[11px] font-bold uppercase tracking-[0.07em] transition cursor-pointer ${rightTab === 'hunting'
+                  ? 'border-b-2 border-fd-vermilion bg-fd-cream-subtle/60 text-fd-charcoal dark:bg-fd-steel/70 dark:text-fd-cream'
+                  : 'text-slate-500 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
+                  }`}
               >
                 Hunting
                 <span className="rounded-[2px] bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-700 dark:text-amber-300">
@@ -1188,11 +1171,10 @@ export function BlueprintsView({
               <button
                 type="button"
                 onClick={() => setRightTab('reputation')}
-                className={`py-2 font-display text-[11px] font-bold uppercase tracking-[0.07em] transition cursor-pointer ${
-                  rightTab === 'reputation'
-                    ? 'border-b-2 border-fd-vermilion bg-fd-cream-subtle/60 text-fd-charcoal dark:bg-fd-steel/70 dark:text-fd-cream'
-                    : 'text-slate-500 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
-                }`}
+                className={`py-2 font-display text-[11px] font-bold uppercase tracking-[0.07em] transition cursor-pointer ${rightTab === 'reputation'
+                  ? 'border-b-2 border-fd-vermilion bg-fd-cream-subtle/60 text-fd-charcoal dark:bg-fd-steel/70 dark:text-fd-cream'
+                  : 'text-slate-500 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
+                  }`}
               >
                 Reputation
               </button>
@@ -1212,11 +1194,10 @@ export function BlueprintsView({
                   return (
                     <div
                       key={`${faction.id}-${scope.id}`}
-                      className={`flex items-center justify-between gap-2 rounded-[4px] border px-2.5 py-2 transition ${
-                        isFiltered
-                          ? 'border-fd-vermilion bg-fd-vermilion/10'
-                          : 'border-slate-200 bg-fd-cream-subtle/40 dark:border-fd-steel dark:bg-fd-charcoal/70'
-                      }`}
+                      className={`flex items-center justify-between gap-2 rounded-[4px] border px-2.5 py-2 transition ${isFiltered
+                        ? 'border-fd-vermilion bg-fd-vermilion/10'
+                        : 'border-slate-200 bg-fd-cream-subtle/40 dark:border-fd-steel dark:bg-fd-charcoal/70'
+                        }`}
                     >
                       <button
                         type="button"
@@ -1458,11 +1439,10 @@ function RecipeSlotCard({
                     type="button"
                     onClick={() => onChangeQuality(b.value)}
                     title={`${b.band}: Quality ${b.value} (band ${b.start}–${b.end})`}
-                    className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[10px] transition cursor-pointer ${
-                      isActive
-                        ? 'border-sky-500 bg-sky-500/20 font-bold text-sky-800 dark:text-sky-300'
-                        : 'border-slate-200/80 bg-fd-cream-card/70 text-slate-500 hover:border-sky-500/50 hover:text-fd-charcoal dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki dark:hover:text-fd-cream'
-                    }`}
+                    className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[10px] transition cursor-pointer ${isActive
+                      ? 'border-sky-500 bg-sky-500/20 font-bold text-sky-800 dark:text-sky-300'
+                      : 'border-slate-200/80 bg-fd-cream-card/70 text-slate-500 hover:border-sky-500/50 hover:text-fd-charcoal dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki dark:hover:text-fd-cream'
+                      }`}
                   >
                     {b.value}
                   </button>
