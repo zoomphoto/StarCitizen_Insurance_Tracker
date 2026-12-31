@@ -1,5 +1,8 @@
 import type {
+  BlueprintDefinition,
   ComponentCatalogByCategory,
+  FactionDefinition,
+  MissionDefinition,
   ShipStockProfile,
   TrackedShip,
 } from '../types';
@@ -13,9 +16,12 @@ import {
   clearLocalGameDataCache,
   fetchLiveUexPrices,
   fetchLocalManifest,
+  fetchLocalProgressionBundle,
   getCachedLocalManifest,
+  getProgressionCatalogCacheMeta,
   getUexPriceCacheMeta,
   type LocalGameDataManifest,
+  type ProgressionCatalogCacheMeta,
   type UexPriceCacheMeta,
 } from './localGameData';
 import {
@@ -43,6 +49,7 @@ export interface ApiCacheSnapshot {
   vehicles: VehiclesCatalogCacheMeta;
   compatibility: VehicleCompatibilityCacheMeta;
   components: ComponentCatalogCacheMeta;
+  progression: ProgressionCatalogCacheMeta;
   stockBaselines: {
     count: number;
     oldestFetchedAt: number | null;
@@ -78,6 +85,7 @@ export function getApiCacheSnapshot(
     vehicles: getVehiclesCatalogCacheMeta(),
     compatibility: getVehicleCompatibilityCacheMeta(),
     components: getComponentCatalogCacheMeta(),
+    progression: getProgressionCatalogCacheMeta(),
     stockBaselines: {
       count: profiles.length,
       oldestFetchedAt: oldest,
@@ -244,6 +252,14 @@ export interface FullApiSyncResult {
   compatCount: number;
   componentsCount: number;
   componentCatalog: ComponentCatalogByCategory;
+  factionsCount: number;
+  missionsCount: number;
+  blueprintsCount: number;
+  progressionData: {
+    factions: FactionDefinition[];
+    missions: MissionDefinition[];
+    blueprints: BlueprintDefinition[];
+  };
   updatedStockProfiles: Record<string, ShipStockProfile>;
   replacedStockUuids: string[];
   matchedShipUuids: Record<string, MatchedShipUuidInfo>;
@@ -251,15 +267,17 @@ export interface FullApiSyncResult {
   stockFailed: number;
   stockFailedNames: string[];
   detectedVersion?: string;
+  manifestExtractedAt?: string;
 }
 
 /**
- * Runs a complete force-refresh of every Star Citizen Wiki API dataset used by FleetDock:
+ * Runs a complete force-refresh of every game data & Star Citizen Wiki API dataset used by FleetDock:
  * 1. Vehicles Catalog (ASOP / RSI / Search)
  * 2. Vehicle Compatibility & Ports Index (Part Finder)
  * 3. All 14 Component Categories (OCR normalization, specs, Part Finder)
- * 4. All cached Ship Stock Baselines + tracked fleet ships
- * 5. Flushes in-memory detail & UEX shop price caches
+ * 4. Factions, Missions & Crafting Blueprints (read-only catalogs; never overwrites user progression)
+ * 5. Live Store Prices & Terminals (UEX Corp API v2)
+ * 6. All cached Ship Stock Baselines + tracked fleet ships
  */
 export async function syncAllApiDatasets(options: {
   stockCache: Record<string, ShipStockProfile>;
@@ -267,7 +285,7 @@ export async function syncAllApiDatasets(options: {
   onProgress?: (progress: FullApiSyncProgress) => void;
 }): Promise<FullApiSyncResult> {
   const { stockCache, fleetShips, onProgress } = options;
-  const totalSteps = 5;
+  const totalSteps = 6;
 
   // Flush transient in-memory detail/price caches and reload server manifest
   clearUpgradeCatalogCache();
@@ -283,7 +301,7 @@ export async function syncAllApiDatasets(options: {
     detail: usingLocal
       ? `Loading ${manifest!.gameVersion} ships from server data bundle…`
       : 'Fetching full vehicle catalog from api.star-citizen.wiki…',
-    percent: 8,
+    percent: 6,
   });
   const vehicles = await fetchAllVehiclesCatalog(true);
 
@@ -295,7 +313,7 @@ export async function syncAllApiDatasets(options: {
     detail: usingLocal
       ? 'Loading ship hardpoints & stock ports from server bundle…'
       : 'Fetching hardpoints & stock ports for Part Finder…',
-    percent: 25,
+    percent: 20,
   });
   const compat = await fetchVehicleCompatibilityIndex(true);
 
@@ -305,10 +323,10 @@ export async function syncAllApiDatasets(options: {
     totalSteps,
     label: 'Syncing Component Catalog',
     detail: 'Loading all 14 component categories…',
-    percent: 42,
+    percent: 34,
   });
   const componentCatalog = await refreshAllComponentCategories((done, total, cat) => {
-    const pct = 42 + Math.round((done / Math.max(1, total)) * 22);
+    const pct = 34 + Math.round((done / Math.max(1, total)) * 18);
     onProgress?.({
       stepIndex: 3,
       totalSteps,
@@ -318,34 +336,44 @@ export async function syncAllApiDatasets(options: {
     });
   });
 
-  // Step 4: Live Store Prices & Terminals (UEX Corp API v2)
+  // Step 4: Factions / Reputation, Missions & Crafting Blueprints (read-only catalogs)
   onProgress?.({
     stepIndex: 4,
     totalSteps,
+    label: 'Syncing Reputation, Missions & Blueprints',
+    detail: 'Loading latest factions, contracts, and crafting blueprints (preserves all user progress)…',
+    percent: 56,
+  });
+  const progBundle = await fetchLocalProgressionBundle(true);
+
+  // Step 5: Live Store Prices & Terminals (UEX Corp API v2)
+  onProgress?.({
+    stepIndex: 5,
+    totalSteps,
     label: 'Refreshing Live Store Prices',
     detail: 'Fetching latest in-game shop prices & locations from UEX Corp API v2…',
-    percent: 68,
+    percent: 70,
   });
   await fetchLiveUexPrices(true).catch(() => null);
 
-  // Step 5: Cached Ship Stock Baselines + any ships in current fleet (+ Wiki ship images)
+  // Step 6: Cached Ship Stock Baselines + any ships in current fleet (+ Wiki ship images)
   const stockTargets: StockRefreshTarget[] = [
     ...Object.values(stockCache).map((p) => ({ uuid: p.uuid, name: p.name })),
     ...fleetShips.map((s) => ({ uuid: s.shipUuid, name: s.name, shipId: s.id })),
   ];
 
   onProgress?.({
-    stepIndex: 5,
+    stepIndex: 6,
     totalSteps,
     label: 'Refreshing Ship Stock Baselines',
     detail: `Updating ${stockTargets.length} ship stock profiles…`,
-    percent: 80,
+    percent: 82,
   });
 
   const stockRes = await refreshStockBaselinesBatch(stockTargets, (done, total, shipName) => {
-    const pct = 80 + Math.round((done / Math.max(1, total)) * 20);
+    const pct = 82 + Math.round((done / Math.max(1, total)) * 18);
     onProgress?.({
-      stepIndex: 5,
+      stepIndex: 6,
       totalSteps,
       label: 'Refreshing Ship Stock Baselines',
       detail: `${shipName} (${done}/${total})`,
@@ -360,6 +388,7 @@ export async function syncAllApiDatasets(options: {
     vehiclesMeta.gameVersion ||
     compatMeta.gameVersion ||
     compMeta.gameVersion ||
+    progBundle.gameVersion ||
     stockRes.detectedVersion;
 
   return {
@@ -367,6 +396,14 @@ export async function syncAllApiDatasets(options: {
     compatCount: compat.length,
     componentsCount: compMeta.totalItems,
     componentCatalog,
+    factionsCount: progBundle.factions.length,
+    missionsCount: progBundle.missions.length,
+    blueprintsCount: progBundle.blueprints.length,
+    progressionData: {
+      factions: progBundle.factions,
+      missions: progBundle.missions,
+      blueprints: progBundle.blueprints,
+    },
     updatedStockProfiles: stockRes.updatedProfiles,
     replacedStockUuids: stockRes.replacedUuids,
     matchedShipUuids: stockRes.matchedShipUuids,
@@ -374,5 +411,6 @@ export async function syncAllApiDatasets(options: {
     stockFailed: stockRes.failed.length,
     stockFailedNames: stockRes.failed.map((f) => f.name),
     detectedVersion,
+    manifestExtractedAt: manifest?.extractedAt,
   };
 }

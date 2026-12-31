@@ -101,7 +101,14 @@ export function Footer() {
   }
   const versionTooltip = versionTooltipParts.join(' · ') || undefined;
 
-  const updatedIso = apiConfig.lastSyncedAt || manifest?.extractedAt || null;
+  const syncedTs = apiConfig.lastSyncedAt ? Date.parse(apiConfig.lastSyncedAt) : NaN;
+  const extractedTs = manifest?.extractedAt ? Date.parse(manifest.extractedAt) : NaN;
+  const updatedIso =
+    !Number.isNaN(syncedTs) && !Number.isNaN(extractedTs)
+      ? extractedTs >= syncedTs
+        ? manifest!.extractedAt
+        : apiConfig.lastSyncedAt!
+      : apiConfig.lastSyncedAt || manifest?.extractedAt || null;
   const updatedRelative = formatRelativeTime(updatedIso, nowMs);
 
   const updatedTooltipParts: string[] = [];

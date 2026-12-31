@@ -42,7 +42,21 @@ import {
 } from '../services/admin';
 import type { MatchedShipUuidInfo } from '../services/apiSyncManager';
 import { firebaseProjectId } from '../services/firebase';
-import type { ComponentCatalogByCategory, ShipStockProfile, TrackedShip } from '../types';
+import type { AdminRouteTab } from '../services/router';
+import {
+  loadAdminViewPrefs,
+  saveAdminViewPrefs,
+  type AdminUserFilter as UserFilter,
+  type AdminUserSortKey as SortKey,
+} from '../services/storage';
+import type {
+  BlueprintDefinition,
+  ComponentCatalogByCategory,
+  FactionDefinition,
+  MissionDefinition,
+  ShipStockProfile,
+  TrackedShip,
+} from '../types';
 import { AdminApiDataPanel } from './AdminApiDataPanel';
 
 interface AdminPanelProps {
@@ -50,19 +64,25 @@ interface AdminPanelProps {
   rulesNeedDeploy?: boolean;
   fleetShips: TrackedShip[];
   stockCache: Record<string, ShipStockProfile>;
+  activeTab?: AdminRouteTab;
+  onChangeTab?: (tab: AdminRouteTab) => void;
   onUpdateStockCache: (
     updates: Record<string, ShipStockProfile>,
     matchedShipUuids?: Record<string, MatchedShipUuidInfo>,
     removedUuids?: string[],
   ) => void;
   onUpdateComponentCatalog: (catalog: ComponentCatalogByCategory) => void;
+  onUpdateProgressionCatalog?: (
+    data: {
+      factions: FactionDefinition[];
+      missions: MissionDefinition[];
+      blueprints: BlueprintDefinition[];
+    } | null,
+  ) => void;
   onNotify: (message: string) => void;
 }
 
-type AdminTab = 'users' | 'api-data';
-
-type UserFilter = 'all' | 'active' | 'blocked' | 'with-ships';
-type SortKey = 'ships' | 'lastSeen' | 'joined' | 'email';
+type AdminTab = AdminRouteTab;
 type SortDir = 'asc' | 'desc';
 
 function formatTimeAgo(iso?: string): string {
@@ -94,11 +114,19 @@ export function AdminPanel({
   rulesNeedDeploy = false,
   fleetShips,
   stockCache,
+  activeTab: routeActiveTab,
+  onChangeTab,
   onUpdateStockCache,
   onUpdateComponentCatalog,
+  onUpdateProgressionCatalog,
   onNotify,
 }: AdminPanelProps) {
-  const [activeTab, setActiveTab] = useState<AdminTab>('users');
+  const [localTab, setLocalTab] = useState<AdminTab>(routeActiveTab || 'users');
+  const activeTab = routeActiveTab ?? localTab;
+  const setActiveTab = (next: AdminTab) => {
+    setLocalTab(next);
+    onChangeTab?.(next);
+  };
   const [apiLiveVersion, setApiLiveVersion] = useState<string | undefined>(undefined);
   const [apiHasStaleCaches, setApiHasStaleCaches] = useState(false);
 
@@ -108,12 +136,17 @@ export function AdminPanel({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isPermissionError, setIsPermissionError] = useState(rulesNeedDeploy);
 
-  // Filters & sorting
-  const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<UserFilter>('all');
-  const [sortKey, setSortKey] = useState<SortKey>('ships');
-  const [sortDir, setSortDir] = useState<SortDir>('desc');
+  // Filters & sorting (persisted)
+  const [initialPrefs] = useState(() => loadAdminViewPrefs());
+  const [search, setSearch] = useState(initialPrefs.search);
+  const [filter, setFilter] = useState<UserFilter>(initialPrefs.filter);
+  const [sortKey, setSortKey] = useState<SortKey>(initialPrefs.sortKey);
+  const [sortDir, setSortDir] = useState<SortDir>(initialPrefs.sortDir);
   const [copiedUid, setCopiedUid] = useState<string | null>(null);
+
+  useEffect(() => {
+    saveAdminViewPrefs({ search, filter, sortKey, sortDir });
+  }, [search, filter, sortKey, sortDir]);
 
   // Inspect modal
   const [inspectUid, setInspectUid] = useState<string | null>(null);
@@ -528,6 +561,7 @@ export function AdminPanel({
           stockCache={stockCache}
           onUpdateStockCache={onUpdateStockCache}
           onUpdateComponentCatalog={onUpdateComponentCatalog}
+          onUpdateProgressionCatalog={onUpdateProgressionCatalog}
           onNotify={onNotify}
           onLiveVersionDetected={(info) => {
             setApiLiveVersion(info.liveDefaultVersion);

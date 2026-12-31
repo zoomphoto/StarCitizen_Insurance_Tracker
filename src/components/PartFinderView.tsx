@@ -40,6 +40,12 @@ import {
   type FleetCompatibilityMatch,
 } from '../services/partFinderApi';
 import { buildAppUrl } from '../services/router';
+import { buildPartSlugMaps, getComponentSpecKey } from '../services/slugs';
+import {
+  loadPartFinderViewPrefs,
+  savePartFinderViewPrefs,
+  type PartSizeFilter as SizeFilter,
+} from '../services/storage';
 import type {
   ComponentCatalogByCategory,
   ComponentCategory,
@@ -54,6 +60,8 @@ interface PartFinderViewProps {
   ships: TrackedShip[];
   stockCache: Record<string, ShipStockProfile>;
   componentCatalog: ComponentCatalogByCategory;
+  selectedPartSlug?: string;
+  onSelectPartSlug: (slug: string | undefined, replace?: boolean) => void;
   onEnsureCatalogCategories: (categories: ComponentCategory[]) => void;
   onSelectShip: (slug: string) => void;
   onEquipPartOnShip: (payload: {
@@ -64,8 +72,6 @@ interface PartFinderViewProps {
     replacesItemId?: string;
   }) => void;
 }
-
-type SizeFilter = 'all' | 0 | 1 | 2 | 3 | 4 | 5 | '6+';
 
 const SIZE_OPTIONS: Array<{ value: SizeFilter; label: string }> = [
   { value: 'all', label: 'All Sizes' },
@@ -108,7 +114,7 @@ function getClassBadgeColors(itemClass?: string): string {
 }
 
 function getSpecKey(spec: ComponentSpec): string {
-  return spec.uuid || `${spec.category}::${spec.name.toLowerCase()}::${spec.size ?? ''}`;
+  return getComponentSpecKey(spec);
 }
 
 function matchesSizeFilter(size: number | undefined, filter: SizeFilter): boolean {
@@ -188,15 +194,21 @@ export function PartFinderView({
   ships,
   stockCache,
   componentCatalog,
+  selectedPartSlug,
+  onSelectPartSlug,
   onEnsureCatalogCategories,
   onSelectShip,
   onEquipPartOnShip,
 }: PartFinderViewProps) {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<ComponentCategory | 'all'>('all');
-  const [selectedSize, setSelectedSize] = useState<SizeFilter>('all');
+  const [initialPrefs] = useState(() => loadPartFinderViewPrefs());
+  const [searchQuery, setSearchQuery] = useState(initialPrefs.searchQuery);
+  const [selectedCategory, setSelectedCategory] = useState<ComponentCategory | 'all'>(
+    initialPrefs.selectedCategory,
+  );
+  const [selectedSize, setSelectedSize] = useState<SizeFilter>(initialPrefs.selectedSize);
   const [manualSelectedKey, setManualSelectedKey] = useState<string | null>(null);
-  const [showSkinVariants, setShowSkinVariants] = useState(false);
+  const [showSkinVariants, setShowSkinVariants] = useState(initialPrefs.showSkinVariants);
+  const [clearedSavedSlug, setClearedSavedSlug] = useState(false);
 
   // Full item details ("What is it?")
   const [partDetailState, setPartDetailState] = useState<{
@@ -216,8 +228,8 @@ export function PartFinderView({
     () => getCachedVehicleCompatibilityIndex().length === 0,
   );
   const [vehicleIndexError, setVehicleIndexError] = useState<string | null>(null);
-  const [otherShipsFilter, setOtherShipsFilter] = useState('');
-  const [exactSizeOnly, setExactSizeOnly] = useState(true);
+  const [otherShipsFilter, setOtherShipsFilter] = useState(initialPrefs.otherShipsFilter);
+  const [exactSizeOnly, setExactSizeOnly] = useState(initialPrefs.exactSizeOnly);
   const [showAllOtherShips, setShowAllOtherShips] = useState(false);
 
   // Inline "Equip on Ship" confirmation state
@@ -350,14 +362,32 @@ export function PartFinderView({
     return matches;
   }, [allCatalogSpecs, selectedCategory, selectedSize, queryTokens, searchQuery, showSkinVariants]);
 
-  // Determine active selected part: explicit click, OR automatic selection when user types an exact match / narrows to 1 item
+  const partSlugs = useMemo(() => buildPartSlugMaps(allCatalogSpecs), [allCatalogSpecs]);
+
+  // Determine active selected part: URL slug, explicit click, remembered slug, OR automatic selection
   const selectedPart = useMemo<ComponentSpec | null>(() => {
+    if (selectedPartSlug) {
+      const fromUrl = partSlugs.bySlug.get(selectedPartSlug.toLowerCase());
+      if (fromUrl) return fromUrl;
+    }
+
     if (manualSelectedKey) {
       const found = filteredParts.find((p) => getSpecKey(p) === manualSelectedKey);
       if (found) return found;
       const anyFound = allCatalogSpecs.find((p) => getSpecKey(p) === manualSelectedKey);
       if (anyFound && !searchQuery.trim() && selectedCategory === 'all' && selectedSize === 'all') {
         return anyFound;
+      }
+    }
+
+    if (!clearedSavedSlug && initialPrefs.lastSelectedPartSlug) {
+      const remembered = partSlugs.bySlug.get(initialPrefs.lastSelectedPartSlug.toLowerCase());
+      if (
+        remembered &&
+        (filteredParts.some((p) => getSpecKey(p) === getSpecKey(remembered)) ||
+          (!searchQuery.trim() && selectedCategory === 'all' && selectedSize === 'all'))
+      ) {
+        return remembered;
       }
     }
 
@@ -373,7 +403,11 @@ export function PartFinderView({
 
     return null;
   }, [
+    selectedPartSlug,
+    partSlugs.bySlug,
     manualSelectedKey,
+    clearedSavedSlug,
+    initialPrefs.lastSelectedPartSlug,
     filteredParts,
     allCatalogSpecs,
     searchQuery,
@@ -382,6 +416,49 @@ export function PartFinderView({
   ]);
 
   const selectedPartKey = selectedPart ? getSpecKey(selectedPart) : '';
+  const activePartSlug = selectedPart ? partSlugs.slugByKey.get(selectedPartKey) || null : null;
+
+  // Persist Part Finder search, filters & last selected part
+  useEffect(() => {
+    const slugToSave =
+      allCatalogSpecs.length > 0
+        ? activePartSlug
+        : selectedPartSlug || (clearedSavedSlug ? null : initialPrefs.lastSelectedPartSlug);
+    savePartFinderViewPrefs({
+      searchQuery,
+      selectedCategory,
+      selectedSize,
+      showSkinVariants,
+      otherShipsFilter,
+      exactSizeOnly,
+      lastSelectedPartSlug: slugToSave,
+    });
+  }, [
+    searchQuery,
+    selectedCategory,
+    selectedSize,
+    showSkinVariants,
+    otherShipsFilter,
+    exactSizeOnly,
+    activePartSlug,
+    allCatalogSpecs.length,
+    selectedPartSlug,
+    clearedSavedSlug,
+    initialPrefs.lastSelectedPartSlug,
+  ]);
+
+  // If landing on bare /parts with a remembered part, reflect its slug in the URL cleanly (replaceState)
+  useEffect(() => {
+    if (!selectedPartSlug && !clearedSavedSlug && initialPrefs.lastSelectedPartSlug && activePartSlug) {
+      onSelectPartSlug(activePartSlug, true);
+    }
+  }, [
+    selectedPartSlug,
+    clearedSavedSlug,
+    initialPrefs.lastSelectedPartSlug,
+    activePartSlug,
+    onSelectPartSlug,
+  ]);
 
   // Fetch full rich detail ("What is it?") whenever selectedPart changes
   useEffect(() => {
@@ -535,12 +612,24 @@ export function PartFinderView({
     setEquippingTarget(null);
   };
 
+  const clearSelectionForFilterEdit = () => {
+    setManualSelectedKey(null);
+    setClearedSavedSlug(true);
+    if (selectedPartSlug) {
+      onSelectPartSlug(undefined, true);
+    }
+  };
+
   const resetFilters = () => {
     setSearchQuery('');
     setSelectedCategory('all');
     setSelectedSize('all');
     setManualSelectedKey(null);
+    setClearedSavedSlug(true);
     setOtherShipsFilter('');
+    if (selectedPartSlug) {
+      onSelectPartSlug(undefined, false);
+    }
   };
 
   const displayName = activeDetail?.name || selectedPart?.name || '';
@@ -581,7 +670,7 @@ export function PartFinderView({
             </p>
           </div>
 
-          {(searchQuery || selectedCategory !== 'all' || selectedSize !== 'all') && (
+          {(searchQuery || selectedCategory !== 'all' || selectedSize !== 'all' || selectedPart) && (
             <button
               type="button"
               onClick={resetFilters}
@@ -601,18 +690,17 @@ export function PartFinderView({
             value={searchQuery}
             onChange={(e) => {
               setSearchQuery(e.target.value);
-              setManualSelectedKey(null);
+              clearSelectionForFilterEdit();
             }}
             placeholder="Type part name, size, or class (e.g. Mercury, s3 mil cooler, FR-76, XL-1, JS-400)..."
             className="w-full rounded-[4px] border border-slate-200 bg-fd-cream py-3 pl-10 pr-11 text-sm text-fd-charcoal placeholder:text-fd-khaki-dark/70 transition focus:border-fd-vermilion focus:bg-fd-cream-card focus:outline-none focus:ring-2 focus:ring-fd-vermilion/20 dark:border-fd-steel dark:bg-fd-charcoal/80 dark:text-fd-cream dark:placeholder:text-fd-khaki dark:focus:border-fd-vermilion dark:focus:bg-fd-charcoal"
-            autoFocus
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => {
                 setSearchQuery('');
-                setManualSelectedKey(null);
+                clearSelectionForFilterEdit();
               }}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-[3px] p-1.5 text-fd-khaki hover:bg-fd-cream-subtle hover:text-fd-charcoal dark:hover:bg-fd-steel dark:hover:text-fd-cream cursor-pointer"
               aria-label="Clear search"
@@ -633,7 +721,7 @@ export function PartFinderView({
               active={selectedCategory === 'all'}
               onClick={() => {
                 setSelectedCategory('all');
-                setManualSelectedKey(null);
+                clearSelectionForFilterEdit();
               }}
             >
               All Types
@@ -644,7 +732,7 @@ export function PartFinderView({
                 active={selectedCategory === cat}
                 onClick={() => {
                   setSelectedCategory(cat);
-                  setManualSelectedKey(null);
+                  clearSelectionForFilterEdit();
                 }}
               >
                 {cat}
@@ -663,7 +751,7 @@ export function PartFinderView({
                 active={selectedSize === opt.value}
                 onClick={() => {
                   setSelectedSize(opt.value);
-                  setManualSelectedKey(null);
+                  clearSelectionForFilterEdit();
                 }}
               >
                 {opt.label}
@@ -714,18 +802,26 @@ export function PartFinderView({
             <div className="max-h-[420px] lg:max-h-[72vh] overflow-y-auto divide-y divide-slate-200/70 dark:divide-fd-steel">
               {filteredParts.slice(0, 120).map((spec) => {
                 const key = getSpecKey(spec);
+                const slug = partSlugs.slugByKey.get(key);
                 const isSelected = selectedPartKey === key;
                 const typeLabel = formatComponentType(spec.itemClass, spec.grade);
 
                 return (
-                  <button
+                  <a
                     key={key}
-                    type="button"
-                    onClick={() => {
+                    href={buildAppUrl({ page: 'parts', ...(slug ? { partSlug: slug } : {}) })}
+                    onClick={(e) => {
+                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
+                        return;
+                      e.preventDefault();
                       setManualSelectedKey(key);
+                      setClearedSavedSlug(false);
                       setShowAllOtherShips(false);
+                      if (slug) {
+                        onSelectPartSlug(slug, false);
+                      }
                     }}
-                    className={`w-full px-4 py-3 text-left transition cursor-pointer ${
+                    className={`block w-full px-4 py-3 text-left transition cursor-pointer ${
                       isSelected
                         ? 'bg-fd-vermilion/10 border-l-4 border-l-fd-vermilion dark:bg-fd-vermilion/16'
                         : 'hover:bg-fd-cream-subtle/60 border-l-4 border-l-transparent dark:hover:bg-fd-steel/60'
@@ -762,7 +858,7 @@ export function PartFinderView({
                         </span>
                       )}
                     </div>
-                  </button>
+                  </a>
                 );
               })}
 

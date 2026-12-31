@@ -31,6 +31,7 @@ import {
 import { FleetOverview } from './components/FleetOverview';
 import { Footer } from './components/Footer';
 import { ImportShipModal } from './components/ImportShipModal';
+import { MissionDetailView } from './components/MissionDetailView';
 import { MissionsView } from './components/MissionsView';
 import { PartFinderView } from './components/PartFinderView';
 import { ReputationView } from './components/ReputationView';
@@ -81,12 +82,18 @@ import {
 import { isAdminUser, isFirebaseConfigured, subscribeToAuth } from './services/firebase';
 import {
   buildAppUrl,
+  getCurrentHistoryState,
   parseCurrentRoute,
   pushAppRoute,
   type AppRoute,
+  type RouteHistoryState,
 } from './services/router';
 import { reconcileShoppingListForShip } from './services/shoppingReconciler';
-import { ensureShipSlugs } from './services/slugs';
+import {
+  buildFactionSlugMaps,
+  buildMissionSlugMaps,
+  ensureShipSlugs,
+} from './services/slugs';
 import {
   loadProgressionState,
   loadRsiMeta,
@@ -376,11 +383,17 @@ export default function App() {
         lastSyncedStockCacheSigRef.current = stockCacheSignature(cloud.stockCache || {});
 
         if (cloud.hasCloudData) {
+          const hasLocalProgression =
+            Object.keys(progressionRef.current.reputationRanks).length > 0 ||
+            Object.keys(progressionRef.current.ownedBlueprints).length > 0 ||
+            progressionRef.current.huntingBlueprints.length > 0;
           const activeProgression = cloud.progression ?? progressionRef.current;
+          // If cloud has no progression yet but local has progression, leave lastSyncedMetaJsonRef
+          // pointing to cloud's undefined progression so debounced sync uploads local progression safely.
           lastSyncedMetaJsonRef.current = JSON.stringify({
             shoppingList: cloud.shoppingList,
             rsiMeta: activeRsiMeta,
-            progression: activeProgression,
+            progression: cloud.progression ?? (hasLocalProgression ? undefined : activeProgression),
           });
           setShips(cloud.ships);
           setShoppingList(cloud.shoppingList);
@@ -397,6 +410,7 @@ export default function App() {
             shoppingListRef.current,
             rsiMetaRef.current,
             false,
+            progressionRef.current,
           );
           if (hydratedUidRef.current !== user.uid) return;
           activeShips = ensureShipSlugs(syncedShips);
@@ -681,6 +695,7 @@ export default function App() {
         clearAllLocalApiCaches();
         setAppliedLocalBundleSig(sig);
         setComponentCatalog({});
+        setProgressionDataLoaded(false);
         attemptedAutoStockRef.current.clear();
 
         const targets = [
@@ -739,6 +754,7 @@ export default function App() {
         clearAllLocalApiCaches();
         setAppliedCacheEpoch(res.config.cacheEpoch);
         setComponentCatalog({});
+        setProgressionDataLoaded(false);
         attemptedAutoStockRef.current.clear();
 
         const targets = [
@@ -880,11 +896,32 @@ export default function App() {
   const [rescanTarget, setRescanTarget] = useState<TrackedShip | null>(null);
   const [dataDrawerOpen, setDataDrawerOpen] = useState(false);
 
-  const navigate = useCallback((nextRoute: AppRoute, replace = false) => {
-    pushAppRoute(nextRoute, replace);
-    setRoute(nextRoute);
-    window.scrollTo({ top: 0, behavior: 'instant' });
-  }, []);
+  const navigate = useCallback(
+    (
+      nextRoute: AppRoute,
+      replace = false,
+      options?: { scrollTop?: boolean; historyState?: RouteHistoryState },
+    ) => {
+      pushAppRoute(nextRoute, replace, options?.historyState);
+      setRoute((prev) => {
+        const shouldScroll =
+          options?.scrollTop !== undefined
+            ? options.scrollTop
+            : !replace &&
+              (prev.page !== nextRoute.page ||
+                (nextRoute.page === 'missions' &&
+                  Boolean(nextRoute.missionSlug) &&
+                  (prev.page !== 'missions' || prev.missionSlug !== nextRoute.missionSlug)) ||
+                (nextRoute.page === 'ship' &&
+                  (prev.page !== 'ship' || prev.slug !== nextRoute.slug)));
+        if (shouldScroll) {
+          window.scrollTo({ top: 0, behavior: 'instant' });
+        }
+        return nextRoute;
+      });
+    },
+    [],
+  );
 
   // Sync browser Back / Forward buttons
   useEffect(() => {
@@ -941,6 +978,14 @@ export default function App() {
     [ships],
   );
 
+  const factionSlugs = useMemo(() => buildFactionSlugMaps(factions), [factions]);
+  const missionSlugs = useMemo(() => buildMissionSlugMaps(missions), [missions]);
+
+  const selectedMission = useMemo(() => {
+    if (route.page !== 'missions' || !route.missionSlug) return null;
+    return missionSlugs.bySlug.get(route.missionSlug.toLowerCase()) || null;
+  }, [route, missionSlugs]);
+
   const selectedShip = useMemo(() => {
     if (route.page !== 'ship') return null;
     const slugLower = route.slug.toLowerCase();
@@ -953,6 +998,20 @@ export default function App() {
       document.title = 'Shopping List — FleetDock';
     } else if (route.page === 'parts') {
       document.title = 'Part Finder — FleetDock';
+    } else if (route.page === 'reputation') {
+      const fac = route.factionSlug
+        ? factionSlugs.bySlug.get(route.factionSlug.toLowerCase())
+        : undefined;
+      document.title = fac ? `${fac.name} — Reputation — FleetDock` : 'Reputation — FleetDock';
+    } else if (route.page === 'missions') {
+      document.title = selectedMission
+        ? `${selectedMission.title} — Missions — FleetDock`
+        : 'Missions — FleetDock';
+    } else if (route.page === 'blueprints') {
+      const bp = route.blueprintSlug
+        ? blueprints.find((b) => b.slug.toLowerCase() === route.blueprintSlug?.toLowerCase())
+        : undefined;
+      document.title = bp ? `${bp.name} — Blueprints — FleetDock` : 'Blueprints — FleetDock';
     } else if (route.page === 'admin') {
       document.title = 'Admin Panel — FleetDock';
     } else if (route.page === 'ship' && selectedShip) {
@@ -963,7 +1022,7 @@ export default function App() {
     } else {
       document.title = 'FleetDock — Star Citizen Fleet & Insurance Tracker';
     }
-  }, [route, selectedShip]);
+  }, [route, selectedShip, selectedMission, factionSlugs, blueprints]);
 
   const handleCacheStock = (profile: ShipStockProfile) => {
     setStockCache((prev) => ({ ...prev, [profile.uuid]: profile }));
@@ -1277,9 +1336,11 @@ export default function App() {
     if (!authUser || isAccountBlocked) return;
     setCloudSyncState('loading');
     const cloud = await loadCloudHangar(authUser.uid);
+    const activeProgression = cloud.progression ?? progressionRef.current;
     lastSyncedMetaJsonRef.current = JSON.stringify({
       shoppingList: cloud.shoppingList,
       rsiMeta: cloud.rsiMeta ?? rsiMetaRef.current,
+      progression: activeProgression,
     });
     const mergedStock = mergeStockCaches(stockCacheRef.current, cloud.stockCache || {});
     stockCacheRef.current = mergedStock;
@@ -1288,6 +1349,7 @@ export default function App() {
     setShips(cloud.ships);
     setShoppingList(cloud.shoppingList);
     if (cloud.rsiMeta) setRsiMeta(cloud.rsiMeta);
+    if (cloud.progression) setProgression(cloud.progression);
     setCloudSyncState('synced');
     setCloudError(null);
   };
@@ -1301,9 +1363,15 @@ export default function App() {
       shoppingList,
       rsiMeta,
       true,
+      progression,
     );
     const slugged = ensureShipSlugs(uploaded);
     setShips(slugged);
+    lastSyncedMetaJsonRef.current = JSON.stringify({
+      shoppingList,
+      rsiMeta,
+      progression,
+    });
     await saveCloudStockCache(authUser.uid, stockCache, slugged)
       .then(() => {
         lastSyncedStockCacheSigRef.current = stockCacheSignature(stockCache);
@@ -1962,11 +2030,24 @@ export default function App() {
               rulesNeedDeploy={adminRulesNeedDeploy}
               fleetShips={ships}
               stockCache={stockCache}
+              activeTab={route.tab || 'users'}
+              onChangeTab={(tab) => navigate({ page: 'admin', tab }, true)}
               onUpdateStockCache={(updates, matchedShipUuids, removedUuids) => {
                 attemptedAutoStockRef.current.clear();
                 applyFetchedStockProfiles(updates, matchedShipUuids, removedUuids);
               }}
               onUpdateComponentCatalog={(updated) => setComponentCatalog(updated)}
+              onUpdateProgressionCatalog={(data) => {
+                if (data) {
+                  setFactions(data.factions);
+                  setMissions(data.missions);
+                  setBlueprints(data.blueprints);
+                  setProgressionDataError(null);
+                  setProgressionDataLoaded(true);
+                } else {
+                  setProgressionDataLoaded(false);
+                }
+              }}
               onNotify={(msg) => setToastMessage(msg)}
             />
           ) : (
@@ -2028,7 +2109,15 @@ export default function App() {
               factions={factions}
               missions={missions}
               blueprints={blueprints}
+              factionSlugById={factionSlugs.slugById}
+              factionsBySlug={factionSlugs.bySlug}
+              selectedFactionSlug={route.factionSlug}
               userRanks={progression.reputationRanks}
+              onSelectFactionSlug={(slug, replace = false) =>
+                navigate({ page: 'reputation', factionSlug: slug }, replace, {
+                  scrollTop: false,
+                })
+              }
               onSetRank={handleSetReputationRank}
               onResetAllRanks={handleResetReputationRanks}
               onOpenFactionMissions={(factionId) =>
@@ -2039,31 +2128,130 @@ export default function App() {
               }
             />
           ) : route.page === 'missions' ? (
-            <MissionsView
-              key={route.factionId || 'all'}
-              factions={factions}
-              missions={missions}
-              blueprints={blueprints}
-              userRanks={progression.reputationRanks}
-              ownedBlueprints={progression.ownedBlueprints}
-              initialFactionId={route.factionId}
-              onSetRank={handleSetReputationRank}
-              onSelectBlueprint={(blueprintId) => {
-                const targetBp = blueprints.find((b) => b.id === blueprintId);
-                navigate({
-                  page: 'blueprints',
-                  ...(targetBp?.slug
-                    ? { blueprintSlug: targetBp.slug }
-                    : { blueprintId }),
-                });
-              }}
-              onOpenReputation={() => navigate({ page: 'reputation' })}
-            />
+            route.missionSlug ? (
+              selectedMission ? (
+                (() => {
+                  const histState = getCurrentHistoryState();
+                  const backLabel = histState?.fromLabel
+                    ? `Back to ${histState.fromLabel}`
+                    : histState?.fromPage === 'blueprints'
+                      ? 'Back to Blueprints'
+                      : 'Back to Missions';
+                  const showAllMissionsLink = Boolean(
+                    histState?.fromPage && histState.fromPage !== 'missions',
+                  );
+                  return (
+                    <MissionDetailView
+                      mission={selectedMission}
+                      factions={factions}
+                      blueprints={blueprints}
+                      userRanks={progression.reputationRanks}
+                      ownedBlueprints={progression.ownedBlueprints}
+                      activeTab={route.tab || 'overview'}
+                      backLabel={backLabel}
+                      showAllMissionsLink={showAllMissionsLink}
+                      onChangeTab={(tab) =>
+                        navigate(
+                          {
+                            page: 'missions',
+                            missionSlug: route.missionSlug,
+                            tab,
+                          },
+                          true,
+                          { scrollTop: false },
+                        )
+                      }
+                      onBack={() => {
+                        if (histState?.inApp && window.history.length > 1) {
+                          window.history.back();
+                        } else {
+                          navigate({ page: 'missions' });
+                        }
+                      }}
+                      onOpenAllMissions={() => navigate({ page: 'missions' })}
+                      onSetRank={handleSetReputationRank}
+                      onSelectBlueprint={(bp) =>
+                        navigate({ page: 'blueprints', blueprintSlug: bp.slug })
+                      }
+                      onOpenFactionMissions={(factionId) =>
+                        navigate({ page: 'missions', factionId })
+                      }
+                      onOpenFactionReputation={(factionSlug) =>
+                        navigate({ page: 'reputation', factionSlug })
+                      }
+                    />
+                  );
+                })()
+              ) : (
+                <div className="rounded-[6px] border border-slate-200 bg-fd-cream-card p-12 text-center shadow-xs dark:border-fd-steel dark:bg-fd-carbon">
+                  <h2 className="font-display text-2xl font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
+                    Mission Not Found
+                  </h2>
+                  <p className="mt-2 text-sm text-slate-500 dark:text-fd-khaki">
+                    No contract matching{' '}
+                    <code className="font-mono">/missions/{route.missionSlug}</code> was found in
+                    the current game data.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => navigate({ page: 'missions' })}
+                    className="mt-6 inline-flex items-center gap-2 rounded-[4px] bg-fd-vermilion px-5 py-2.5 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream hover:bg-fd-vermilion-hover cursor-pointer"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                    Back to Missions
+                  </button>
+                </div>
+              )
+            ) : (
+              <MissionsView
+                factions={factions}
+                missions={missions}
+                blueprints={blueprints}
+                missionSlugById={missionSlugs.slugById}
+                userRanks={progression.reputationRanks}
+                ownedBlueprints={progression.ownedBlueprints}
+                initialFactionId={route.factionId}
+                onChangeFactionFilter={(factionId) =>
+                  navigate(
+                    { page: 'missions', ...(factionId ? { factionId } : {}) },
+                    true,
+                    { scrollTop: false },
+                  )
+                }
+                onOpenMissionDetail={(mission) => {
+                  const missionSlug = missionSlugs.slugById.get(mission.id) || mission.id;
+                  navigate(
+                    { page: 'missions', missionSlug },
+                    false,
+                    {
+                      scrollTop: true,
+                      historyState: {
+                        inApp: true,
+                        fromLabel: 'Missions',
+                        fromPage: 'missions',
+                      },
+                    },
+                  );
+                }}
+                onSetRank={handleSetReputationRank}
+                onSelectBlueprint={(blueprintId) => {
+                  const targetBp = blueprints.find((b) => b.id === blueprintId);
+                  navigate({
+                    page: 'blueprints',
+                    ...(targetBp?.slug
+                      ? { blueprintSlug: targetBp.slug }
+                      : { blueprintId }),
+                  });
+                }}
+                onOpenReputation={() => navigate({ page: 'reputation' })}
+              />
+            )
           ) : (
             <BlueprintsView
               factions={factions}
               missions={missions}
               blueprints={blueprints}
+              missionSlugById={missionSlugs.slugById}
               userRanks={progression.reputationRanks}
               ownedBlueprints={progression.ownedBlueprints}
               huntingBlueprints={progression.huntingBlueprints}
@@ -2071,16 +2259,73 @@ export default function App() {
               initialFactionId={route.factionId}
               selectedBlueprintSlug={route.blueprintSlug}
               selectedBlueprintId={route.blueprintId}
+              scanModalOpen={Boolean(route.scan)}
+              onOpenScanModal={() =>
+                navigate(
+                  {
+                    page: 'blueprints',
+                    ...(route.blueprintSlug ? { blueprintSlug: route.blueprintSlug } : {}),
+                    ...(route.factionId ? { factionId: route.factionId } : {}),
+                    scan: true,
+                  },
+                  false,
+                  { scrollTop: false, historyState: { inApp: true, fromPage: 'blueprints' } },
+                )
+              }
+              onCloseScanModal={() => {
+                if (getCurrentHistoryState()?.inApp && window.history.length > 1) {
+                  window.history.back();
+                } else {
+                  navigate(
+                    {
+                      page: 'blueprints',
+                      ...(route.blueprintSlug ? { blueprintSlug: route.blueprintSlug } : {}),
+                      ...(route.factionId ? { factionId: route.factionId } : {}),
+                    },
+                    true,
+                    { scrollTop: false },
+                  );
+                }
+              }}
               onSelectBlueprintSlug={(slug, replace = false) =>
                 navigate(
                   {
                     page: 'blueprints',
                     blueprintSlug: slug,
                     ...(route.factionId ? { factionId: route.factionId } : {}),
+                    ...(route.scan ? { scan: route.scan } : {}),
                   },
                   replace,
+                  { scrollTop: false },
                 )
               }
+              onChangeFactionFilter={(factionId) =>
+                navigate(
+                  {
+                    page: 'blueprints',
+                    ...(route.blueprintSlug ? { blueprintSlug: route.blueprintSlug } : {}),
+                    ...(factionId ? { factionId } : {}),
+                    ...(route.scan ? { scan: route.scan } : {}),
+                  },
+                  true,
+                  { scrollTop: false },
+                )
+              }
+              onOpenMissionDetail={(mission, fromBp) => {
+                const missionSlug = missionSlugs.slugById.get(mission.id) || mission.id;
+                navigate(
+                  { page: 'missions', missionSlug },
+                  false,
+                  {
+                    scrollTop: true,
+                    historyState: {
+                      inApp: true,
+                      fromLabel: fromBp?.name || 'Blueprints',
+                      fromPage: 'blueprints',
+                    },
+                  },
+                );
+              }}
               onSetRank={handleSetReputationRank}
               onToggleOwned={handleToggleOwnedBlueprint}
               onApplyLogMatches={handleApplyBlueprintLogMatches}
@@ -2095,6 +2340,14 @@ export default function App() {
             ships={ships}
             stockCache={stockCache}
             componentCatalog={componentCatalog}
+            selectedPartSlug={route.partSlug}
+            onSelectPartSlug={(partSlug, replace = false) =>
+              navigate(
+                { page: 'parts', ...(partSlug ? { partSlug } : {}) },
+                replace,
+                { scrollTop: false },
+              )
+            }
             onEnsureCatalogCategories={ensureCatalogCategories}
             onSelectShip={(slug) => navigate({ page: 'ship', slug })}
             onEquipPartOnShip={handleEquipPartOnShip}

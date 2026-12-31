@@ -9,7 +9,8 @@ import {
   Trash2,
   Wrench,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { loadShoppingViewPrefs, saveShoppingViewPrefs } from '../services/storage';
 import type { ShoppingListItem } from '../types';
 
 interface ShoppingListViewProps {
@@ -33,7 +34,11 @@ export function ShoppingListView({
   onClearInstalled,
   onOpenShip,
 }: ShoppingListViewProps) {
-  const [groupBy, setGroupBy] = useState<GroupMode>('station');
+  const [groupBy, setGroupBy] = useState<GroupMode>(() => loadShoppingViewPrefs().groupBy);
+
+  useEffect(() => {
+    saveShoppingViewPrefs({ groupBy });
+  }, [groupBy]);
 
   const activeItems = useMemo(
     () => items.filter((it) => it.status !== 'installed'),

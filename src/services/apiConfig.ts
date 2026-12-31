@@ -49,6 +49,10 @@ function normalizeConfig(raw: Partial<GlobalApiSyncConfig> | null | undefined): 
       typeof raw?.detectedApiVersion === 'string' && raw.detectedApiVersion.trim()
         ? raw.detectedApiVersion.trim()
         : undefined,
+    syncedManifestExtractedAt:
+      typeof raw?.syncedManifestExtractedAt === 'string' && raw.syncedManifestExtractedAt.trim()
+        ? raw.syncedManifestExtractedAt.trim()
+        : undefined,
     lastSyncedAt: typeof raw?.lastSyncedAt === 'string' ? raw.lastSyncedAt : undefined,
     lastSyncedBy: typeof raw?.lastSyncedBy === 'string' ? raw.lastSyncedBy : undefined,
     notes: typeof raw?.notes === 'string' && raw.notes.trim() ? raw.notes.trim() : undefined,
@@ -234,6 +238,7 @@ export async function saveGlobalApiSyncConfig(
     pinnedVersion: normalized.pinnedVersion,
     cacheEpoch: normalized.cacheEpoch,
     detectedApiVersion: normalized.detectedApiVersion ?? null,
+    syncedManifestExtractedAt: normalized.syncedManifestExtractedAt ?? null,
     lastSyncedAt: normalized.lastSyncedAt ?? new Date().toISOString(),
     lastSyncedBy: normalized.lastSyncedBy ?? null,
     notes: normalized.notes ?? null,

@@ -25,6 +25,11 @@ import {
   resolveComponentInfo,
 } from '../services/componentCatalog';
 import { compareLoadoutToStock } from '../services/diffEngine';
+import {
+  loadShipDetailViewPrefs,
+  saveShipDetailViewPrefs,
+  type ShipDetailTab as DetailTab,
+} from '../services/storage';
 import { fetchVehicleImage } from '../services/wikiApi';
 import type {
   ComponentCatalogByCategory,
@@ -65,8 +70,6 @@ const INSURANCE_PRESETS = [
   { label: '3 Month', value: '3 Month Insurance' },
 ] as const;
 
-type DetailTab = 'all' | 'upgrades' | 'stock' | 'replaced';
-
 export function ShipDetailView({
   ship,
   stockProfile,
@@ -83,8 +86,13 @@ export function ShipDetailView({
   onRemoveShoppingPlan,
   onOpenShoppingList,
 }: ShipDetailViewProps) {
-  const [activeTab, setActiveTab] = useState<DetailTab>('all');
-  const [showSystemItems, setShowSystemItems] = useState(false);
+  const [initialPrefs] = useState(() => loadShipDetailViewPrefs());
+  const [activeTab, setActiveTab] = useState<DetailTab>(initialPrefs.activeTab);
+  const [showSystemItems, setShowSystemItems] = useState(initialPrefs.showSystemItems);
+
+  useEffect(() => {
+    saveShipDetailViewPrefs({ activeTab, showSystemItems });
+  }, [activeTab, showSystemItems]);
   const [showScreenshot, setShowScreenshot] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);

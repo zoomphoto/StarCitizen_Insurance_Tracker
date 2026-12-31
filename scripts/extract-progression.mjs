@@ -20,6 +20,8 @@ export const PROGRESSION_DCB_FILTERS = [
   ['**/missiongiver/**', 'Exporting mission givers from Game2.dcb...'],
   ['**/missiontype/**', 'Exporting mission types from Game2.dcb...'],
   ['**/missiondata/**', 'Exporting mission localities & metadata from Game2.dcb...'],
+  ['**/careerboard/**', 'Exporting guild career board terminals from Game2.dcb...'],
+  ['**/noticeboard/**', 'Exporting personal notice board terminals from Game2.dcb...'],
   ['**/resourcetypedatabase/**', 'Exporting resource type database from Game2.dcb...'],
   ['**/crafting/blueprintrewards/**', 'Exporting blueprint mission reward pools from Game2.dcb...'],
   ['**/crafting/craftedproperties/**', 'Exporting crafting quality property defs from Game2.dcb...'],
@@ -1060,10 +1062,227 @@ function resolveMissionTokens(rawText, tokenMap) {
   return cleanDisplayText(out);
 }
 
+function parseDifficultyEnumLevel(raw) {
+  const m = String(raw || '').match(/_(\d+)$/);
+  return m ? Number(m[1]) : 0;
+}
+
+function loadContractDifficultyProfiles(dcbDir) {
+  const byRel = new Map();
+  const dir = path.join(dcbDir, 'libs', 'foundry', 'records', 'contracts', 'contractdifficultyprofiles');
+  for (const file of walkJsonFiles(dir)) {
+    try {
+      const rec = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const v = rec._RecordValue_;
+      if (!v) continue;
+      const rel = path.relative(dcbDir, file).replace(/\\/g, '/').toLowerCase();
+      const name = String(rec._RecordName_ || path.basename(file, '.json')).replace(/^ContractDifficultyProfile\./i, '');
+      byRel.set(rel, {
+        name,
+        mechanicalSkillWeight: Number(v.mechanicalSkillWeight ?? 0.34),
+        mentalLoadWeight: Number(v.mentalLoadWeight ?? 0.33),
+        riskOfLossWeight: Number(v.riskOfLossWeight ?? 0.22),
+        gameKnowledgeWeight: Number(v.gameKnowledgeWeight ?? 0.11),
+      });
+    } catch {
+      // ignore
+    }
+  }
+  return byRel;
+}
+
+function loadContractScopeLabels(dcbDir, locMap, localize) {
+  const map = new Map([
+    ['location', 'Location'],
+    ['cluster', 'Local'],
+    ['sector', 'Regional'],
+    ['planetarybody', 'Global'],
+    ['planetarysystem', 'Planetary System'],
+    ['solarsystem', 'Intra-System'],
+    ['universe', 'Universe'],
+  ]);
+  const file = path.join(dcbDir, 'libs', 'foundry', 'records', 'missiondata', 'contractscopeglobalparams.json');
+  if (!fs.existsSync(file)) return map;
+  try {
+    const rec = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const v = rec._RecordValue_ || {};
+    for (const [key, entry] of Object.entries(v)) {
+      if (entry && typeof entry === 'object' && entry.displayName) {
+        const loc = localize(locMap, entry.displayName);
+        if (!isPlaceholderText(loc)) {
+          map.set(key.toLowerCase(), loc);
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return map;
+}
+
+function loadCareerBoardCatalog(dcbDir, locMap, localize, factionByRelPath) {
+  // Maps factionRelPath -> Array<{ boardName, guildName, guildId, isGeneric }>
+  const boardsByFactionRel = new Map();
+  const dir = path.join(
+    dcbDir,
+    'libs',
+    'foundry',
+    'records',
+    'entities',
+    'scitem',
+    'gameplayinteractables',
+    'careerboard',
+  );
+  if (!fs.existsSync(dir)) return boardsByFactionRel;
+
+  const amenityKeyByStem = {
+    gpi_careerboard_console_unitedresourceworkers: '@Maps_Amenities_CareerBoard_UnitedResourceWorkers',
+    gpi_careerboard_console_academyofsciences: '@Maps_Amenities_CareerBoard_AcademyOfSciences',
+    gpi_careerboard_console_interstellartransportguild: '@Maps_Amenities_CareerBoard_InterstellarTransportGuild',
+    gpi_careerboard_console_mercenaryguild: '@Maps_Amenities_CareerBoard_MercenaryGuild',
+  };
+
+  for (const file of walkJsonFiles(dir)) {
+    const stem = path.basename(file, '.json').toLowerCase();
+    if (!stem.startsWith('gpi_careerboard_console_')) continue;
+    if (/(?:_left_|_middle_|_right_)/.test(stem)) continue;
+
+    try {
+      const rec = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const comps = rec._RecordValue_?.Components || [];
+      const prov = comps.find((c) => c._Type_ === 'EntityComponentMissionBoardUIProvider');
+      const bt = prov?.boardType;
+      if (!bt || bt._Type_ !== 'MissionBoardType_Career') continue;
+
+      const guildRel = normalizeRecordPath(bt.guildFactionReputation);
+      const guildFac = guildRel ? factionByRelPath.get(guildRel) : null;
+      const isGeneric = stem.includes('hightech');
+      const amenityKey = amenityKeyByStem[stem];
+      const amenityLoc = amenityKey ? localize(locMap, amenityKey) : '';
+      const boardName = !isPlaceholderText(amenityLoc)
+        ? amenityLoc
+        : guildFac?.name || 'Guild Contracts Terminal';
+
+      for (const fRef of bt.factions || []) {
+        const fRel = normalizeRecordPath(fRef);
+        if (!fRel) continue;
+        let list = boardsByFactionRel.get(fRel);
+        if (!list) {
+          list = [];
+          boardsByFactionRel.set(fRel, list);
+        }
+        if (!list.some((x) => x.boardName === boardName)) {
+          list.push({
+            boardName,
+            guildName: guildFac?.name,
+            guildId: guildFac?.id,
+            isGeneric,
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // Sort so dedicated guild boards come before generic hightech boards
+  for (const list of boardsByFactionRel.values()) {
+    list.sort((a, b) => Number(a.isGeneric) - Number(b.isGeneric));
+  }
+  return boardsByFactionRel;
+}
+
+function resolveMissionItemNames(props, loadRecord, locMap, localize) {
+  const names = [];
+  const seen = new Set();
+  for (const p of props || []) {
+    if (p?.value?._Type_ !== 'MissionPropertyValue_MissionItem') continue;
+    for (const cond of p.value.matchConditions || []) {
+      for (const itemRef of cond.items || []) {
+        const itemRec = loadRecord(itemRef);
+        const iv = itemRec?._RecordValue_;
+        if (!iv) continue;
+        let label = '';
+        if (iv.entityClass) {
+          const ent = loadRecord(iv.entityClass);
+          const attach = (ent?._RecordValue_?.Components || []).find(
+            (c) => c._Type_ === 'SAttachableComponentParams',
+          )?.AttachDef;
+          const entName = localize(locMap, attach?.Localization?.Name);
+          if (!isPlaceholderText(entName)) label = entName;
+        }
+        const variantStr = iv.stringVariants?.variants?.[0]?.string;
+        const variantLoc = localize(locMap, variantStr);
+        const typeLabel = !isPlaceholderText(variantLoc) ? variantLoc : '';
+        const finalLabel =
+          label && typeLabel && !label.toLowerCase().includes(typeLabel.toLowerCase())
+            ? `${label} (${typeLabel})`
+            : label || typeLabel;
+        if (finalLabel && !seen.has(finalLabel.toLowerCase())) {
+          seen.add(finalLabel.toLowerCase());
+          names.push(finalLabel);
+        }
+      }
+    }
+  }
+  return names;
+}
+
+function evaluateContractDifficulty(diffObj, timeToComplete, difficultyProfiles) {
+  if (!diffObj || typeof diffObj !== 'object') return {};
+  const mechanicalSkill = parseDifficultyEnumLevel(diffObj.mechanicalSkill);
+  const mentalLoad = parseDifficultyEnumLevel(diffObj.mentalLoad);
+  const riskOfLoss = parseDifficultyEnumLevel(diffObj.riskOfLoss);
+  const gameKnowledge = parseDifficultyEnumLevel(diffObj.gameKnowledge);
+  if (!mechanicalSkill && !mentalLoad && !riskOfLoss && !gameKnowledge) return {};
+
+  const pRel = normalizeRecordPath(diffObj.difficultyProfile);
+  const prof = (pRel && difficultyProfiles.get(pRel)) || {
+    name: 'General',
+    mechanicalSkillWeight: 0.34,
+    mentalLoadWeight: 0.33,
+    riskOfLossWeight: 0.22,
+    gameKnowledgeWeight: 0.11,
+  };
+
+  const score = round(
+    mechanicalSkill * prof.mechanicalSkillWeight +
+      mentalLoad * prof.mentalLoadWeight +
+      riskOfLoss * prof.riskOfLossWeight +
+      gameKnowledge * prof.gameKnowledgeWeight,
+    2,
+  );
+
+  // Estimate dynamic aUEC payout from difficulty score & estimated duration (rounded to nearest 500 aUEC)
+  let estimatedRewardUec;
+  if (Number.isFinite(timeToComplete) && timeToComplete > 0 && Number.isFinite(score) && score > 0) {
+    const ratePerMin = 1330 + 265 * score * score;
+    const raw = timeToComplete * ratePerMin;
+    estimatedRewardUec = Math.max(500, Math.round(raw / 500) * 500);
+  }
+
+  return {
+    difficulty: {
+      profile: prof.name,
+      score: score || 0,
+      mechanicalSkill,
+      mentalLoad,
+      riskOfLoss,
+      gameKnowledge,
+    },
+    ...(estimatedRewardUec ? { estimatedRewardUec } : {}),
+  };
+}
+
 function extractMissionsAndDrops(dcbDir, loadRecord, locMap, localize, factionCtx, bpCtx) {
   const { factionByRelPath, scopeByRelPath, standingByRelPath } = factionCtx;
   const { blueprintByRelPath } = bpCtx;
   const resourceTypes = loadResourceTypes(dcbDir, locMap, localize);
+  const difficultyProfiles = loadContractDifficultyProfiles(dcbDir);
+  const contractScopeLabels = loadContractScopeLabels(dcbDir, locMap, localize);
+  const careerBoardsByFactionRel = loadCareerBoardCatalog(dcbDir, locMap, localize, factionByRelPath);
+  const noticeBoardLabelRaw = localize(locMap, '@Maps_Amenities_NoticeBoard');
+  const noticeBoardLabel = !isPlaceholderText(noticeBoardLabelRaw) ? noticeBoardLabelRaw : 'Personal Contracts';
 
   // Load mission types
   const missionTypeByRel = new Map();
@@ -1110,8 +1329,16 @@ function extractMissionsAndDrops(dcbDir, loadRecord, locMap, localize, factionCt
         items.push({ blueprintId: bp.id, weight: w });
       }
       if (items.length > 0) {
+        const poolName = String(rec._RecordName_ || path.basename(file, '.json')).replace(
+          /^BlueprintPoolRecord\./i,
+          '',
+        );
+        const rawPoolLabel = localize(locMap, rec._RecordValue_?.blueprintPoolDisplayName);
+        const poolLabel = !isPlaceholderText(rawPoolLabel) ? rawPoolLabel : undefined;
         bpPoolByRel.set(rel, {
           poolId: String(rec._RecordId_ || rel),
+          poolName,
+          ...(poolLabel ? { poolLabel } : {}),
           totalWeight,
           items,
         });
@@ -1275,6 +1502,25 @@ function extractMissionsAndDrops(dcbDir, loadRecord, locMap, localize, factionCt
           }
 
           const rewardUec = Number(v.missionReward?.reward || 0);
+          const guildRep = repRewards.find((rr) => factionCtx.factionById.get(rr.factionId)?.isGuild);
+          const personalCooldown = Number(v.personalCooldownTime || 0);
+          const abandonCooldown = Number(v.abandonedCooldownTime || 0);
+          const respawnMin = Number(v.respawnTime || 0);
+          const legacyRules = {
+            onceOnly: Boolean(v.onceOnly),
+            canReacceptAfterAbandoning: Boolean(v.canReacceptAfterAbandoning),
+            canReacceptAfterFailing: Boolean(v.canReacceptAfterFailing),
+            ...(v.availableInPrison ? { availableInPrison: true } : {}),
+            ...(Number(v.maxPlayersPerInstance) > 1
+              ? { maxPlayersPerInstance: Number(v.maxPlayersPerInstance) }
+              : {}),
+            ...(personalCooldown > 0 ? { cooldownMinutes: round(personalCooldown, 1) } : {}),
+            ...(abandonCooldown > 0 ? { abandonCooldownMinutes: round(abandonCooldown, 1) } : {}),
+            ...(respawnMin > 0 ? { respawnMinutes: round(respawnMin, 1) } : {}),
+          };
+          const missionGiverName =
+            !isPlaceholderText(contractorLoc) ? contractorLoc : undefined;
+
           missions.push({
             id: String(c.id || mb._RecordId_),
             debugName: String(c.debugName || mb._RecordName_ || ''),
@@ -1289,9 +1535,19 @@ function extractMissionsAndDrops(dcbDir, loadRecord, locMap, localize, factionCt
               ? { deadlineMinutes: Math.round(Number(v.missionDeadline.missionCompletionTime)) }
               : {}),
             ...(primaryFac ? { factionId: primaryFac.id, factionName: primaryFac.name } : {}),
+            ...(guildRep
+              ? { guildFactionId: guildRep.factionId, guildFactionName: guildRep.factionName }
+              : {}),
+            ...(missionGiverName ? { missionGiver: missionGiverName } : {}),
             generatorGroup,
             systems,
             ...(regions.length > 0 ? { regions } : {}),
+            acceptAt: {
+              kind: 'mobiglas',
+              primary: 'mobiGlas Contracts Manager',
+              hideInMobiGlas: false,
+            },
+            rules: legacyRules,
             rankRequirements,
             ...(rewardUec > 0 ? { rewardUec } : {}),
             isCalculatedReward: false,
@@ -1370,7 +1626,7 @@ function extractMissionsAndDrops(dcbDir, loadRecord, locMap, localize, factionCt
                 minRankId: minSt.id,
                 minRankName: minSt.name,
                 minRankIndex: minSt.rankIndex,
-                ...(maxSt && !isTopMax
+                ...(maxSt
                   ? { maxRankId: maxSt.id, maxRankName: maxSt.name, maxRankIndex: maxSt.rankIndex }
                   : {}),
                 comparison,
@@ -1406,7 +1662,7 @@ function extractMissionsAndDrops(dcbDir, loadRecord, locMap, localize, factionCt
                   minRankId: minSt.id,
                   minRankName: minSt.name,
                   minRankIndex: minSt.rankIndex,
-                  ...(maxSt && !isTopMax
+                  ...(maxSt
                     ? { maxRankId: maxSt.id, maxRankName: maxSt.name, maxRankIndex: maxSt.rankIndex }
                     : {}),
                   comparison,
@@ -1469,6 +1725,8 @@ function extractMissionsAndDrops(dcbDir, loadRecord, locMap, localize, factionCt
                     poolSize: pool.items.length,
                     weight: item.weight,
                     totalWeight: pool.totalWeight,
+                    poolName: pool.poolName,
+                    ...(pool.poolLabel ? { poolLabel: pool.poolLabel } : {}),
                   });
                 }
               }
@@ -1526,6 +1784,78 @@ function extractMissionsAndDrops(dcbDir, loadRecord, locMap, localize, factionCt
           const illegal = Boolean(tmplVal?.contractDisplayInfo?.illegal);
           const canBeShared = Boolean(tmplVal?.contractClass?.additionalParams?.canBeShared);
 
+          // Resolve where the contract is accepted (Guild Career Terminal / Notice Board / mobiGlas)
+          const da = g.defaultAvailability || {};
+          const hideInMobiGlas = Boolean(da.hideInMobiGlas);
+          const boardAvailability = String(da.missionBoardAvailability || 'None');
+          const scopeRaw = String(g.localGeneratorParams?.scope || '').toLowerCase();
+          const reach = scopeRaw ? contractScopeLabels.get(scopeRaw) : undefined;
+
+          const guildRep = repRewards.find((rr) => factionCtx.factionById.get(rr.factionId)?.isGuild);
+          const primaryFacRel = primaryFac?._relPath || genFacRel;
+          const matchingBoards = primaryFacRel ? careerBoardsByFactionRel.get(primaryFacRel) || [] : [];
+
+          let acceptAt;
+          if (boardAvailability === 'Career') {
+            // Prefer the dedicated board matching this mission's guild if multiple exist
+            const orderedBoards = [...matchingBoards].sort((a, b) => {
+              const aMatch = guildRep && a.guildId === guildRep.factionId && !a.isGeneric ? 1 : 0;
+              const bMatch = guildRep && b.guildId === guildRep.factionId && !b.isGeneric ? 1 : 0;
+              if (aMatch !== bMatch) return bMatch - aMatch;
+              return Number(a.isGeneric) - Number(b.isGeneric);
+            });
+            const primaryBoard = orderedBoards[0]?.boardName || (guildRep ? `${guildRep.factionName} Terminal` : 'Guild Contracts Terminal');
+            const alsoBoards = orderedBoards.slice(1).map((b) => b.boardName);
+            if (!hideInMobiGlas) alsoBoards.push('mobiGlas');
+            acceptAt = {
+              kind: hideInMobiGlas ? 'career_board' : 'both',
+              primary: primaryBoard,
+              ...(alsoBoards.length > 0 ? { also: alsoBoards } : {}),
+              ...(reach ? { reach } : {}),
+              hideInMobiGlas,
+              boardType: 'Career',
+            };
+          } else if (boardAvailability === 'Notice') {
+            acceptAt = {
+              kind: hideInMobiGlas ? 'notice_board' : 'both',
+              primary: noticeBoardLabel,
+              ...(!hideInMobiGlas ? { also: ['mobiGlas'] } : {}),
+              ...(reach ? { reach } : {}),
+              hideInMobiGlas,
+              boardType: 'Notice',
+            };
+          } else {
+            acceptAt = {
+              kind: 'mobiglas',
+              primary: 'mobiGlas Contracts Manager',
+              ...(reach ? { reach } : {}),
+              hideInMobiGlas,
+            };
+          }
+
+          const personalCooldown = Number(da.personalCooldownTime || 0);
+          const abandonCooldown = Number(da.abandonedCooldownTime || 0);
+          const respawnMin = Number(c.generationParams?.respawnTime || 0);
+          const rules = {
+            onceOnly: Boolean(da.onceOnly),
+            canReacceptAfterAbandoning: Boolean(da.canReacceptAfterAbandoning),
+            canReacceptAfterFailing: Boolean(da.canReacceptAfterFailing),
+            ...(da.availableInPrison ? { availableInPrison: true } : {}),
+            ...(Number(da.maxPlayersPerInstance) > 1
+              ? { maxPlayersPerInstance: Number(da.maxPlayersPerInstance) }
+              : {}),
+            ...(personalCooldown > 0 ? { cooldownMinutes: round(personalCooldown, 1) } : {}),
+            ...(abandonCooldown > 0 ? { abandonCooldownMinutes: round(abandonCooldown, 1) } : {}),
+            ...(respawnMin > 0 ? { respawnMinutes: round(respawnMin, 1) } : {}),
+          };
+
+          const { difficulty, estimatedRewardUec } = evaluateContractDifficulty(
+            c.contractResults?.difficulty,
+            estMinutes,
+            difficultyProfiles,
+          );
+          const missionItems = resolveMissionItemNames(allProps, loadRecord, locMap, localize);
+
           const missionId = String(c.id || `${relFromCg}::${c.debugName}`);
           missions.push({
             id: missionId,
@@ -1539,11 +1869,21 @@ function extractMissionsAndDrops(dcbDir, loadRecord, locMap, localize, factionCt
             ...(buyIn > 0 ? { buyIn } : {}),
             ...(estMinutes > 0 ? { estimatedMinutes: Math.round(estMinutes) } : {}),
             ...(primaryFac ? { factionId: primaryFac.id, factionName: primaryFac.name } : {}),
+            ...(guildRep
+              ? { guildFactionId: guildRep.factionId, guildFactionName: guildRep.factionName }
+              : {}),
             generatorGroup,
             systems,
             ...(regions.length > 0 ? { regions } : {}),
+            acceptAt,
+            rules,
+            ...(difficulty ? { difficulty } : {}),
+            ...(missionItems.length > 0 ? { missionItems } : {}),
             rankRequirements,
             ...(rewardUec > 0 ? { rewardUec } : {}),
+            ...(rewardUec === 0 && isCalculatedReward && estimatedRewardUec
+              ? { estimatedRewardUec }
+              : {}),
             isCalculatedReward: rewardUec === 0 && isCalculatedReward,
             repRewards,
             ...(hauling ? { hauling } : {}),

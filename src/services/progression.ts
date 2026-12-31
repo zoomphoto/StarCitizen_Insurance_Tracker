@@ -416,6 +416,96 @@ export function formatDropOddsLabel(poolSize: number, weight: number, totalWeigh
   return `${Math.round(prob * 100)}% (1 OF ${poolSize})`;
 }
 
+export function formatMinutesShort(minutes: number | undefined): string {
+  if (!minutes || minutes <= 0) return 'None';
+  if (minutes < 60) {
+    const rounded = Math.round(minutes * 10) / 10;
+    return `${rounded}m`;
+  }
+  const hrs = Math.floor(minutes / 60);
+  const mins = Math.round(minutes % 60);
+  return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
+}
+
+export function getMissionPayoutInfo(mission: MissionDefinition): {
+  amount?: number;
+  isEstimated: boolean;
+  uecPerHour?: number;
+  repPerHour?: number;
+  totalRep: number;
+} {
+  const totalRep = mission.repRewards.reduce((sum, r) => sum + (r.amount > 0 ? r.amount : 0), 0);
+  const amount = mission.rewardUec || mission.estimatedRewardUec;
+  const isEstimated = !mission.rewardUec && Boolean(mission.estimatedRewardUec);
+  const mins = mission.estimatedMinutes;
+  const uecPerHour =
+    amount && mins && mins > 0
+      ? Math.round((amount * (60 / mins)) / 500) * 500
+      : undefined;
+  const repPerHour =
+    totalRep > 0 && mins && mins > 0
+      ? Math.round(totalRep * (60 / mins))
+      : undefined;
+  return { amount, isEstimated, uecPerHour, repPerHour, totalRep };
+}
+
+export interface RankCalculatorRow {
+  rank: ReputationRankDefinition;
+  startsAt: number;
+  xpToNext: number | null;
+  missionsNeeded: number | null;
+  isMin: boolean;
+  isMax: boolean;
+  isUserRank: boolean;
+}
+
+/**
+ * Builds the rank progression breakdown table for a given reputation scope
+ * and per-mission XP gain (already divided by crew size if multicrew).
+ */
+export function buildRankCalculatorRows(
+  scope: ReputationScopeDefinition,
+  xpPerMission: number,
+  options?: {
+    minRankId?: string;
+    maxRankId?: string;
+    userRankId?: string;
+  },
+): RankCalculatorRow[] {
+  // Show non-negative progression ranks (skip negative hostile ranks unless user is currently in one)
+  const positiveRanks = scope.ranks.filter(
+    (r) => r.minReputation >= 0 || r.id === options?.userRankId || r.id === options?.minRankId,
+  );
+  const list = positiveRanks.length > 0 ? positiveRanks : scope.ranks;
+
+  return list.map((rank, idx) => {
+    const next = list[idx + 1];
+    const xpToNext = next ? Math.max(0, next.minReputation - rank.minReputation) : null;
+    const missionsNeeded =
+      xpToNext != null && xpPerMission > 0 ? Math.ceil(xpToNext / xpPerMission) : null;
+    return {
+      rank,
+      startsAt: rank.minReputation,
+      xpToNext,
+      missionsNeeded,
+      isMin: options?.minRankId === rank.id,
+      isMax: options?.maxRankId === rank.id,
+      isUserRank: options?.userRankId === rank.id,
+    };
+  });
+}
+
+export function getFactionInitials(name: string | undefined): string {
+  if (!name) return 'SC';
+  const words = name
+    .replace(/[^A-Za-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return 'SC';
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return `${words[0][0]}${words[1][0]}`.toUpperCase();
+}
+
 export const DEFAULT_PROGRESSION_STATE: UserProgressionState = {
   reputationRanks: {},
   ownedBlueprints: {},

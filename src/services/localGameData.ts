@@ -64,10 +64,22 @@ export interface UexPriceCacheMeta {
   isExpired: boolean;
 }
 
+export interface ProgressionCatalogCacheMeta {
+  factionsCount: number;
+  missionsCount: number;
+  blueprintsCount: number;
+  blueprintsWithMissions: number;
+  fetchedAt: number | null;
+  gameVersion?: string;
+  extractedAt?: string;
+  loadedInMemory: boolean;
+}
+
 const UEX_API_BASE = 'https://api.uexcorp.uk/2.0';
 const UEX_STORAGE_KEY = 'hangar_ledger_uex_prices_v1';
 const UEX_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const APPLIED_LOCAL_BUNDLE_KEY = 'hangar_ledger_local_bundle_sig_v1';
+const PROGRESSION_CATALOG_META_KEY = 'hangar_ledger_progression_catalog_meta_v1';
 
 // In-memory caches for server-hosted JSON datasets
 let cachedManifest: LocalGameDataManifest | null = null;
@@ -189,10 +201,15 @@ export async function fetchLocalManifest(forceRefresh = false): Promise<LocalGam
   return task;
 }
 
-async function fetchServerJson<T>(filename: string, forceRefresh = false): Promise<T | null> {
+async function fetchServerJson<T>(
+  filename: string,
+  forceRefresh = false,
+  ignorePinnedVersion = false,
+): Promise<T | null> {
   try {
     const manifest = await fetchLocalManifest(forceRefresh);
-    if (!manifest || !shouldUseLocalGameData(manifest)) return null;
+    if (!manifest) return null;
+    if (!ignorePinnedVersion && !shouldUseLocalGameData(manifest)) return null;
     const bust = forceRefresh ? `${manifest.extractedAt}-${Date.now()}` : manifest.extractedAt;
     const res = await fetch(resolveServerDataUrl(filename, bust), {
       cache: forceRefresh ? 'no-store' : 'default',
@@ -296,6 +313,94 @@ export async function fetchLocalComponents(
   return task;
 }
 
+interface PersistedProgressionCatalogMeta {
+  factionsCount: number;
+  missionsCount: number;
+  blueprintsCount: number;
+  blueprintsWithMissions: number;
+  fetchedAt: number;
+  gameVersion?: string;
+  extractedAt?: string;
+}
+
+function readPersistedProgressionCatalogMeta(): PersistedProgressionCatalogMeta | null {
+  try {
+    const raw = localStorage.getItem(PROGRESSION_CATALOG_META_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedProgressionCatalogMeta>;
+    if (!parsed || typeof parsed.fetchedAt !== 'number') return null;
+    return {
+      factionsCount: typeof parsed.factionsCount === 'number' ? parsed.factionsCount : 0,
+      missionsCount: typeof parsed.missionsCount === 'number' ? parsed.missionsCount : 0,
+      blueprintsCount: typeof parsed.blueprintsCount === 'number' ? parsed.blueprintsCount : 0,
+      blueprintsWithMissions:
+        typeof parsed.blueprintsWithMissions === 'number' ? parsed.blueprintsWithMissions : 0,
+      fetchedAt: parsed.fetchedAt,
+      gameVersion: typeof parsed.gameVersion === 'string' ? parsed.gameVersion : undefined,
+      extractedAt: typeof parsed.extractedAt === 'string' ? parsed.extractedAt : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function persistProgressionCatalogMeta(partial: Partial<PersistedProgressionCatalogMeta>): void {
+  try {
+    const prev = readPersistedProgressionCatalogMeta();
+    const manifest = cachedManifest;
+    const next: PersistedProgressionCatalogMeta = {
+      factionsCount: partial.factionsCount ?? cachedFactions?.length ?? prev?.factionsCount ?? 0,
+      missionsCount: partial.missionsCount ?? cachedMissions?.length ?? prev?.missionsCount ?? 0,
+      blueprintsCount:
+        partial.blueprintsCount ?? cachedBlueprints?.length ?? prev?.blueprintsCount ?? 0,
+      blueprintsWithMissions:
+        partial.blueprintsWithMissions ??
+        (cachedBlueprints
+          ? cachedBlueprints.filter((b) => b.missionSources.length > 0).length
+          : prev?.blueprintsWithMissions ?? 0),
+      fetchedAt: partial.fetchedAt ?? Date.now(),
+      gameVersion: partial.gameVersion ?? manifest?.gameVersion ?? prev?.gameVersion,
+      extractedAt: partial.extractedAt ?? manifest?.extractedAt ?? prev?.extractedAt,
+    };
+    localStorage.setItem(PROGRESSION_CATALOG_META_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function getProgressionCatalogCacheMeta(): ProgressionCatalogCacheMeta {
+  const persisted = readPersistedProgressionCatalogMeta();
+  const loadedInMemory = Boolean(cachedFactions || cachedMissions || cachedBlueprints);
+  const factionsCount = cachedFactions?.length ?? persisted?.factionsCount ?? 0;
+  const missionsCount = cachedMissions?.length ?? persisted?.missionsCount ?? 0;
+  const blueprintsCount = cachedBlueprints?.length ?? persisted?.blueprintsCount ?? 0;
+  const blueprintsWithMissions = cachedBlueprints
+    ? cachedBlueprints.filter((b) => b.missionSources.length > 0).length
+    : persisted?.blueprintsWithMissions ?? 0;
+
+  return {
+    factionsCount,
+    missionsCount,
+    blueprintsCount,
+    blueprintsWithMissions,
+    fetchedAt: persisted?.fetchedAt ?? null,
+    gameVersion: persisted?.gameVersion,
+    extractedAt: persisted?.extractedAt,
+    loadedInMemory,
+  };
+}
+
+export function clearProgressionCatalogCache(): void {
+  cachedFactions = null;
+  cachedMissions = null;
+  cachedBlueprints = null;
+  try {
+    localStorage.removeItem(PROGRESSION_CATALOG_META_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 export async function fetchLocalFactions(
   forceRefresh = false,
 ): Promise<FactionDefinition[] | null> {
@@ -303,9 +408,10 @@ export async function fetchLocalFactions(
   if (!forceRefresh && inflightFactions) return inflightFactions;
 
   const task = (async () => {
-    const data = await fetchServerJson<FactionDefinition[]>('factions.json', forceRefresh);
+    const data = await fetchServerJson<FactionDefinition[]>('factions.json', forceRefresh, true);
     if (Array.isArray(data) && data.length > 0) {
       cachedFactions = data;
+      persistProgressionCatalogMeta({ factionsCount: data.length, fetchedAt: Date.now() });
       return data;
     }
     return null;
@@ -324,9 +430,10 @@ export async function fetchLocalMissions(
   if (!forceRefresh && inflightMissions) return inflightMissions;
 
   const task = (async () => {
-    const data = await fetchServerJson<MissionDefinition[]>('missions.json', forceRefresh);
+    const data = await fetchServerJson<MissionDefinition[]>('missions.json', forceRefresh, true);
     if (Array.isArray(data) && data.length > 0) {
       cachedMissions = data;
+      persistProgressionCatalogMeta({ missionsCount: data.length, fetchedAt: Date.now() });
       return data;
     }
     return null;
@@ -345,9 +452,18 @@ export async function fetchLocalBlueprints(
   if (!forceRefresh && inflightBlueprints) return inflightBlueprints;
 
   const task = (async () => {
-    const data = await fetchServerJson<BlueprintDefinition[]>('blueprints.json', forceRefresh);
+    const data = await fetchServerJson<BlueprintDefinition[]>(
+      'blueprints.json',
+      forceRefresh,
+      true,
+    );
     if (Array.isArray(data) && data.length > 0) {
       cachedBlueprints = data;
+      persistProgressionCatalogMeta({
+        blueprintsCount: data.length,
+        blueprintsWithMissions: data.filter((b) => b.missionSources.length > 0).length,
+        fetchedAt: Date.now(),
+      });
       return data;
     }
     return null;
@@ -359,15 +475,63 @@ export async function fetchLocalBlueprints(
   return task;
 }
 
+export interface LocalProgressionBundleResult {
+  factions: FactionDefinition[];
+  missions: MissionDefinition[];
+  blueprints: BlueprintDefinition[];
+  blueprintsWithMissions: number;
+  gameVersion?: string;
+  extractedAt?: string;
+}
+
+/**
+ * Loads (or force-refreshes) all progression reference catalogs (factions/reputation,
+ * missions, and crafting blueprints) from the server Data.p4k JSON bundle.
+ * Strictly read-only reference data — never modifies or overwrites any user progression state.
+ */
+export async function fetchLocalProgressionBundle(
+  forceRefresh = false,
+): Promise<LocalProgressionBundleResult> {
+  const manifest = await fetchLocalManifest(forceRefresh);
+  const [factions, missions, blueprints] = await Promise.all([
+    fetchLocalFactions(forceRefresh),
+    fetchLocalMissions(forceRefresh),
+    fetchLocalBlueprints(forceRefresh),
+  ]);
+  const safeFactions = factions || [];
+  const safeMissions = missions || [];
+  const safeBlueprints = blueprints || [];
+  const blueprintsWithMissions = safeBlueprints.filter((b) => b.missionSources.length > 0).length;
+
+  if (safeFactions.length > 0 || safeMissions.length > 0 || safeBlueprints.length > 0) {
+    persistProgressionCatalogMeta({
+      factionsCount: safeFactions.length,
+      missionsCount: safeMissions.length,
+      blueprintsCount: safeBlueprints.length,
+      blueprintsWithMissions,
+      fetchedAt: Date.now(),
+      gameVersion: manifest?.gameVersion,
+      extractedAt: manifest?.extractedAt,
+    });
+  }
+
+  return {
+    factions: safeFactions,
+    missions: safeMissions,
+    blueprints: safeBlueprints,
+    blueprintsWithMissions,
+    gameVersion: manifest?.gameVersion,
+    extractedAt: manifest?.extractedAt,
+  };
+}
+
 export function clearLocalGameDataCache(): void {
   cachedManifest = null;
   cachedVehicles = null;
   cachedCompatibility = null;
   cachedStockProfiles = null;
   cachedComponents = null;
-  cachedFactions = null;
-  cachedMissions = null;
-  cachedBlueprints = null;
+  clearProgressionCatalogCache();
   clearUexPriceCache();
 }
 

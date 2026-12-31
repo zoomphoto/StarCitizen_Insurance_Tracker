@@ -142,6 +142,8 @@ export interface GlobalApiSyncConfig {
   cacheEpoch: number;
   /** Last detected live version from api.star-citizen.wiki when synced. */
   detectedApiVersion?: string;
+  /** ISO extractedAt timestamp of the server manifest.json last synced/pushed by admin. */
+  syncedManifestExtractedAt?: string;
   lastSyncedAt?: string;
   lastSyncedBy?: string;
   notes?: string;
@@ -502,12 +504,43 @@ export interface MissionHaulingInfo {
   cargoRoute?: string;
 }
 
+export interface MissionAcceptAtInfo {
+  kind: 'career_board' | 'notice_board' | 'mobiglas' | 'both';
+  primary: string;
+  also?: string[];
+  reach?: string;
+  hideInMobiGlas: boolean;
+  boardType?: 'Career' | 'Notice';
+}
+
+export interface MissionRulesInfo {
+  onceOnly: boolean;
+  canReacceptAfterAbandoning: boolean;
+  canReacceptAfterFailing: boolean;
+  availableInPrison?: boolean;
+  maxPlayersPerInstance?: number;
+  cooldownMinutes?: number;
+  abandonCooldownMinutes?: number;
+  respawnMinutes?: number;
+}
+
+export interface MissionDifficultyInfo {
+  profile: string;
+  score: number;
+  mechanicalSkill: number;
+  mentalLoad: number;
+  riskOfLoss: number;
+  gameKnowledge: number;
+}
+
 export interface MissionBlueprintDrop {
   blueprintId: string;
   chance: number;
   poolSize: number;
   weight: number;
   totalWeight: number;
+  poolName?: string;
+  poolLabel?: string;
 }
 
 export interface MissionDefinition {
@@ -524,11 +557,19 @@ export interface MissionDefinition {
   deadlineMinutes?: number;
   factionId?: string;
   factionName?: string;
+  guildFactionId?: string;
+  guildFactionName?: string;
+  missionGiver?: string;
   generatorGroup: string;
   systems: string[];
   regions?: string[];
+  acceptAt?: MissionAcceptAtInfo;
+  rules?: MissionRulesInfo;
+  difficulty?: MissionDifficultyInfo;
+  missionItems?: string[];
   rankRequirements: MissionRankRequirement[];
   rewardUec?: number;
+  estimatedRewardUec?: number;
   isCalculatedReward: boolean;
   repRewards: MissionRepReward[];
   hauling?: MissionHaulingInfo;

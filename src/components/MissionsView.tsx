@@ -8,20 +8,26 @@ import {
   ChevronUp,
   Clock,
   Coins,
+  ExternalLink,
   Lock,
   Minus,
   Plus,
+  RotateCcw,
   Search,
   Sparkles,
+  Terminal,
   Users,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   evaluateMissionEligibility,
   formatDropOddsLabel,
+  getMissionPayoutInfo,
   getUserRankForScope,
 } from '../services/progression';
+import { buildAppUrl } from '../services/router';
+import { loadMissionsViewPrefs, saveMissionsViewPrefs } from '../services/storage';
 import type {
   BlueprintDefinition,
   FactionDefinition,
@@ -34,9 +40,12 @@ interface MissionsViewProps {
   factions: FactionDefinition[];
   missions: MissionDefinition[];
   blueprints: BlueprintDefinition[];
+  missionSlugById: Map<string, string>;
   userRanks: Record<string, string>;
   ownedBlueprints: Record<string, OwnedBlueprintEntry>;
   initialFactionId?: string;
+  onChangeFactionFilter: (factionId: string | undefined) => void;
+  onOpenMissionDetail: (mission: MissionDefinition) => void;
   onSetRank: (factionId: string, scopeId: string, rankId: string) => void;
   onSelectBlueprint: (blueprintId: string) => void;
   onOpenReputation: () => void;
@@ -49,22 +58,95 @@ export function MissionsView({
   factions,
   missions,
   blueprints,
+  missionSlugById,
   userRanks,
   ownedBlueprints,
   initialFactionId,
+  onChangeFactionFilter,
+  onOpenMissionDetail,
   onSetRank,
   onSelectBlueprint,
   onOpenReputation,
 }: MissionsViewProps) {
-  const [selectedFactionId, setSelectedFactionId] = useState<string>(initialFactionId || 'all');
-  const [selectedScopeId, setSelectedScopeId] = useState<string>('all');
-  const [selectedSystem, setSelectedSystem] = useState<string>('all');
-  const [selectedType, setSelectedType] = useState<string>('all');
-  const [openToMeOnly, setOpenToMeOnly] = useState(true);
-  const [blueprintDropsOnly, setBlueprintDropsOnly] = useState(false);
-  const [search, setSearch] = useState('');
+  const [initialPrefs] = useState(() => loadMissionsViewPrefs());
+  const startFactionId = initialFactionId || initialPrefs.selectedFactionId;
+  const factionChangedOnMount = Boolean(
+    initialFactionId && initialFactionId !== initialPrefs.selectedFactionId,
+  );
+  const [selectedFactionId, setSelectedFactionId] = useState<string>(startFactionId);
+  const [selectedScopeId, setSelectedScopeId] = useState<string>(
+    factionChangedOnMount ? 'all' : initialPrefs.selectedScopeId,
+  );
+  const [selectedSystem, setSelectedSystem] = useState<string>(initialPrefs.selectedSystem);
+  const [selectedType, setSelectedType] = useState<string>(
+    factionChangedOnMount ? 'all' : initialPrefs.selectedType,
+  );
+  const [openToMeOnly, setOpenToMeOnly] = useState(initialPrefs.openToMeOnly);
+  const [blueprintDropsOnly, setBlueprintDropsOnly] = useState(initialPrefs.blueprintDropsOnly);
+  const [search, setSearch] = useState(initialPrefs.search);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
+
+  // Sync URL ?faction= changes (e.g. Back/Forward or navigating from Reputation/MissionDetail)
+  const prevInitialFactionIdRef = useRef(initialFactionId);
+  useEffect(() => {
+    if (prevInitialFactionIdRef.current !== initialFactionId) {
+      prevInitialFactionIdRef.current = initialFactionId;
+      const next = initialFactionId || 'all';
+      setSelectedFactionId(next);
+      setSelectedScopeId('all');
+      setSelectedType('all');
+      setVisibleLimit(PAGE_SIZE);
+    }
+  }, [initialFactionId]);
+
+  const applyFactionChange = (nextFactionId: string) => {
+    setSelectedFactionId(nextFactionId);
+    setSelectedScopeId('all');
+    setSelectedType('all');
+    setVisibleLimit(PAGE_SIZE);
+    const urlVal = nextFactionId !== 'all' ? nextFactionId : undefined;
+    prevInitialFactionIdRef.current = urlVal;
+    onChangeFactionFilter(urlVal);
+  };
+
+  // Persist all Missions filters & search across page navigations
+  useEffect(() => {
+    saveMissionsViewPrefs({
+      search,
+      selectedFactionId,
+      selectedScopeId,
+      selectedSystem,
+      selectedType,
+      openToMeOnly,
+      blueprintDropsOnly,
+    });
+  }, [
+    search,
+    selectedFactionId,
+    selectedScopeId,
+    selectedSystem,
+    selectedType,
+    openToMeOnly,
+    blueprintDropsOnly,
+  ]);
+
+  const hasActiveFilters =
+    Boolean(search.trim()) ||
+    selectedFactionId !== 'all' ||
+    selectedScopeId !== 'all' ||
+    selectedSystem !== 'all' ||
+    selectedType !== 'all' ||
+    !openToMeOnly ||
+    blueprintDropsOnly;
+
+  const handleResetFilters = () => {
+    setSearch('');
+    applyFactionChange('all');
+    setSelectedSystem('all');
+    setOpenToMeOnly(true);
+    setBlueprintDropsOnly(false);
+  };
 
   const factionsById = useMemo(
     () => new Map(factions.map((f) => [f.id, f])),
@@ -130,7 +212,7 @@ export function MissionsView({
       }
 
       if (selectedSystem !== 'all') {
-        if (!m.systems.includes(selectedSystem)) continue;
+        if (m.systems.length > 0 && !m.systems.includes(selectedSystem)) continue;
       }
 
       if (selectedType !== 'all' && m.missionType !== selectedType) continue;
@@ -161,8 +243,8 @@ export function MissionsView({
       if (a.eligibility.eligible !== b.eligibility.eligible) {
         return a.eligibility.eligible ? -1 : 1;
       }
-      const aUec = a.mission.rewardUec || 0;
-      const bUec = b.mission.rewardUec || 0;
+      const aUec = a.mission.rewardUec || a.mission.estimatedRewardUec || 0;
+      const bUec = b.mission.rewardUec || b.mission.estimatedRewardUec || 0;
       if (aUec !== bUec) return bUec - aUec;
       if (a.mission.blueprintDrops.length !== b.mission.blueprintDrops.length) {
         return b.mission.blueprintDrops.length - a.mission.blueprintDrops.length;
@@ -256,12 +338,7 @@ export function MissionsView({
           {/* Faction Select */}
           <select
             value={selectedFactionId}
-            onChange={(e) => {
-              setSelectedFactionId(e.target.value);
-              setSelectedScopeId('all');
-              setSelectedType('all');
-              setVisibleLimit(PAGE_SIZE);
-            }}
+            onChange={(e) => applyFactionChange(e.target.value)}
             aria-label="Filter by faction"
             className="rounded-[4px] border border-slate-200 bg-fd-cream-subtle/60 px-3 py-2 font-display text-xs font-semibold uppercase tracking-[0.04em] text-fd-charcoal focus:border-fd-vermilion focus:outline-none dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream cursor-pointer"
           >
@@ -379,6 +456,18 @@ export function MissionsView({
               <BookOpen className="h-3.5 w-3.5" />
               Drops Blueprints
             </button>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="inline-flex items-center gap-1 rounded-[3px] border border-slate-200 bg-fd-cream-subtle/60 px-2.5 py-1 font-display text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-500 transition hover:border-fd-vermilion hover:text-fd-vermilion dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream cursor-pointer"
+                title="Reset all mission filters"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Reset
+              </button>
+            )}
           </div>
         </div>
 
@@ -450,6 +539,8 @@ export function MissionsView({
       <div className="space-y-3">
         {visibleRows.map(({ mission, eligibility }) => {
           const isExpanded = expandedId === mission.id;
+          const missionSlug = missionSlugById.get(mission.id) || mission.id;
+          const missionHref = buildAppUrl({ page: 'missions', missionSlug });
           return (
             <div
               key={mission.id}
@@ -470,7 +561,7 @@ export function MissionsView({
                         <button
                           type="button"
                           onClick={() => {
-                            if (mission.factionId) setSelectedFactionId(mission.factionId);
+                            if (mission.factionId) applyFactionChange(mission.factionId);
                           }}
                           className="font-display text-[11px] font-bold uppercase tracking-[0.06em] text-fd-vermilion hover:underline cursor-pointer"
                         >
@@ -492,24 +583,50 @@ export function MissionsView({
                       )}
                     </div>
 
-                    <h3 className="mt-1 font-display text-base font-bold text-fd-charcoal dark:text-fd-cream">
+                    <a
+                      href={missionHref}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
+                          return;
+                        e.preventDefault();
+                        onOpenMissionDetail(mission);
+                      }}
+                      className="mt-1 inline-block text-left font-display text-base font-bold text-fd-charcoal transition hover:text-fd-vermilion dark:text-fd-cream dark:hover:text-sky-300 cursor-pointer"
+                    >
                       {mission.title}
-                    </h3>
+                    </a>
                   </div>
 
                   {/* Payout & Eligibility Pill */}
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
-                    {mission.rewardUec ? (
-                      <div className="inline-flex items-center gap-1.5 rounded-[3px] border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 font-mono text-xs font-bold text-amber-800 dark:text-amber-300">
-                        <Coins className="h-3.5 w-3.5" />
-                        {mission.rewardUec.toLocaleString()} aUEC
-                      </div>
-                    ) : mission.isCalculatedReward ? (
-                      <div className="inline-flex items-center gap-1.5 rounded-[3px] border border-slate-200 bg-fd-cream-subtle/70 px-2.5 py-1 font-mono text-xs text-slate-600 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki">
-                        <Clock className="h-3.5 w-3.5" />
-                        Dynamic aUEC{mission.estimatedMinutes ? ` · ~${mission.estimatedMinutes}m` : ''}
-                      </div>
-                    ) : null}
+                    {(() => {
+                      const payout = getMissionPayoutInfo(mission);
+                      if (payout.amount) {
+                        return (
+                          <div
+                            title={
+                              payout.isEstimated
+                                ? 'Estimated payout from difficulty & estimated duration'
+                                : 'Fixed contract reward'
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-[3px] border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 font-mono text-xs font-bold text-amber-800 dark:text-amber-300"
+                          >
+                            <Coins className="h-3.5 w-3.5" />
+                            {payout.isEstimated ? '~' : ''}
+                            {payout.amount.toLocaleString()} aUEC
+                          </div>
+                        );
+                      }
+                      if (mission.isCalculatedReward) {
+                        return (
+                          <div className="inline-flex items-center gap-1.5 rounded-[3px] border border-slate-200 bg-fd-cream-subtle/70 px-2.5 py-1 font-mono text-xs text-slate-600 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki">
+                            <Clock className="h-3.5 w-3.5" />
+                            Dynamic aUEC{mission.estimatedMinutes ? ` · ~${mission.estimatedMinutes}m` : ''}
+                          </div>
+                        );
+                      }
+                      return null;
+                    })()}
 
                     {eligibility.eligible ? (
                       <span className="inline-flex items-center gap-1 rounded-[3px] bg-emerald-600/15 px-2.5 py-1 font-display text-[11px] font-bold uppercase tracking-[0.05em] text-emerald-700 dark:text-emerald-300">
@@ -545,6 +662,15 @@ export function MissionsView({
                           : `${mission.hauling.minScu} SCU`
                         : mission.hauling.cargoGrade || 'Hauling'}
                       {mission.hauling.maxBoxScu ? ` (max ${mission.hauling.maxBoxScu} SCU box)` : ''}
+                    </span>
+                  )}
+
+                  {(mission.acceptAt?.kind === 'career_board' ||
+                    mission.acceptAt?.kind === 'notice_board') && (
+                    <span className="inline-flex items-center gap-1 rounded-[2px] border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">
+                      <Terminal className="h-3 w-3" />
+                      {mission.acceptAt.primary}
+                      {mission.acceptAt.reach ? ` · ${mission.acceptAt.reach}` : ''}
                     </span>
                   )}
 
@@ -593,26 +719,42 @@ export function MissionsView({
                   </div>
                 )}
 
-                {/* Expand Toggle */}
-                {(mission.description || mission.blueprintDrops.length > 0) && (
-                  <button
-                    type="button"
-                    onClick={() => setExpandedId(isExpanded ? null : mission.id)}
-                    className="mt-3 inline-flex items-center gap-1 font-display text-[11px] font-semibold uppercase tracking-[0.05em] text-slate-500 hover:text-fd-vermilion dark:text-fd-khaki dark:hover:text-fd-cream cursor-pointer"
+                {/* Actions: Full Details Page + Inline Briefing Toggle */}
+                <div className="mt-3 flex flex-wrap items-center gap-4">
+                  <a
+                    href={missionHref}
+                    onClick={(e) => {
+                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
+                        return;
+                      e.preventDefault();
+                      onOpenMissionDetail(mission);
+                    }}
+                    className="inline-flex items-center gap-1.5 font-display text-[11px] font-bold uppercase tracking-[0.06em] text-fd-vermilion hover:underline dark:text-sky-400 cursor-pointer"
                   >
-                    {isExpanded ? (
-                      <>
-                        <ChevronUp className="h-3.5 w-3.5" />
-                        Hide Details
-                      </>
-                    ) : (
-                      <>
-                        <ChevronDown className="h-3.5 w-3.5" />
-                        View Briefing{mission.blueprintDrops.length > 0 ? ` & ${mission.blueprintDrops.length} Blueprint Drops` : ''}
-                      </>
-                    )}
-                  </button>
-                )}
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Full Details &amp; Rep Calculator
+                  </a>
+
+                  {(mission.description || mission.blueprintDrops.length > 0) && (
+                    <button
+                      type="button"
+                      onClick={() => setExpandedId(isExpanded ? null : mission.id)}
+                      className="inline-flex items-center gap-1 font-display text-[11px] font-semibold uppercase tracking-[0.05em] text-slate-500 hover:text-fd-vermilion dark:text-fd-khaki dark:hover:text-fd-cream cursor-pointer"
+                    >
+                      {isExpanded ? (
+                        <>
+                          <ChevronUp className="h-3.5 w-3.5" />
+                          Hide Preview
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown className="h-3.5 w-3.5" />
+                          Quick Preview{mission.blueprintDrops.length > 0 ? ` (${mission.blueprintDrops.length} BP)` : ''}
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Expanded Briefing & Blueprint Drops */}
@@ -634,11 +776,26 @@ export function MissionsView({
                           const bp = blueprintsById.get(drop.blueprintId);
                           if (!bp) return null;
                           const owned = Boolean(ownedBlueprints[bp.id]);
+                          const bpHref = buildAppUrl({
+                            page: 'blueprints',
+                            blueprintSlug: bp.slug,
+                          });
                           return (
-                            <button
+                            <a
                               key={drop.blueprintId}
-                              type="button"
-                              onClick={() => onSelectBlueprint(bp.id)}
+                              href={bpHref}
+                              onClick={(e) => {
+                                if (
+                                  e.metaKey ||
+                                  e.ctrlKey ||
+                                  e.shiftKey ||
+                                  e.altKey ||
+                                  e.button !== 0
+                                )
+                                  return;
+                                e.preventDefault();
+                                onSelectBlueprint(bp.id);
+                              }}
                               className={`inline-flex items-center gap-2 rounded-[3px] border px-2.5 py-1.5 text-left text-xs transition cursor-pointer ${
                                 owned
                                   ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
@@ -655,7 +812,7 @@ export function MissionsView({
                                 )}
                               </span>
                               {owned && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />}
-                            </button>
+                            </a>
                           );
                         })}
                       </div>

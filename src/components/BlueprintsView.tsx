@@ -2,18 +2,22 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  ChevronRight,
   Clock,
+  Coins,
   FileSearch,
   Grid2x2,
   Minus,
   Pickaxe,
   Plus,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   Star,
+  Terminal,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   computeRecipeQualityBonuses,
   evaluateBlueprintEligibility,
@@ -26,12 +30,15 @@ import {
   formatModifierLegend,
   formatModifierValueDisplay,
   getEligibleBandsForSlot,
+  getMissionPayoutInfo,
   getPresetQualityForSlot,
   getUserRankForScope,
   snapQualityToBand,
   type QualityPreset,
   type SliderMode,
 } from '../services/progression';
+import { buildAppUrl } from '../services/router';
+import { loadBlueprintsViewPrefs, saveBlueprintsViewPrefs } from '../services/storage';
 import type {
   BlueprintCategory,
   BlueprintDefinition,
@@ -47,6 +54,7 @@ interface BlueprintsViewProps {
   factions: FactionDefinition[];
   missions: MissionDefinition[];
   blueprints: BlueprintDefinition[];
+  missionSlugById: Map<string, string>;
   userRanks: Record<string, string>;
   ownedBlueprints: Record<string, OwnedBlueprintEntry>;
   huntingBlueprints: string[];
@@ -54,7 +62,12 @@ interface BlueprintsViewProps {
   initialFactionId?: string;
   selectedBlueprintSlug?: string;
   selectedBlueprintId?: string;
+  scanModalOpen: boolean;
+  onOpenScanModal: () => void;
+  onCloseScanModal: () => void;
   onSelectBlueprintSlug: (slug: string, replace?: boolean) => void;
+  onChangeFactionFilter: (factionId: string | null) => void;
+  onOpenMissionDetail: (mission: MissionDefinition, fromBlueprint?: BlueprintDefinition) => void;
   onSetRank: (factionId: string, scopeId: string, rankId: string) => void;
   onToggleOwned: (blueprintId: string) => void;
   onApplyLogMatches: (
@@ -97,6 +110,7 @@ export function BlueprintsView({
   factions,
   missions,
   blueprints,
+  missionSlugById,
   userRanks,
   ownedBlueprints,
   huntingBlueprints,
@@ -104,27 +118,72 @@ export function BlueprintsView({
   initialFactionId,
   selectedBlueprintSlug,
   selectedBlueprintId,
+  scanModalOpen,
+  onOpenScanModal,
+  onCloseScanModal,
   onSelectBlueprintSlug,
+  onChangeFactionFilter,
+  onOpenMissionDetail,
   onSetRank,
   onToggleOwned,
   onApplyLogMatches,
   onToggleHunting,
   onOpenMissionFaction,
 }: BlueprintsViewProps) {
-  const [search, setSearch] = useState('');
-  const [category, setCategory] = useState<'All' | BlueprintCategory>('All');
-  const [factionFilterId, setFactionFilterId] = useState<string | null>(initialFactionId || null);
-  const [openToMeOnly, setOpenToMeOnly] = useState(false);
-  const [includeNoMission, setIncludeNoMission] = useState(true);
-  const [hideOwned, setHideOwned] = useState(false);
-  const [myBlueprintsOnly, setMyBlueprintsOnly] = useState(false);
+  const [initialPrefs] = useState(() => loadBlueprintsViewPrefs());
+  const [search, setSearch] = useState(initialPrefs.search);
+  const [category, setCategory] = useState<'All' | BlueprintCategory>(initialPrefs.category);
+  const [factionFilterId, setFactionFilterId] = useState<string | null>(
+    initialFactionId !== undefined ? initialFactionId : initialPrefs.factionFilterId,
+  );
+  const [openToMeOnly, setOpenToMeOnly] = useState(initialPrefs.openToMeOnly);
+  const [includeNoMission, setIncludeNoMission] = useState(initialPrefs.includeNoMission);
+  const [hideOwned, setHideOwned] = useState(initialPrefs.hideOwned);
+  const [myBlueprintsOnly, setMyBlueprintsOnly] = useState(initialPrefs.myBlueprintsOnly);
 
-  const [sliderMode, setSliderMode] = useState<SliderMode>('snap');
+  const [sliderMode, setSliderMode] = useState<SliderMode>(initialPrefs.sliderMode);
   /** Keyed by `${blueprintId}::${slotIndex}` so each blueprint remembers its per-slot material qualities */
-  const [slotQualityOverrides, setSlotQualityOverrides] = useState<Record<string, number>>({});
-  const [missionSystemFilter, setMissionSystemFilter] = useState<string | null>(null);
-  const [rightTab, setRightTab] = useState<'reputation' | 'hunting'>('reputation');
-  const [scanModalOpen, setScanModalOpen] = useState(false);
+  const [slotQualityOverrides, setSlotQualityOverrides] = useState<Record<string, number>>(
+    initialPrefs.slotQualityOverrides,
+  );
+  const [missionSystemFilter, setMissionSystemFilter] = useState<string | null>(
+    initialPrefs.missionSystemFilter,
+  );
+  const [rightTab, setRightTab] = useState<'reputation' | 'hunting'>(initialPrefs.rightTab);
+
+  // Sync factionFilterId when route's ?faction= changes (e.g. via browser Back/Forward or Reputation jump)
+  const prevInitialFactionIdRef = useRef(initialFactionId);
+  useEffect(() => {
+    if (prevInitialFactionIdRef.current !== initialFactionId) {
+      prevInitialFactionIdRef.current = initialFactionId;
+      setFactionFilterId(initialFactionId || null);
+    }
+  }, [initialFactionId]);
+
+  const applyFactionFilter = (nextFactionId: string | null) => {
+    setFactionFilterId(nextFactionId);
+    prevInitialFactionIdRef.current = nextFactionId || undefined;
+    onChangeFactionFilter(nextFactionId);
+  };
+
+  const hasActiveFilters =
+    Boolean(search.trim()) ||
+    category !== 'All' ||
+    Boolean(factionFilterId) ||
+    openToMeOnly ||
+    !includeNoMission ||
+    hideOwned ||
+    myBlueprintsOnly;
+
+  const handleResetFilters = () => {
+    setSearch('');
+    setCategory('All');
+    if (factionFilterId) applyFactionFilter(null);
+    setOpenToMeOnly(false);
+    setIncludeNoMission(true);
+    setHideOwned(false);
+    setMyBlueprintsOnly(false);
+  };
 
   const factionsById = useMemo(
     () => new Map(factions.map((f) => [f.id, f])),
@@ -268,7 +327,7 @@ export function BlueprintsView({
     missionsById,
   ]);
 
-  // Resolve selected blueprint from route slug -> route id -> first filtered item
+  // Resolve selected blueprint from route slug -> route id -> last remembered slug -> first filtered item
   const selectedBp = useMemo(() => {
     if (selectedBlueprintSlug) {
       const bySlug = blueprintsBySlug.get(selectedBlueprintSlug.toLowerCase());
@@ -278,14 +337,59 @@ export function BlueprintsView({
       const byId = blueprintsById.get(selectedBlueprintId);
       if (byId) return byId;
     }
+    if (initialPrefs.lastSelectedBlueprintSlug) {
+      const remembered = blueprintsBySlug.get(
+        initialPrefs.lastSelectedBlueprintSlug.toLowerCase(),
+      );
+      if (remembered) {
+        // Honor remembered blueprint if it's in the current filtered set (or no faction override pushed us elsewhere)
+        if (!initialFactionId || filteredBlueprints.some((b) => b.id === remembered.id)) {
+          return remembered;
+        }
+      }
+    }
     return filteredBlueprints[0] || blueprints[0] || null;
   }, [
     selectedBlueprintSlug,
     selectedBlueprintId,
+    initialPrefs.lastSelectedBlueprintSlug,
+    initialFactionId,
     blueprintsBySlug,
     blueprintsById,
     filteredBlueprints,
     blueprints,
+  ]);
+
+  // Persist all Blueprints filters, search, workbench settings & last selected blueprint
+  useEffect(() => {
+    saveBlueprintsViewPrefs({
+      search,
+      category,
+      factionFilterId,
+      openToMeOnly,
+      includeNoMission,
+      hideOwned,
+      myBlueprintsOnly,
+      sliderMode,
+      missionSystemFilter,
+      rightTab,
+      lastSelectedBlueprintSlug: selectedBp?.slug || initialPrefs.lastSelectedBlueprintSlug,
+      slotQualityOverrides,
+    });
+  }, [
+    search,
+    category,
+    factionFilterId,
+    openToMeOnly,
+    includeNoMission,
+    hideOwned,
+    myBlueprintsOnly,
+    sliderMode,
+    missionSystemFilter,
+    rightTab,
+    selectedBp?.slug,
+    initialPrefs.lastSelectedBlueprintSlug,
+    slotQualityOverrides,
   ]);
 
   // Sync browser URL to /blueprints/<slug> when landing on bare /blueprints or legacy ?bp=id
@@ -359,7 +463,13 @@ export function BlueprintsView({
       .map((src) => {
         const mission = missionsById.get(src.missionId);
         if (!mission) return null;
-        if (missionSystemFilter && !mission.systems.includes(missionSystemFilter)) return null;
+        if (
+          missionSystemFilter &&
+          mission.systems.length > 0 &&
+          !mission.systems.includes(missionSystemFilter)
+        ) {
+          return null;
+        }
         const eligibility = evaluateMissionEligibility(mission, factionsById, userRanks);
         return { src, mission, eligibility };
       })
@@ -494,6 +604,18 @@ export function BlueprintsView({
                 {ownedCount}
               </span>
             </button>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="inline-flex items-center gap-1 rounded-[3px] border border-slate-200 bg-fd-cream-subtle/60 px-2 py-1 font-display text-[10px] font-semibold uppercase tracking-[0.06em] text-slate-500 transition hover:border-fd-vermilion hover:text-fd-vermilion dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream cursor-pointer"
+                title="Clear all search and filter selections"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Reset
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -504,7 +626,7 @@ export function BlueprintsView({
             )}
             <button
               type="button"
-              onClick={() => setScanModalOpen(true)}
+              onClick={onOpenScanModal}
               className="inline-flex items-center gap-2 rounded-[4px] bg-fd-vermilion px-3.5 py-1.5 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream shadow-xs transition hover:bg-fd-vermilion-hover cursor-pointer"
             >
               <FileSearch className="h-3.5 w-3.5" />
@@ -526,7 +648,7 @@ export function BlueprintsView({
               {activeFactionFilter && (
                 <button
                   type="button"
-                  onClick={() => setFactionFilterId(null)}
+                  onClick={() => applyFactionFilter(null)}
                   className="inline-flex items-center gap-1 rounded-[2px] border border-fd-vermilion/50 bg-fd-vermilion/10 px-2 py-0.5 font-display text-[10px] font-bold uppercase tracking-[0.05em] text-fd-vermilion cursor-pointer"
                 >
                   {activeFactionFilter.name}
@@ -924,45 +1046,79 @@ export function BlueprintsView({
             <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
               {selectedMissionCards.length > 0 ? (
                 selectedMissionCards.map(({ src, mission, eligibility }) => {
-                  const totalRep = mission.repRewards.reduce((sum, r) => sum + r.amount, 0);
+                  const payout = getMissionPayoutInfo(mission);
+                  const isBoard =
+                    mission.acceptAt?.kind === 'career_board' ||
+                    mission.acceptAt?.kind === 'notice_board';
+                  const missionSlug = missionSlugById.get(mission.id) || mission.id;
+                  const missionHref = buildAppUrl({ page: 'missions', missionSlug });
                   return (
-                    <div
+                    <a
                       key={mission.id}
-                      className={`rounded-[4px] border bg-fd-cream-subtle/40 p-3 dark:bg-fd-charcoal/70 ${
+                      href={missionHref}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                          return;
+                        }
+                        e.preventDefault();
+                        onOpenMissionDetail(mission, selectedBp || undefined);
+                      }}
+                      className={`group block rounded-[4px] border bg-fd-cream-subtle/40 p-3 transition hover:border-fd-vermilion/70 hover:bg-fd-cream-subtle/80 focus:outline-none focus:ring-1 focus:ring-fd-vermilion dark:bg-fd-charcoal/70 dark:hover:border-sky-400/60 dark:hover:bg-fd-steel/50 cursor-pointer ${
                         eligibility.eligible
                           ? 'border-slate-200 border-l-3 border-l-emerald-600 dark:border-fd-steel dark:border-l-emerald-500'
                           : 'border-slate-200 border-l-3 border-l-amber-500 dark:border-fd-steel dark:border-l-amber-500'
                       }`}
                     >
-                      <div className="text-xs font-bold text-fd-charcoal dark:text-fd-cream">
-                        {mission.title}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-fd-charcoal group-hover:text-fd-vermilion dark:text-fd-cream dark:group-hover:text-sky-300">
+                            {mission.title}
+                          </div>
+                          {mission.factionName && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                if (mission.factionId) onOpenMissionFaction(mission.factionId);
+                              }}
+                              className="mt-0.5 font-display text-[10px] font-semibold uppercase tracking-[0.06em] text-fd-vermilion hover:underline cursor-pointer"
+                            >
+                              {mission.factionName}
+                            </button>
+                          )}
+                        </div>
+                        <span className="inline-flex shrink-0 items-center gap-0.5 font-display text-[10px] font-semibold uppercase tracking-[0.05em] text-slate-400 transition group-hover:text-fd-vermilion dark:text-fd-khaki dark:group-hover:text-sky-300">
+                          Details
+                          <ChevronRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                        </span>
                       </div>
-                      {mission.factionName && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (mission.factionId) onOpenMissionFaction(mission.factionId);
-                          }}
-                          className="mt-0.5 font-display text-[10px] font-semibold uppercase tracking-[0.06em] text-fd-vermilion hover:underline cursor-pointer"
-                        >
-                          {mission.factionName}
-                        </button>
-                      )}
 
                       <div className="mt-2 flex flex-wrap items-center gap-1.5">
                         <span className="rounded-[2px] border border-slate-300 bg-fd-cream-card px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-fd-charcoal dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream">
                           {formatDropOddsLabel(src.poolSize, src.weight, src.totalWeight, src.chance)}
                         </span>
-                        {totalRep > 0 && (
+                        {payout.amount && (
+                          <span className="inline-flex items-center gap-1 rounded-[2px] border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                            <Coins className="h-2.5 w-2.5" />
+                            {payout.isEstimated ? '~' : ''}
+                            {payout.amount.toLocaleString()} aUEC
+                          </span>
+                        )}
+                        {payout.totalRep > 0 && (
                           <span className="rounded-[2px] border border-slate-300 bg-fd-cream-card px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki">
-                            +{totalRep} REP
+                            +{payout.totalRep} REP
                           </span>
                         )}
-                        {mission.systems.length > 0 && (
-                          <span className="font-mono text-[10px] uppercase text-slate-500 dark:text-fd-khaki">
-                            {mission.systems.join(' / ')}
+                        {isBoard && mission.acceptAt?.primary && (
+                          <span className="inline-flex items-center gap-1 rounded-[2px] border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+                            <Terminal className="h-2.5 w-2.5" />
+                            {mission.acceptAt.primary}
                           </span>
                         )}
+                        <span className="font-mono text-[10px] uppercase text-slate-500 dark:text-fd-khaki">
+                          {mission.systems.length > 0 ? mission.systems.join(' / ') : 'MULTI'}
+                        </span>
                       </div>
 
                       {eligibility.checks.length > 0 && (
@@ -995,7 +1151,7 @@ export function BlueprintsView({
                           ))}
                         </div>
                       )}
-                    </div>
+                    </a>
                   );
                 })
               ) : (
@@ -1062,7 +1218,7 @@ export function BlueprintsView({
                       <button
                         type="button"
                         onClick={() =>
-                          setFactionFilterId((prev) => (prev === faction.id ? null : faction.id))
+                          applyFactionFilter(factionFilterId === faction.id ? null : faction.id)
                         }
                         className="min-w-0 flex-1 text-left cursor-pointer"
                       >
@@ -1167,13 +1323,13 @@ export function BlueprintsView({
         </div>
       </div>
 
-      {/* Log Scanner Modal */}
+      {/* Log Scanner Modal (URL-backed via ?scan=1) */}
       {scanModalOpen && (
         <BlueprintLogScanModal
           blueprints={blueprints}
           ownedBlueprints={ownedBlueprints}
           onApplyMatches={onApplyLogMatches}
-          onClose={() => setScanModalOpen(false)}
+          onClose={onCloseScanModal}
         />
       )}
     </div>

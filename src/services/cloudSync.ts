@@ -398,6 +398,7 @@ export async function syncFullHangarToCloud(
   shoppingList: ShoppingListItem[],
   rsiMeta?: CloudRsiMeta,
   pruneRemoved = false,
+  progression?: UserProgressionState,
 ): Promise<TrackedShip[]> {
   const services = getFirebaseServices();
   if (!services) return ships;
@@ -440,7 +441,7 @@ export async function syncFullHangarToCloud(
     }
   }
 
-  await saveCloudMeta(uid, shoppingList, rsiMeta);
+  await saveCloudMeta(uid, shoppingList, rsiMeta, progression);
   return processedShips;
 }
 

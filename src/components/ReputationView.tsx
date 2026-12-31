@@ -14,12 +14,18 @@ import {
   Skull,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   evaluateMissionEligibility,
   getUserRankForScope,
   makeScopeKey,
 } from '../services/progression';
+import {
+  loadReputationViewPrefs,
+  saveReputationViewPrefs,
+  type ReputationFilterMode as FactionFilterMode,
+  type ReputationSortMode as FactionSortMode,
+} from '../services/storage';
 import type {
   BlueprintDefinition,
   FactionDefinition,
@@ -31,15 +37,16 @@ interface ReputationViewProps {
   factions: FactionDefinition[];
   missions: MissionDefinition[];
   blueprints: BlueprintDefinition[];
+  factionSlugById: Map<string, string>;
+  factionsBySlug: Map<string, FactionDefinition>;
+  selectedFactionSlug?: string;
   userRanks: Record<string, string>;
+  onSelectFactionSlug: (slug: string, replace?: boolean) => void;
   onSetRank: (factionId: string, scopeId: string, rankId: string) => void;
   onResetAllRanks: () => void;
   onOpenFactionMissions: (factionId: string) => void;
   onOpenFactionBlueprints: (factionId: string) => void;
 }
-
-type FactionFilterMode = 'active' | 'blueprints' | 'guilds' | 'lawful' | 'unlawful' | 'all';
-type FactionSortMode = 'name' | 'missions' | 'blueprints' | 'modified';
 
 interface ScopeMissionStat {
   total: number;
@@ -513,20 +520,33 @@ export function ReputationView({
   factions,
   missions,
   blueprints,
+  factionSlugById,
+  factionsBySlug,
+  selectedFactionSlug,
   userRanks,
+  onSelectFactionSlug,
   onSetRank,
   onResetAllRanks,
   onOpenFactionMissions,
   onOpenFactionBlueprints,
 }: ReputationViewProps) {
-  const [search, setSearch] = useState('');
-  const [filterMode, setFilterMode] = useState<FactionFilterMode>('active');
-  const [sortMode, setSortMode] = useState<FactionSortMode>('name');
-  const [selectedFactionId, setSelectedFactionId] = useState<string | null>(null);
+  const [initialPrefs] = useState(() => loadReputationViewPrefs());
+  const [search, setSearch] = useState(initialPrefs.search);
+  const [filterMode, setFilterMode] = useState<FactionFilterMode>(initialPrefs.filterMode);
+  const [sortMode, setSortMode] = useState<FactionSortMode>(initialPrefs.sortMode);
   const [expandedSecondaryByFaction, setExpandedSecondaryByFaction] = useState<
     Record<string, boolean>
   >({});
   const [expandedDescByFaction, setExpandedDescByFaction] = useState<Record<string, boolean>>({});
+
+  const hasActiveFilters =
+    Boolean(search.trim()) || filterMode !== 'active' || sortMode !== 'name';
+
+  const handleResetFilters = () => {
+    setSearch('');
+    setFilterMode('active');
+    setSortMode('name');
+  };
 
   const factionsById = useMemo(
     () => new Map(factions.map((f) => [f.id, f])),
@@ -726,13 +746,51 @@ export function ReputationView({
   }, [factions, factionStats, search, filterMode, sortMode, modifiedFactionIds]);
 
   const activeFaction = useMemo(() => {
-    if (filteredFactions.length === 0) return undefined;
-    if (selectedFactionId) {
-      const found = filteredFactions.find((f) => f.id === selectedFactionId);
-      if (found) return found;
+    if (selectedFactionSlug) {
+      const fromRoute = factionsBySlug.get(selectedFactionSlug.toLowerCase());
+      if (fromRoute) return fromRoute;
     }
-    return filteredFactions[0];
-  }, [filteredFactions, selectedFactionId]);
+    if (initialPrefs.lastSelectedFactionSlug) {
+      const remembered = factionsBySlug.get(initialPrefs.lastSelectedFactionSlug.toLowerCase());
+      if (remembered && filteredFactions.some((f) => f.id === remembered.id)) {
+        return remembered;
+      }
+    }
+    return filteredFactions[0] || factions[0];
+  }, [
+    selectedFactionSlug,
+    factionsBySlug,
+    initialPrefs.lastSelectedFactionSlug,
+    filteredFactions,
+    factions,
+  ]);
+
+  const activeFactionSlug = activeFaction ? factionSlugById.get(activeFaction.id) : undefined;
+
+  // Persist Reputation filters, search, sort & last selected faction
+  useEffect(() => {
+    saveReputationViewPrefs({
+      search,
+      filterMode,
+      sortMode,
+      lastSelectedFactionSlug: activeFactionSlug || initialPrefs.lastSelectedFactionSlug,
+    });
+  }, [search, filterMode, sortMode, activeFactionSlug, initialPrefs.lastSelectedFactionSlug]);
+
+  // Sync URL to /reputation/<slug> when landing on bare /reputation (replaceState so Back works)
+  useEffect(() => {
+    if (!activeFactionSlug) return;
+    if (!selectedFactionSlug) {
+      onSelectFactionSlug(activeFactionSlug, true);
+    }
+  }, [activeFactionSlug, selectedFactionSlug, onSelectFactionSlug]);
+
+  const selectFaction = (faction: FactionDefinition) => {
+    const slug = factionSlugById.get(faction.id);
+    if (slug && slug !== selectedFactionSlug) {
+      onSelectFactionSlug(slug, false);
+    }
+  };
 
   const stepScopeRank = (
     faction: FactionDefinition,
@@ -882,6 +940,18 @@ export function ReputationView({
             <option value="blueprints">Sort: Most Blueprints</option>
             <option value="modified">Sort: Modified First</option>
           </select>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="inline-flex items-center gap-1 rounded-[3px] border border-slate-200 bg-fd-cream-subtle/50 px-2 py-1 font-display text-[10px] font-semibold uppercase tracking-[0.06em] text-slate-500 transition hover:border-fd-vermilion hover:text-fd-vermilion dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream cursor-pointer"
+              title="Reset search, filter, and sort"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Reset
+            </button>
+          )}
         </div>
       </div>
 
@@ -930,11 +1000,11 @@ export function ReputationView({
                     <div
                       role="button"
                       tabIndex={0}
-                      onClick={() => setSelectedFactionId(faction.id)}
+                      onClick={() => selectFaction(faction)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          setSelectedFactionId(faction.id);
+                          selectFaction(faction);
                         }
                       }}
                       className={`group relative grid grid-cols-[minmax(0,1fr)_164px] items-center gap-3 px-4 py-3 text-left transition sm:grid-cols-[minmax(0,1fr)_215px_144px] cursor-pointer ${
@@ -1044,7 +1114,7 @@ export function ReputationView({
                                 type="button"
                                 disabled={isMin}
                                 onClick={() => {
-                                  setSelectedFactionId(faction.id);
+                                  selectFaction(faction);
                                   stepScopeRank(faction, primaryScope, -1);
                                 }}
                                 className="flex h-6 w-6 items-center justify-center rounded-[3px] border border-slate-300/90 bg-fd-cream-card text-fd-charcoal transition hover:border-fd-vermilion hover:text-fd-vermilion disabled:opacity-25 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream dark:hover:border-fd-vermilion cursor-pointer"
@@ -1056,7 +1126,7 @@ export function ReputationView({
                                 type="button"
                                 disabled={isTop}
                                 onClick={() => {
-                                  setSelectedFactionId(faction.id);
+                                  selectFaction(faction);
                                   stepScopeRank(faction, primaryScope, 1);
                                 }}
                                 className="flex h-6 w-6 items-center justify-center rounded-[3px] border border-slate-300/90 bg-fd-cream-card text-fd-charcoal transition hover:border-emerald-600 hover:text-emerald-600 disabled:opacity-25 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream dark:hover:border-emerald-500 cursor-pointer"

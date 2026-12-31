@@ -1,6 +1,9 @@
 import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
+  Award,
+  BookOpen,
+  Briefcase,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -16,6 +19,7 @@ import {
   RefreshCw,
   Rocket,
   Search,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Wrench,
@@ -44,8 +48,10 @@ import {
   refreshComponentCategory,
 } from '../services/componentCatalog';
 import {
+  clearProgressionCatalogCache,
   fetchLiveUexPrices,
   fetchLocalManifest,
+  fetchLocalProgressionBundle,
   shouldUseLocalGameData,
   type LocalGameDataManifest,
 } from '../services/localGameData';
@@ -62,9 +68,12 @@ import {
   findStockProfileForShip,
 } from '../services/wikiApi';
 import type {
+  BlueprintDefinition,
   ComponentCatalogByCategory,
   ComponentCategory,
+  FactionDefinition,
   GlobalApiSyncConfig,
+  MissionDefinition,
   ShipStockProfile,
   TrackedShip,
   WikiGameVersion,
@@ -80,6 +89,13 @@ interface AdminApiDataPanelProps {
     removedUuids?: string[],
   ) => void;
   onUpdateComponentCatalog: (catalog: ComponentCatalogByCategory) => void;
+  onUpdateProgressionCatalog?: (
+    data: {
+      factions: FactionDefinition[];
+      missions: MissionDefinition[];
+      blueprints: BlueprintDefinition[];
+    } | null,
+  ) => void;
   onNotify: (message: string) => void;
   onLiveVersionDetected?: (info: {
     liveDefaultVersion?: string;
@@ -120,6 +136,7 @@ export function AdminApiDataPanel({
   stockCache,
   onUpdateStockCache,
   onUpdateComponentCatalog,
+  onUpdateProgressionCatalog,
   onNotify,
   onLiveVersionDetected,
 }: AdminApiDataPanelProps) {
@@ -234,10 +251,26 @@ export function AdminApiDataPanel({
     apiConfig.pinnedVersion ||
     (usingLocalBundle ? localManifest?.gameVersion : liveDefaultVersion?.code);
 
-  // Detect any dataset whose cached version lags behind the target patch version
+  // Detect if a newer server Data.p4k manifest has been deployed since the last admin sync/push
+  const hasNewerServerBundle = useMemo(() => {
+    if (!localManifest?.extractedAt) return false;
+    if (apiConfig.syncedManifestExtractedAt) {
+      return apiConfig.syncedManifestExtractedAt !== localManifest.extractedAt;
+    }
+    const extractedTs = Date.parse(localManifest.extractedAt);
+    const syncedTs = apiConfig.lastSyncedAt ? Date.parse(apiConfig.lastSyncedAt) : NaN;
+    if (Number.isNaN(extractedTs)) return false;
+    if (Number.isNaN(syncedTs)) return true;
+    return extractedTs > syncedTs + 60_000;
+  }, [localManifest, apiConfig.syncedManifestExtractedAt, apiConfig.lastSyncedAt]);
+
+  // Detect any dataset whose cached version lags behind the target patch version or server bundle
   const driftReasons = useMemo(() => {
     if (!effectiveTargetVersion) return [];
     const reasons: string[] = [];
+    if (hasNewerServerBundle && localManifest?.extractedAt) {
+      reasons.push(`Newer Server Bundle (extracted ${formatTimeAgo(localManifest.extractedAt)})`);
+    }
     if (
       snapshot.vehicles.count > 0 &&
       snapshot.vehicles.gameVersion &&
@@ -259,6 +292,19 @@ export function AdminApiDataPanel({
     ) {
       reasons.push(`Components Catalog (${snapshot.components.gameVersion})`);
     }
+    if (localManifest?.counts?.blueprints) {
+      if (snapshot.progression.blueprintsCount === 0) {
+        reasons.push('Reputation, Missions & Blueprints (not yet synced)');
+      } else if (
+        snapshot.progression.extractedAt &&
+        localManifest.extractedAt &&
+        snapshot.progression.extractedAt !== localManifest.extractedAt
+      ) {
+        reasons.push(
+          `Reputation & Blueprints (${snapshot.progression.gameVersion || 'older bundle'})`,
+        );
+      }
+    }
     const staleBaselineCount = Object.values(stockCache).filter(
       (p) => !p.gameVersion || p.gameVersion !== effectiveTargetVersion,
     ).length;
@@ -266,7 +312,7 @@ export function AdminApiDataPanel({
       reasons.push(`${staleBaselineCount} Ship Stock Baseline${staleBaselineCount === 1 ? '' : 's'}`);
     }
     return reasons;
-  }, [effectiveTargetVersion, snapshot, stockCache]);
+  }, [effectiveTargetVersion, hasNewerServerBundle, localManifest, snapshot, stockCache]);
 
   useEffect(() => {
     onLiveVersionDetected?.({
@@ -298,9 +344,10 @@ export function AdminApiDataPanel({
     setBatchStatusMsg(null);
     setFullSyncProgress({
       stepIndex: 1,
-      totalSteps: 4,
-      label: 'Starting Full API Sync',
-      detail: 'Preparing to pull latest ships, ports, components, and stock baselines…',
+      totalSteps: 6,
+      label: 'Starting Full Data Sync',
+      detail:
+        'Preparing to pull latest ships, ports, components, reputation, missions, blueprints, and stock baselines…',
       percent: 4,
     });
 
@@ -312,17 +359,25 @@ export function AdminApiDataPanel({
       });
 
       onUpdateComponentCatalog(result.componentCatalog);
+      onUpdateProgressionCatalog?.(result.progressionData);
       onUpdateStockCache(
         result.updatedStockProfiles,
         result.matchedShipUuids,
         result.replacedStockUuids,
       );
+      const freshManifest = await fetchLocalManifest(false).catch(() => null);
+      if (freshManifest) setLocalManifest(freshManifest);
       refreshSnapshot();
 
       const activeVer = result.detectedVersion || effectiveTargetVersion;
       const nextConfig: GlobalApiSyncConfig = {
         ...apiConfig,
         detectedApiVersion: activeVer,
+        syncedManifestExtractedAt:
+          result.manifestExtractedAt ||
+          freshManifest?.extractedAt ||
+          localManifest?.extractedAt ||
+          apiConfig.syncedManifestExtractedAt,
         cacheEpoch: alsoPushToAllUsers ? apiConfig.cacheEpoch + 1 : apiConfig.cacheEpoch,
         lastSyncedAt: new Date().toISOString(),
         lastSyncedBy: currentUser.email || currentUser.uid,
@@ -344,9 +399,13 @@ export function AdminApiDataPanel({
       const pushSuffix = alsoPushToAllUsers
         ? ` · Published Epoch #${saved.config.cacheEpoch} to all users`
         : '';
-      const summary = `Synced ${result.vehiclesCount} ships, ${result.compatCount} port maps, ${result.componentsCount} components, and ${result.stockSucceeded} stock baselines${
+      const progressionSuffix =
+        result.blueprintsCount > 0 || result.factionsCount > 0
+          ? `, ${result.factionsCount} factions, ${result.missionsCount.toLocaleString()} missions, and ${result.blueprintsCount.toLocaleString()} blueprints`
+          : '';
+      const summary = `Synced ${result.vehiclesCount} ships, ${result.compatCount} port maps, ${result.componentsCount} components${progressionSuffix}, and ${result.stockSucceeded} stock baselines${
         activeVer ? ` (${activeVer})` : ''
-      }${prunedSuffix}${failSuffix}${pushSuffix}.`;
+      }${prunedSuffix}${failSuffix}${pushSuffix}. All user hangars, ranks & owned blueprints preserved.`;
       setBatchStatusMsg(summary);
       onNotify(summary);
     } catch (err) {
@@ -367,6 +426,8 @@ export function AdminApiDataPanel({
         ...apiConfig,
         cacheEpoch: nextEpoch,
         detectedApiVersion: effectiveTargetVersion || apiConfig.detectedApiVersion,
+        syncedManifestExtractedAt:
+          localManifest?.extractedAt || apiConfig.syncedManifestExtractedAt,
         lastSyncedAt: new Date().toISOString(),
         lastSyncedBy: currentUser.email || currentUser.uid,
         notes: patchNotesDraft.trim() || undefined,
@@ -376,8 +437,8 @@ export function AdminApiDataPanel({
       setAppConfigRulesNeedDeploy(res.appConfigRulesNeedDeploy);
       if (res.savedTo === 'appConfig') {
         const msg = `Published cache refresh Epoch #${nextEpoch} (${
-          res.config.pinnedVersion || liveDefaultVersion?.code || 'Auto'
-        }). All users will automatically refresh stale caches on their next visit.`;
+          res.config.pinnedVersion || localManifest?.gameVersion || liveDefaultVersion?.code || 'Auto'
+        }). All users will automatically pull the newest ships, components, factions, missions & blueprints on their next visit without losing any personal progress.`;
         setBatchStatusMsg(msg);
         onNotify(msg);
       } else if (res.appConfigRulesNeedDeploy) {
@@ -394,21 +455,28 @@ export function AdminApiDataPanel({
     }
   };
 
-  const recordAdminDataUpdate = useCallback(async () => {
-    try {
-      const nextConfig: GlobalApiSyncConfig = {
-        ...apiConfig,
-        detectedApiVersion: effectiveTargetVersion || apiConfig.detectedApiVersion,
-        lastSyncedAt: new Date().toISOString(),
-        lastSyncedBy: currentUser.email || currentUser.uid,
-      };
-      const saved = await saveGlobalApiSyncConfig(nextConfig);
-      setApiConfig(saved.config);
-      setAppConfigRulesNeedDeploy(saved.appConfigRulesNeedDeploy);
-    } catch {
-      // Non-fatal
-    }
-  }, [apiConfig, effectiveTargetVersion, currentUser]);
+  const recordAdminDataUpdate = useCallback(
+    async (manifestExtractedAt?: string) => {
+      try {
+        const nextConfig: GlobalApiSyncConfig = {
+          ...apiConfig,
+          detectedApiVersion: effectiveTargetVersion || apiConfig.detectedApiVersion,
+          syncedManifestExtractedAt:
+            manifestExtractedAt ||
+            localManifest?.extractedAt ||
+            apiConfig.syncedManifestExtractedAt,
+          lastSyncedAt: new Date().toISOString(),
+          lastSyncedBy: currentUser.email || currentUser.uid,
+        };
+        const saved = await saveGlobalApiSyncConfig(nextConfig);
+        setApiConfig(saved.config);
+        setAppConfigRulesNeedDeploy(saved.appConfigRulesNeedDeploy);
+      } catch {
+        // Non-fatal
+      }
+    },
+    [apiConfig, effectiveTargetVersion, localManifest, currentUser],
+  );
 
   const handleRefreshVehicles = async () => {
     setBusyKey('vehicles');
@@ -618,14 +686,69 @@ export function AdminApiDataPanel({
     }
   };
 
+  const handleRefreshProgressionData = async () => {
+    setBusyKey('progression');
+    setBatchStatusMsg(null);
+    const prevFactions = snapshot.progression.factionsCount;
+    const prevMissions = snapshot.progression.missionsCount;
+    const prevBlueprints = snapshot.progression.blueprintsCount;
+    try {
+      const fresh = await fetchLocalProgressionBundle(true);
+      const manifest = await fetchLocalManifest(false).catch(() => null);
+      if (manifest) setLocalManifest(manifest);
+      onUpdateProgressionCatalog?.({
+        factions: fresh.factions,
+        missions: fresh.missions,
+        blueprints: fresh.blueprints,
+      });
+      refreshSnapshot();
+      await recordAdminDataUpdate(fresh.extractedAt || manifest?.extractedAt);
+
+      const deltas: string[] = [];
+      if (prevFactions > 0 && fresh.factions.length > prevFactions) {
+        deltas.push(`+${fresh.factions.length - prevFactions} factions`);
+      }
+      if (prevMissions > 0 && fresh.missions.length > prevMissions) {
+        deltas.push(`+${fresh.missions.length - prevMissions} missions`);
+      }
+      if (prevBlueprints > 0 && fresh.blueprints.length > prevBlueprints) {
+        deltas.push(`+${fresh.blueprints.length - prevBlueprints} blueprints`);
+      }
+      const deltaSuffix = deltas.length > 0 ? ` (${deltas.join(', ')} added)` : '';
+      const msg = `Synced ${fresh.factions.length} factions, ${fresh.missions.length.toLocaleString()} missions, and ${fresh.blueprints.length.toLocaleString()} crafting blueprints${deltaSuffix}${
+        fresh.gameVersion ? ` [${fresh.gameVersion}]` : ''
+      }. User ranks, owned blueprints & watchlists untouched.`;
+      setBatchStatusMsg(msg);
+      onNotify(msg);
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : 'Failed to refresh Reputation, Missions & Blueprints data.',
+      );
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleClearProgressionCache = () => {
+    clearProgressionCatalogCache();
+    onUpdateProgressionCatalog?.(null);
+    refreshSnapshot();
+    onNotify(
+      'Cleared local Reputation, Missions & Blueprints catalog cache (user ranks & owned blueprints are untouched).',
+    );
+  };
+
   const handleClearAllLocalCaches = () => {
     clearAllLocalApiCaches();
     onUpdateComponentCatalog(getCachedComponentCatalog());
+    onUpdateProgressionCatalog?.(null);
     refreshSnapshot();
     setBatchStatusMsg(
-      'Cleared all local ships, ports, component, and detail caches. Next lookup or Sync All will pull fresh data.',
+      'Cleared all local ships, ports, component, progression catalog, and detail caches. All user hangars, ranks & owned blueprints remain intact.',
     );
-    onNotify('Cleared all local API caches.');
+    onNotify('Cleared all local game data caches (user data preserved).');
   };
 
   const cachedBaselinesList = useMemo(() => {
@@ -710,9 +833,10 @@ export function AdminApiDataPanel({
             </div>
 
             <p className="max-w-2xl text-xs leading-relaxed text-slate-600 dark:text-fd-khaki">
-              Check which Star Citizen patch the Wiki API is serving, force-refresh ships, port
-              compatibility maps, all 14 component categories, and stock loadouts, or publish a
-              global cache refresh so every user picks up weekly patches immediately.
+              Pull the newest Star Citizen patch bundle — ships, port compatibility maps, all 14
+              component categories, stock loadouts, plus factions/reputation, missions, and crafting
+              blueprints — and publish a global cache refresh so every user receives new additions
+              without ever overwriting their hangar, ranks, or owned blueprints.
             </p>
           </div>
 
@@ -779,8 +903,14 @@ export function AdminApiDataPanel({
             <div className="mt-1 font-mono text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
               {usingLocalBundle && localManifest ? (
                 <>
-                  {localManifest.counts.vehicles} ships · {localManifest.counts.components} parts ·
-                  Wiki: {liveDefaultVersion?.code || 'checking…'}
+                  {localManifest.counts.vehicles} ships · {localManifest.counts.components} parts
+                  {localManifest.counts.factions != null && (
+                    <> · {localManifest.counts.factions} factions</>
+                  )}
+                  {localManifest.counts.blueprints != null && (
+                    <> · {localManifest.counts.blueprints.toLocaleString()} blueprints</>
+                  )}
+                  {' · '}Extracted {formatTimeAgo(localManifest.extractedAt)}
                 </>
               ) : liveDefaultVersion?.releasedAt ? (
                 `Released ${formatReleaseDate(liveDefaultVersion.releasedAt)}`
@@ -851,9 +981,15 @@ export function AdminApiDataPanel({
                 : 'Not yet published'}
             </div>
             <div className="mt-1 truncate font-mono text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
-              {apiConfig.detectedApiVersion
-                ? `Last synced: ${apiConfig.detectedApiVersion}`
-                : 'Push to auto-clear all users’ stale caches'}
+              {hasNewerServerBundle && localManifest ? (
+                <span className="font-semibold text-amber-700 dark:text-amber-300">
+                  Newer bundle extracted {formatTimeAgo(localManifest.extractedAt)} — ready to push
+                </span>
+              ) : apiConfig.detectedApiVersion ? (
+                `Last synced: ${apiConfig.detectedApiVersion}`
+              ) : (
+                'Push to auto-clear all users’ stale caches'
+              )}
             </div>
           </div>
         </div>
@@ -862,13 +998,17 @@ export function AdminApiDataPanel({
         <div className="mt-4 flex items-start gap-2.5 rounded-[4px] border border-slate-200 bg-fd-cream-subtle/60 px-3.5 py-2.5 text-xs text-slate-700 dark:border-fd-steel dark:bg-fd-steel/40 dark:text-fd-khaki">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-fd-olive dark:text-fd-olive-pale" />
           <span>
-            <strong className="text-fd-charcoal dark:text-fd-cream">Hybrid Data Architecture:</strong>{' '}
-            Ships, hardpoints, stock loadouts, and component stats load directly from the
-            server-hosted <code className="font-mono">/data/*.json</code> bundle extracted from{' '}
-            <code className="font-mono">Data.p4k</code> via{' '}
-            <code className="font-mono">npm run extract:gamedata</code>. Live in-game shop prices
-            &amp; locations refresh from <strong>UEX Corp API v2</strong>, while ship &amp; item
-            thumbnails load from <code className="font-mono">api.star-citizen.wiki</code>.
+            <strong className="text-fd-charcoal dark:text-fd-cream">
+              Live Patch Pipeline &amp; User Data Safety:
+            </strong>{' '}
+            Running <code className="font-mono">npm run extract:gamedata</code> against a new{' '}
+            <code className="font-mono">Data.p4k</code> extracts everything into{' '}
+            <code className="font-mono">/data/*.json</code> — ships, hardpoints, stock loadouts,
+            components, <strong>factions/reputation, missions, and crafting blueprints</strong>.
+            Clients detect the updated <code className="font-mono">manifest.json</code>{' '}
+            automatically on load (or immediately via <strong>Sync All &amp; Push</strong>).
+            Refreshing catalogs is strictly additive and <strong>never overwrites</strong> any
+            user’s fleet, reputation ranks, owned blueprints, or hunting watchlist.
           </span>
         </div>
 
@@ -879,10 +1019,11 @@ export function AdminApiDataPanel({
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
               <div>
                 <div className="font-semibold">
-                  Cached data is behind target patch{' '}
-                  <code className="font-mono">{effectiveTargetVersion}</code>
+                  {hasNewerServerBundle
+                    ? `Newer game data bundle ready for ${effectiveTargetVersion}`
+                    : `Cached data is behind target patch ${effectiveTargetVersion}`}
                 </div>
-                <p className="mt-0.5 opacity-90">Outdated: {driftReasons.join(' · ')}</p>
+                <p className="mt-0.5 opacity-90">Needs refresh: {driftReasons.join(' · ')}</p>
               </div>
             </div>
             <button
@@ -901,8 +1042,8 @@ export function AdminApiDataPanel({
           <div className="mt-4 flex items-center gap-2.5 rounded-[4px] border border-fd-olive/40 bg-fd-olive/10 px-4 py-2.5 text-xs font-medium text-fd-charcoal dark:border-fd-olive-light/40 dark:bg-fd-olive/25 dark:text-fd-cream">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-fd-olive dark:text-fd-olive-pale" />
             <span>
-              Cached ships, compatibility ports, components, and baselines match target patch{' '}
-              <code className="font-mono font-bold">{effectiveTargetVersion}</code>.
+              Cached ships, ports, components, reputation, missions, blueprints, and baselines match
+              target patch <code className="font-mono font-bold">{effectiveTargetVersion}</code>.
             </span>
           </div>
         ) : null}
@@ -1167,6 +1308,158 @@ export function AdminApiDataPanel({
               <RefreshCw className="h-3.5 w-3.5" />
               Flush Stats &amp; Prices Cache
             </button>
+          </div>
+        </div>
+      </div>
+
+      {/* 3b. Progression Data: Reputation, Missions & Crafting Blueprints */}
+      <div className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card shadow-xs dark:border-fd-steel dark:bg-fd-carbon">
+        <div className="flex flex-col gap-3 border-b border-slate-200 p-5 sm:flex-row sm:items-center sm:justify-between dark:border-fd-steel">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[4px] bg-fd-olive/15 text-fd-olive dark:bg-fd-olive/35 dark:text-fd-olive-pale">
+              <BookOpen className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-display text-base font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
+                  Reputation, Missions &amp; Blueprints
+                </h3>
+                {(snapshot.progression.gameVersion || localManifest?.gameVersion) && (
+                  <span className="rounded-[2px] bg-fd-olive/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-fd-olive dark:bg-fd-olive/35 dark:text-fd-cream">
+                    {snapshot.progression.gameVersion || localManifest?.gameVersion}
+                  </span>
+                )}
+                {snapshot.progression.extractedAt &&
+                  localManifest?.extractedAt &&
+                  snapshot.progression.extractedAt !== localManifest.extractedAt && (
+                    <span className="rounded-[2px] bg-amber-100 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                      Update Available
+                    </span>
+                  )}
+              </div>
+              <p className="mt-0.5 text-xs text-fd-khaki-dark dark:text-fd-khaki">
+                Server <code className="font-mono">/data/factions.json</code>,{' '}
+                <code className="font-mono">missions.json</code> &amp;{' '}
+                <code className="font-mono">blueprints.json</code> extracted from{' '}
+                <code className="font-mono">Data.p4k</code>.
+                {snapshot.progression.fetchedAt
+                  ? ` Last synced ${formatTimeAgo(snapshot.progression.fetchedAt)}.`
+                  : localManifest?.extractedAt
+                    ? ` Server bundle extracted ${formatTimeAgo(localManifest.extractedAt)}.`
+                    : ''}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={isAnyBusy}
+              onClick={() => void handleRefreshProgressionData()}
+              className="inline-flex items-center gap-1.5 rounded-[4px] bg-fd-olive px-3.5 py-2 font-display text-xs font-bold uppercase tracking-[0.05em] text-fd-cream transition hover:bg-fd-olive-soft disabled:opacity-50 cursor-pointer"
+            >
+              {busyKey === 'progression' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              Refresh Progression Data
+            </button>
+            <button
+              type="button"
+              disabled={
+                isAnyBusy ||
+                (snapshot.progression.blueprintsCount === 0 &&
+                  snapshot.progression.factionsCount === 0)
+              }
+              onClick={handleClearProgressionCache}
+              className="inline-flex items-center gap-1.5 rounded-[4px] border border-slate-200 px-3 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-slate-600 hover:border-rose-300 hover:text-rose-600 disabled:opacity-40 dark:border-fd-steel dark:text-fd-khaki dark:hover:text-rose-400 cursor-pointer"
+              title="Clear local catalog cache only (never touches user ranks or owned blueprints)"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Clear Catalog
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-4 p-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-[4px] border border-slate-200 bg-fd-cream/80 p-3.5 dark:border-fd-steel dark:bg-fd-charcoal/70">
+              <div className="flex items-center justify-between">
+                <span className="font-display text-[11px] font-bold uppercase tracking-[0.05em] text-fd-khaki-dark dark:text-fd-khaki">
+                  Factions &amp; Reputation
+                </span>
+                <Award className="h-4 w-4 text-fd-olive dark:text-fd-olive-pale" />
+              </div>
+              <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-fd-charcoal dark:text-fd-cream">
+                {(
+                  snapshot.progression.factionsCount ||
+                  localManifest?.counts?.factions ||
+                  0
+                ).toLocaleString()}
+              </div>
+              <div className="mt-0.5 font-mono text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
+                {localManifest?.counts?.factions != null
+                  ? `Server bundle: ${localManifest.counts.factions} factions`
+                  : 'factions.json'}
+              </div>
+            </div>
+
+            <div className="rounded-[4px] border border-slate-200 bg-fd-cream/80 p-3.5 dark:border-fd-steel dark:bg-fd-charcoal/70">
+              <div className="flex items-center justify-between">
+                <span className="font-display text-[11px] font-bold uppercase tracking-[0.05em] text-fd-khaki-dark dark:text-fd-khaki">
+                  Missions &amp; Contracts
+                </span>
+                <Briefcase className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+              </div>
+              <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-fd-charcoal dark:text-fd-cream">
+                {(
+                  snapshot.progression.missionsCount ||
+                  localManifest?.counts?.missions ||
+                  0
+                ).toLocaleString()}
+              </div>
+              <div className="mt-0.5 font-mono text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
+                {localManifest?.counts?.missions != null
+                  ? `Server bundle: ${localManifest.counts.missions.toLocaleString()} missions`
+                  : 'missions.json'}
+              </div>
+            </div>
+
+            <div className="rounded-[4px] border border-slate-200 bg-fd-cream/80 p-3.5 dark:border-fd-steel dark:bg-fd-charcoal/70">
+              <div className="flex items-center justify-between">
+                <span className="font-display text-[11px] font-bold uppercase tracking-[0.05em] text-fd-khaki-dark dark:text-fd-khaki">
+                  Crafting Blueprints
+                </span>
+                <BookOpen className="h-4 w-4 text-fd-vermilion" />
+              </div>
+              <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-fd-charcoal dark:text-fd-cream">
+                {(
+                  snapshot.progression.blueprintsCount ||
+                  localManifest?.counts?.blueprints ||
+                  0
+                ).toLocaleString()}
+              </div>
+              <div className="mt-0.5 font-mono text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
+                {(
+                  snapshot.progression.blueprintsWithMissions ||
+                  localManifest?.counts?.blueprintsWithMissions ||
+                  0
+                ).toLocaleString()}{' '}
+                mission-linked drops
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2.5 rounded-[4px] border border-fd-olive/35 bg-fd-olive/8 px-3.5 py-2.5 text-xs text-slate-700 dark:border-fd-olive-light/35 dark:bg-fd-olive/20 dark:text-fd-cream/90">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-fd-olive dark:text-fd-olive-pale" />
+            <span>
+              <strong>Additive &amp; User-Safe:</strong> User progress (reputation ranks, owned
+              blueprints, and hunting watchlists) is stored separately by stable Star Citizen record
+              IDs in each user’s account. Refreshing or deploying a new LIVE patch only adds new
+              blueprints, factions, and missions to the catalog and never overwrites anyone’s
+              progress.
+            </span>
           </div>
         </div>
       </div>

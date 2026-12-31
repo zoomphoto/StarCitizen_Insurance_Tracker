@@ -1,12 +1,27 @@
+export type MissionDetailTab = 'overview' | 'requirements' | 'calculator';
+export type AdminRouteTab = 'users' | 'api-data';
+
 export type AppRoute =
   | { page: 'fleet' }
   | { page: 'shopping' }
-  | { page: 'parts' }
-  | { page: 'reputation' }
-  | { page: 'missions'; factionId?: string }
-  | { page: 'blueprints'; factionId?: string; blueprintSlug?: string; blueprintId?: string }
+  | { page: 'parts'; partSlug?: string }
+  | { page: 'reputation'; factionSlug?: string }
+  | { page: 'missions'; factionId?: string; missionSlug?: string; tab?: MissionDetailTab }
+  | {
+      page: 'blueprints';
+      factionId?: string;
+      blueprintSlug?: string;
+      blueprintId?: string;
+      scan?: boolean;
+    }
   | { page: 'ship'; slug: string }
-  | { page: 'admin' };
+  | { page: 'admin'; tab?: AdminRouteTab };
+
+export interface RouteHistoryState {
+  inApp?: boolean;
+  fromLabel?: string;
+  fromPage?: AppRoute['page'];
+}
 
 const RESERVED_TOP_SEGMENTS = new Set([
   'ship',
@@ -17,6 +32,9 @@ const RESERVED_TOP_SEGMENTS = new Set([
   'blueprints',
   'admin',
 ]);
+
+const VALID_MISSION_TABS = new Set<MissionDetailTab>(['overview', 'requirements', 'calculator']);
+const VALID_ADMIN_TABS = new Set<AdminRouteTab>(['users', 'api-data']);
 
 /**
  * Computes the base pathname prefix cleanly for both local dev ('/')
@@ -36,9 +54,21 @@ function getBasePrefix(): string {
 export function buildAppUrl(route: AppRoute): string {
   const prefix = getBasePrefix();
   if (route.page === 'shopping') return `${prefix}/shopping-list`;
-  if (route.page === 'parts') return `${prefix}/parts`;
-  if (route.page === 'reputation') return `${prefix}/reputation`;
+  if (route.page === 'parts') {
+    const seg = route.partSlug ? `/${encodeURIComponent(route.partSlug)}` : '';
+    return `${prefix}/parts${seg}`;
+  }
+  if (route.page === 'reputation') {
+    const seg = route.factionSlug ? `/${encodeURIComponent(route.factionSlug)}` : '';
+    return `${prefix}/reputation${seg}`;
+  }
   if (route.page === 'missions') {
+    if (route.missionSlug) {
+      const params = new URLSearchParams();
+      if (route.tab && route.tab !== 'overview') params.set('tab', route.tab);
+      const qs = params.toString() ? `?${params.toString()}` : '';
+      return `${prefix}/missions/${encodeURIComponent(route.missionSlug)}${qs}`;
+    }
     const qs = route.factionId ? `?faction=${encodeURIComponent(route.factionId)}` : '';
     return `${prefix}/missions${qs}`;
   }
@@ -46,13 +76,17 @@ export function buildAppUrl(route: AppRoute): string {
     const params = new URLSearchParams();
     if (route.factionId) params.set('faction', route.factionId);
     if (!route.blueprintSlug && route.blueprintId) params.set('bp', route.blueprintId);
+    if (route.scan) params.set('scan', '1');
     const qs = params.toString() ? `?${params.toString()}` : '';
     const slugSegment = route.blueprintSlug
       ? `/${encodeURIComponent(route.blueprintSlug)}`
       : '';
     return `${prefix}/blueprints${slugSegment}${qs}`;
   }
-  if (route.page === 'admin') return `${prefix}/admin`;
+  if (route.page === 'admin') {
+    const qs = route.tab && route.tab !== 'users' ? `?tab=${encodeURIComponent(route.tab)}` : '';
+    return `${prefix}/admin${qs}`;
+  }
   if (route.page === 'ship') return `${prefix}/ship/${encodeURIComponent(route.slug)}`;
   return prefix ? `${prefix}/` : '/';
 }
@@ -75,8 +109,18 @@ export function parseCurrentRoute(): AppRoute {
     return { page: 'parts' };
   }
 
+  const partMatch = path.match(/^\/parts\/([^/]+)$/);
+  if (partMatch) {
+    return { page: 'parts', partSlug: decodeURIComponent(partMatch[1]) };
+  }
+
   if (path === '/reputation') {
     return { page: 'reputation' };
+  }
+
+  const repMatch = path.match(/^\/reputation\/([^/]+)$/);
+  if (repMatch) {
+    return { page: 'reputation', factionSlug: decodeURIComponent(repMatch[1]) };
   }
 
   if (path === '/missions') {
@@ -84,28 +128,45 @@ export function parseCurrentRoute(): AppRoute {
     return { page: 'missions', ...(factionId ? { factionId } : {}) };
   }
 
+  const missionMatch = path.match(/^\/missions\/([^/]+)$/);
+  if (missionMatch) {
+    const rawTab = params.get('tab') as MissionDetailTab | null;
+    const tab = rawTab && VALID_MISSION_TABS.has(rawTab) ? rawTab : undefined;
+    return {
+      page: 'missions',
+      missionSlug: decodeURIComponent(missionMatch[1]),
+      ...(tab ? { tab } : {}),
+    };
+  }
+
   if (path === '/blueprints') {
     const factionId = params.get('faction') || undefined;
     const blueprintId = params.get('bp') || undefined;
+    const scan = params.get('scan') === '1' || undefined;
     return {
       page: 'blueprints',
       ...(factionId ? { factionId } : {}),
       ...(blueprintId ? { blueprintId } : {}),
+      ...(scan ? { scan } : {}),
     };
   }
 
   const bpMatch = path.match(/^\/blueprints\/([^/]+)$/);
   if (bpMatch) {
     const factionId = params.get('faction') || undefined;
+    const scan = params.get('scan') === '1' || undefined;
     return {
       page: 'blueprints',
       blueprintSlug: decodeURIComponent(bpMatch[1]),
       ...(factionId ? { factionId } : {}),
+      ...(scan ? { scan } : {}),
     };
   }
 
   if (path === '/admin') {
-    return { page: 'admin' };
+    const rawTab = params.get('tab') as AdminRouteTab | null;
+    const tab = rawTab && VALID_ADMIN_TABS.has(rawTab) ? rawTab : undefined;
+    return { page: 'admin', ...(tab ? { tab } : {}) };
   }
 
   const shipMatch = path.match(/^\/ship\/([^/]+)$/);
@@ -116,14 +177,35 @@ export function parseCurrentRoute(): AppRoute {
   return { page: 'fleet' };
 }
 
-export function pushAppRoute(route: AppRoute, replace = false): void {
+export function getCurrentHistoryState(): RouteHistoryState | null {
+  if (typeof window === 'undefined') return null;
+  const st = window.history.state;
+  if (st && typeof st === 'object') {
+    return st as RouteHistoryState;
+  }
+  return null;
+}
+
+export function pushAppRoute(
+  route: AppRoute,
+  replace = false,
+  historyState?: RouteHistoryState,
+): void {
   if (typeof window === 'undefined') return;
   const targetUrl = buildAppUrl(route);
   const currentUrl = `${window.location.pathname}${window.location.search}`;
-  if (currentUrl === targetUrl) return;
+  const stateToWrite = replace
+    ? historyState ?? (window.history.state || {})
+    : { inApp: true, ...(historyState || {}) };
+  if (currentUrl === targetUrl) {
+    if (historyState) {
+      window.history.replaceState(stateToWrite, '', targetUrl);
+    }
+    return;
+  }
   if (replace) {
-    window.history.replaceState({}, '', targetUrl);
+    window.history.replaceState(stateToWrite, '', targetUrl);
   } else {
-    window.history.pushState({}, '', targetUrl);
+    window.history.pushState(stateToWrite, '', targetUrl);
   }
 }
