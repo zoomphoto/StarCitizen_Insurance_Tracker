@@ -30,6 +30,7 @@ export const PROGRESSION_DCB_FILTERS = [
   ['**/entities/scitem/weapons/**', 'Exporting FPS weapons & ammo from Game2.dcb...'],
   ['**/entities/scitem/characters/**', 'Exporting FPS armor & wearables from Game2.dcb...'],
   ['**/entities/scitem/carryables/**', 'Exporting carryables & crafting minerals from Game2.dcb...'],
+  ['**/entities/haulingentityclass/**', 'Exporting hauling entity classes from Game2.dcb...'],
 ];
 
 function walkJsonFiles(dir, out = []) {
@@ -1228,6 +1229,210 @@ function resolveMissionItemNames(props, loadRecord, locMap, localize) {
   return names;
 }
 
+function humanizeHaulingEntityClass(refPath) {
+  const stem = path
+    .basename(normalizeRecordPath(refPath) || '', '.json')
+    .replace(/^haulingentityclass_/i, '');
+  if (!stem) return '';
+
+  const parts = stem.split('_').filter(Boolean);
+  const baseLabels = {
+    cooler: 'Cooler',
+    jumpdrive: 'Jump Drive',
+    mininglaser: 'Mining Laser',
+    orepod: 'Ship Ore Pod',
+    powerplant: 'Power Plant',
+    quantumdrive: 'Quantum Drive',
+    salvagehead: 'Salvage Head',
+    salvagerepairmagazines: 'Salvage Repair Magazines',
+    shieldgenerator: 'Shield Generator',
+    shipbombs: 'Ship Bombs',
+    shipgun: 'Ship Gun',
+    shipmissiletorpedo: 'Ship Missile / Torpedo',
+    tractorbeam: 'Tractor Beam',
+  };
+  const classLabels = {
+    civilian: 'Civilian',
+    competition: 'Competition',
+    industrial: 'Industrial',
+    military: 'Military',
+  };
+
+  let base = '';
+  const sizes = [];
+  let itemClass = '';
+  for (const part of parts) {
+    const lower = part.toLowerCase();
+    if (!base && baseLabels[lower]) {
+      base = baseLabels[lower];
+    } else if (/^s\d+$/i.test(lower)) {
+      sizes.push(`S${Number(lower.slice(1))}`);
+    } else if (classLabels[lower]) {
+      itemClass = classLabels[lower];
+    } else if (lower === 'ship' && base === 'Ship Ore Pod') {
+      // already captured
+    } else if (!base) {
+      base = part.charAt(0).toUpperCase() + part.slice(1);
+    }
+  }
+
+  const sizeLabel = sizes.length > 1 ? `${sizes[0]}–${sizes[sizes.length - 1]}` : sizes[0] || '';
+  return [sizeLabel, itemClass, base].filter(Boolean).join(' ') || humanizeIdentifier(stem);
+}
+
+function resolveHaulingEntityName(refPath, loadRecord, locMap, localize) {
+  const ent = loadRecord(refPath);
+  const attach = (ent?._RecordValue_?.Components || []).find(
+    (c) => c._Type_ === 'SAttachableComponentParams',
+  )?.AttachDef;
+  const locName = localize(locMap, attach?.Localization?.Name);
+  if (!isPlaceholderText(locName)) return cleanDisplayText(locName);
+  const stem = path.basename(normalizeRecordPath(refPath) || '', '.json');
+  return stem
+    .replace(/^(?:harvestable|carryable)_(?:mineral|ore)?_?(?:1h|2h)?_?/i, '')
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase())
+    .trim();
+}
+
+function parseHaulingOrderEntry(h, resourceTypes, loadRecord, locMap, localize) {
+  if (!h || typeof h !== 'object') return null;
+  if (h._Type_ === 'HaulingOrderContent_Resource') {
+    const mn = Math.round(Number(h.minSCU || 0) * 100) / 100;
+    const rawMx = Math.round(Number(h.maxSCU || 0) * 100) / 100;
+    const mx = rawMx > mn ? rawMx : mn;
+    const bx = Number(h.maxContainerSize || 0);
+    const rId = String(h.resource?._RecordId_ || '').toLowerCase();
+    const name =
+      resourceTypes.byId.get(rId) ||
+      humanizeIdentifier(h.resource?._RecordName_ || '');
+    if (!name && mn <= 0) return null;
+    return {
+      name: name || 'Cargo',
+      unit: 'SCU',
+      minAmount: mn,
+      ...(mx > mn ? { maxAmount: mx } : {}),
+      ...(bx > 0 ? { maxBoxScu: Math.round(bx) } : {}),
+    };
+  }
+  if (h._Type_ === 'HaulingOrderContent_EntityClass') {
+    const mn = Math.round(Number(h.minAmount || 0));
+    const rawMx = Math.round(Number(h.maxAmount || 0));
+    const mx = rawMx > mn ? rawMx : mn;
+    const name = resolveHaulingEntityName(h.entityClass, loadRecord, locMap, localize);
+    if (!name || mn <= 0) return null;
+    return {
+      name,
+      unit: 'qty',
+      minAmount: mn,
+      ...(mx > mn ? { maxAmount: mx } : {}),
+    };
+  }
+  if (h._Type_ === 'HaulingOrderContent_EntityClasses') {
+    const mn = Math.round(Number(h.minAmount || 0));
+    const rawMx = Math.round(Number(h.maxAmount || 0));
+    const mx = rawMx > mn ? rawMx : mn;
+    const name = humanizeHaulingEntityClass(h.haulingEntityClasses);
+    if (!name || mn <= 0) return null;
+    return {
+      name,
+      unit: 'qty',
+      minAmount: mn,
+      ...(mx > mn ? { maxAmount: mx } : {}),
+    };
+  }
+  return null;
+}
+
+function mergeHaulingItems(rawItems) {
+  const byKey = new Map();
+  const ordered = [];
+  for (const it of rawItems) {
+    if (!it) continue;
+    const key = `${it.name.toLowerCase()}::${it.unit}`;
+    const prev = byKey.get(key);
+    if (!prev) {
+      const copy = { ...it };
+      byKey.set(key, copy);
+      ordered.push(copy);
+    } else {
+      const prevMax = prev.maxAmount ?? prev.minAmount;
+      const curMax = it.maxAmount ?? it.minAmount;
+      prev.minAmount = Math.round((prev.minAmount + it.minAmount) * 100) / 100;
+      const nextMax = Math.round((prevMax + curMax) * 100) / 100;
+      if (nextMax > prev.minAmount) prev.maxAmount = nextMax;
+      else delete prev.maxAmount;
+      if (it.maxBoxScu && (!prev.maxBoxScu || it.maxBoxScu > prev.maxBoxScu)) {
+        prev.maxBoxScu = it.maxBoxScu;
+      }
+    }
+  }
+  return ordered;
+}
+
+function extractHaulingInfo(allProps, tokenMap, resourceTypes, loadRecord, locMap, localize) {
+  // Keep contract overrides over generator defaults when missionVariableName matches
+  const propByVar = new Map();
+  const unnamedProps = [];
+  for (const p of allProps) {
+    if (p?.value?._Type_ !== 'MissionPropertyValue_HaulingOrders') continue;
+    const vName = String(p.missionVariableName || '').trim().toLowerCase();
+    if (vName) propByVar.set(vName, p);
+    else unnamedProps.push(p);
+  }
+  const haulingProps = [...propByVar.values(), ...unnamedProps];
+  if (haulingProps.length === 0) return undefined;
+
+  const rawItems = [];
+  const alternatives = [];
+
+  for (const hp of haulingProps) {
+    for (const h of hp.value?.haulingOrderContent || []) {
+      if (h?._Type_ === 'HaulingOrderContent_Or') {
+        for (const opt of h.options || []) {
+          const parsedOpt = mergeHaulingItems(
+            (opt.orders || []).map((o) =>
+              parseHaulingOrderEntry(o, resourceTypes, loadRecord, locMap, localize),
+            ),
+          );
+          if (parsedOpt.length > 0) alternatives.push(parsedOpt);
+        }
+      } else {
+        const parsed = parseHaulingOrderEntry(h, resourceTypes, loadRecord, locMap, localize);
+        if (parsed) rawItems.push(parsed);
+      }
+    }
+  }
+
+  const items = mergeHaulingItems(rawItems);
+  const scuItems = items.filter((i) => i.unit === 'SCU');
+  let minScu = 0;
+  let maxScu = 0;
+  let maxBoxScu = 0;
+  for (const si of scuItems) {
+    minScu += si.minAmount;
+    maxScu += si.maxAmount ?? si.minAmount;
+    if (si.maxBoxScu && si.maxBoxScu > maxBoxScu) maxBoxScu = si.maxBoxScu;
+  }
+
+  const commodities = items.map((i) => i.name);
+  const cargoGrade = tokenMap.get('cargogradetoken');
+
+  if (items.length === 0 && alternatives.length === 0 && !cargoGrade) {
+    return undefined;
+  }
+
+  return {
+    ...(minScu > 0 ? { minScu: Math.round(minScu) } : {}),
+    ...(maxScu > 0 ? { maxScu: Math.round(maxScu) } : {}),
+    ...(maxBoxScu > 0 ? { maxBoxScu: Math.round(maxBoxScu) } : {}),
+    ...(commodities.length > 0 ? { commodities } : {}),
+    ...(items.length > 0 ? { items } : {}),
+    ...(alternatives.length > 0 ? { alternatives } : {}),
+    ...(cargoGrade ? { cargoGrade } : {}),
+  };
+}
+
 function evaluateContractDifficulty(diffObj, timeToComplete, difficultyProfiles) {
   if (!diffObj || typeof diffObj !== 'object') return {};
   const mechanicalSkill = parseDifficultyEnumLevel(diffObj.mechanicalSkill);
@@ -1749,35 +1954,15 @@ function extractMissionsAndDrops(dcbDir, loadRecord, locMap, localize, factionCt
             `${c.debugName || ''} ${g.debugName || ''} ${title}`,
           );
 
-          // Hauling orders
-          let hauling;
-          const haulProp = allProps.find((p) => p.value?._Type_ === 'MissionPropertyValue_HaulingOrders');
-          if (haulProp?.value?.haulingOrderContent?.length) {
-            let minScu = 0;
-            let maxScu = 0;
-            let maxBoxScu = 0;
-            const commodities = new Set();
-            for (const h of haulProp.value.haulingOrderContent) {
-              const mn = Number(h.minSCU || 0);
-              const mx = Number(h.maxSCU || mn);
-              const bx = Number(h.maxContainerSize || 0);
-              minScu += mn;
-              maxScu += Math.max(mn, mx);
-              if (bx > maxBoxScu) maxBoxScu = bx;
-              const rId = String(h.resource?._RecordId_ || '').toLowerCase();
-              const rName = resourceTypes.byId.get(rId) || humanizeIdentifier(h.resource?._RecordName_ || '');
-              if (rName) commodities.add(rName);
-            }
-            if (minScu > 0 || maxScu > 0 || maxBoxScu > 0 || commodities.size > 0) {
-              hauling = {
-                ...(minScu > 0 ? { minScu: Math.round(minScu) } : {}),
-                ...(maxScu > 0 ? { maxScu: Math.round(maxScu) } : {}),
-                ...(maxBoxScu > 0 ? { maxBoxScu: Math.round(maxBoxScu) } : {}),
-                ...(commodities.size > 0 ? { commodities: Array.from(commodities) } : {}),
-                ...(tokenMap.get('cargogradetoken') ? { cargoGrade: tokenMap.get('cargogradetoken') } : {}),
-              };
-            }
-          }
+          // Hauling orders (with per-material / per-item breakdown)
+          const hauling = extractHaulingInfo(
+            allProps,
+            tokenMap,
+            resourceTypes,
+            loadRecord,
+            locMap,
+            localize,
+          );
 
           const estMinutes = Number(c.contractResults?.timeToComplete || 0);
           const buyIn = Number(c.contractResults?.contractBuyInAmount || 0);

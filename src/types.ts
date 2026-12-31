@@ -495,11 +495,23 @@ export interface MissionRepReward {
   amount: number;
 }
 
+export interface MissionHaulingItem {
+  name: string;
+  unit: 'SCU' | 'qty';
+  minAmount: number;
+  maxAmount?: number;
+  maxBoxScu?: number;
+}
+
 export interface MissionHaulingInfo {
   minScu?: number;
   maxScu?: number;
   maxBoxScu?: number;
   commodities?: string[];
+  /** Individual material / item totals required by this contract */
+  items?: MissionHaulingItem[];
+  /** Alternative deliverable sets ("deliver any one of these") */
+  alternatives?: MissionHaulingItem[][];
   cargoGrade?: string;
   cargoRoute?: string;
 }

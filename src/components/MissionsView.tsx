@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Clock,
   Coins,
   ExternalLink,
   Lock,
@@ -591,7 +590,7 @@ export function MissionsView({
                         e.preventDefault();
                         onOpenMissionDetail(mission);
                       }}
-                      className="mt-1 inline-block text-left font-display text-base font-bold text-fd-charcoal transition hover:text-fd-vermilion dark:text-fd-cream dark:hover:text-sky-300 cursor-pointer"
+                      className="mt-1 inline-block text-left font-display text-base font-bold text-fd-charcoal transition hover:text-fd-vermilion dark:text-fd-cream dark:hover:text-fd-vermilion-hover cursor-pointer"
                     >
                       {mission.title}
                     </a>
@@ -606,7 +605,7 @@ export function MissionsView({
                           <div
                             title={
                               payout.isEstimated
-                                ? 'Estimated payout from difficulty & estimated duration'
+                                ? 'Estimated dynamic payout'
                                 : 'Fixed contract reward'
                             }
                             className="inline-flex items-center gap-1.5 rounded-[3px] border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 font-mono text-xs font-bold text-amber-800 dark:text-amber-300"
@@ -620,8 +619,8 @@ export function MissionsView({
                       if (mission.isCalculatedReward) {
                         return (
                           <div className="inline-flex items-center gap-1.5 rounded-[3px] border border-slate-200 bg-fd-cream-subtle/70 px-2.5 py-1 font-mono text-xs text-slate-600 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki">
-                            <Clock className="h-3.5 w-3.5" />
-                            Dynamic aUEC{mission.estimatedMinutes ? ` · ~${mission.estimatedMinutes}m` : ''}
+                            <Coins className="h-3.5 w-3.5" />
+                            Dynamic aUEC
                           </div>
                         );
                       }
@@ -653,22 +652,59 @@ export function MissionsView({
                     </span>
                   ))}
 
-                  {mission.hauling && (
-                    <span className="inline-flex items-center gap-1 rounded-[2px] border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[11px] text-sky-800 dark:text-sky-300">
-                      <Box className="h-3 w-3" />
-                      {mission.hauling.minScu != null
-                        ? mission.hauling.maxScu && mission.hauling.maxScu !== mission.hauling.minScu
-                          ? `${mission.hauling.minScu}–${mission.hauling.maxScu} SCU`
-                          : `${mission.hauling.minScu} SCU`
-                        : mission.hauling.cargoGrade || 'Hauling'}
-                      {mission.hauling.maxBoxScu ? ` (max ${mission.hauling.maxBoxScu} SCU box)` : ''}
-                    </span>
-                  )}
+                  {mission.hauling &&
+                    (mission.hauling.items && mission.hauling.items.length > 0 ? (
+                      <>
+                        {mission.hauling.items.slice(0, 3).map((item, idx) => {
+                          const hasRange = item.maxAmount != null && item.maxAmount > item.minAmount;
+                          const qtyLabel =
+                            item.unit === 'SCU'
+                              ? hasRange
+                                ? `${item.minAmount}–${item.maxAmount} SCU`
+                                : `${item.minAmount} SCU`
+                              : hasRange
+                                ? `${item.minAmount}–${item.maxAmount}×`
+                                : `${item.minAmount}×`;
+                          return (
+                            <span
+                              key={`${item.name}-${idx}`}
+                              className="inline-flex items-center gap-1 rounded-[2px] border border-fd-olive/35 bg-fd-olive/10 px-2 py-0.5 font-mono text-[11px] text-fd-olive dark:border-fd-olive-pale/35 dark:bg-fd-olive/25 dark:text-fd-cream"
+                            >
+                              <Box className="h-3 w-3 shrink-0" />
+                              <strong className="font-bold">{qtyLabel}</strong> {item.name}
+                            </span>
+                          );
+                        })}
+                        {mission.hauling.items.length > 3 && (
+                          <span className="rounded-[2px] border border-slate-200 bg-fd-cream-subtle/70 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki">
+                            +{mission.hauling.items.length - 3} more
+                          </span>
+                        )}
+                      </>
+                    ) : mission.hauling.alternatives && mission.hauling.alternatives.length > 0 ? (
+                      <span className="inline-flex items-center gap-1 rounded-[2px] border border-fd-olive/35 bg-fd-olive/10 px-2 py-0.5 font-mono text-[11px] text-fd-olive dark:border-fd-olive-pale/35 dark:bg-fd-olive/25 dark:text-fd-cream">
+                        <Box className="h-3 w-3" />
+                        {mission.hauling.alternatives.length} deliverable options
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded-[2px] border border-fd-olive/35 bg-fd-olive/10 px-2 py-0.5 font-mono text-[11px] text-fd-olive dark:border-fd-olive-pale/35 dark:bg-fd-olive/25 dark:text-fd-cream">
+                        <Box className="h-3 w-3" />
+                        {mission.hauling.minScu != null
+                          ? mission.hauling.maxScu &&
+                            mission.hauling.maxScu !== mission.hauling.minScu
+                            ? `${mission.hauling.minScu}–${mission.hauling.maxScu} SCU`
+                            : `${mission.hauling.minScu} SCU`
+                          : mission.hauling.cargoGrade || 'Hauling'}
+                        {mission.hauling.maxBoxScu
+                          ? ` (max ${mission.hauling.maxBoxScu} SCU box)`
+                          : ''}
+                      </span>
+                    ))}
 
                   {(mission.acceptAt?.kind === 'career_board' ||
                     mission.acceptAt?.kind === 'notice_board') && (
-                    <span className="inline-flex items-center gap-1 rounded-[2px] border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-700 dark:text-sky-300">
-                      <Terminal className="h-3 w-3" />
+                    <span className="inline-flex items-center gap-1 rounded-[2px] border border-slate-300 bg-fd-cream-subtle/80 px-2 py-0.5 font-mono text-[11px] font-semibold text-fd-charcoal dark:border-fd-steel dark:bg-fd-steel/70 dark:text-fd-cream">
+                      <Terminal className="h-3 w-3 text-fd-olive dark:text-fd-olive-pale" />
                       {mission.acceptAt.primary}
                       {mission.acceptAt.reach ? ` · ${mission.acceptAt.reach}` : ''}
                     </span>
@@ -729,7 +765,7 @@ export function MissionsView({
                       e.preventDefault();
                       onOpenMissionDetail(mission);
                     }}
-                    className="inline-flex items-center gap-1.5 font-display text-[11px] font-bold uppercase tracking-[0.06em] text-fd-vermilion hover:underline dark:text-sky-400 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 font-display text-[11px] font-bold uppercase tracking-[0.06em] text-fd-vermilion hover:underline dark:text-fd-vermilion-hover cursor-pointer"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
                     Full Details &amp; Rep Calculator

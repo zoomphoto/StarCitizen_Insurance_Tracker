@@ -2,7 +2,6 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Award,
-  BookOpen,
   Box,
   Briefcase,
   Calculator,
@@ -10,11 +9,10 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Clock,
   Coins,
   Compass,
   FileText,
-  Gauge,
+  Layers,
   Link2,
   Lock,
   MapPin,
@@ -24,11 +22,9 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
-  Star,
   Terminal,
   Users,
   Wrench,
-  Zap,
 } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
@@ -36,7 +32,6 @@ import {
   evaluateMissionEligibility,
   formatDropOddsLabel,
   formatMinutesShort,
-  getFactionInitials,
   getMissionPayoutInfo,
   getUserRankForScope,
 } from '../services/progression';
@@ -48,6 +43,7 @@ import type {
   FactionDefinition,
   MissionBlueprintDrop,
   MissionDefinition,
+  MissionHaulingItem,
   OwnedBlueprintEntry,
   ReputationScopeDefinition,
 } from '../types';
@@ -70,14 +66,22 @@ export interface MissionDetailViewProps {
   onOpenFactionReputation: (factionSlug: string) => void;
 }
 
+function formatHaulingItemAmount(item: MissionHaulingItem): string {
+  const hasRange = item.maxAmount != null && item.maxAmount > item.minAmount;
+  if (item.unit === 'SCU') {
+    return hasRange ? `${item.minAmount}–${item.maxAmount} SCU` : `${item.minAmount} SCU`;
+  }
+  return hasRange ? `${item.minAmount}–${item.maxAmount}×` : `${item.minAmount}×`;
+}
+
 /**
  * Renders mission briefing text, turning bracketed dynamic tokens like [Item1], [Location],
- * [Destination] into crisp highlighted badges and styling > Section Headers < cleanly.
+ * [Destination] into FleetDock monospace badges and styling > Section Headers < cleanly.
  */
 function FormattedBriefing({ text }: { text: string }) {
   const lines = text.split('\n');
   return (
-    <div className="space-y-2 text-[13px] leading-relaxed text-slate-700 dark:text-fd-cream/90">
+    <div className="space-y-2.5 text-[13.5px] leading-relaxed text-slate-700 dark:text-fd-cream/90">
       {lines.map((line, lineIdx) => {
         const trimmed = line.trim();
         if (!trimmed) return <div key={lineIdx} className="h-1" />;
@@ -86,7 +90,7 @@ function FormattedBriefing({ text }: { text: string }) {
           return (
             <div
               key={lineIdx}
-              className="pt-2 font-display text-xs font-bold uppercase tracking-[0.08em] text-fd-vermilion dark:text-amber-400"
+              className="pt-2 font-display text-xs font-bold uppercase tracking-[0.09em] text-fd-vermilion dark:text-amber-400"
             >
               {trimmed}
             </div>
@@ -101,7 +105,7 @@ function FormattedBriefing({ text }: { text: string }) {
                 return (
                   <span
                     key={pIdx}
-                    className="mx-0.5 inline-block rounded-[3px] border border-sky-500/40 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[11px] font-bold uppercase text-sky-700 dark:border-sky-400/40 dark:bg-sky-400/15 dark:text-sky-300"
+                    className="mx-0.5 inline-block rounded-[2px] border border-fd-olive/45 bg-fd-olive/12 px-1.5 py-0.5 font-mono text-[11px] font-bold uppercase text-fd-olive dark:border-fd-olive-pale/45 dark:bg-fd-olive/30 dark:text-fd-cream"
                   >
                     {part}
                   </span>
@@ -276,7 +280,7 @@ export function MissionDetailView({
     if (nextRank) onSetRank(faction.id, scope.id, nextRank.id);
   };
 
-  const spawnLabel = mission.systems.length > 0 ? mission.systems.join(' / ') : 'Multi';
+  const spawnLabel = mission.systems.length > 0 ? mission.systems.join(' / ') : 'Multi-System';
   const acceptAt = mission.acceptAt;
   const rules = mission.rules;
   const isBoard = acceptAt?.kind === 'career_board' || acceptAt?.kind === 'notice_board';
@@ -284,11 +288,19 @@ export function MissionDetailView({
 
   const acceptGuidance = isBoard
     ? acceptAt?.kind === 'notice_board'
-      ? 'Taken at the Personal Contracts notice board terminal, not in the mobiGlas.'
-      : 'Taken at the guild career terminal, not in the mobiGlas.'
+      ? 'Accepted at the Personal Contracts notice board terminal (not in mobiGlas).'
+      : 'Accepted at the guild career terminal (not in mobiGlas).'
     : isBoth
       ? 'Available at the station contracts terminal or in your mobiGlas Contracts Manager.'
       : 'Accepted directly from your mobiGlas Contracts Manager (F1 → Contracts).';
+
+  const channelLabel = isBoard
+    ? acceptAt?.boardType
+      ? `${acceptAt.boardType} Board`
+      : 'Station Board'
+    : isBoth
+      ? 'Board / mobiGlas'
+      : 'mobiGlas';
 
   const perPlayerUec = payout.amount
     ? Math.round(payout.amount / Math.max(1, effectiveCrewSize))
@@ -301,15 +313,28 @@ export function MissionDetailView({
     ? factionSlugs.slugById.get(mission.guildFactionId)
     : undefined;
 
+  const haulingItems = mission.hauling?.items ?? [];
+  const haulingAlternatives = mission.hauling?.alternatives ?? [];
+  const hasHaulingDetails = Boolean(
+    mission.hauling &&
+      (haulingItems.length > 0 ||
+        haulingAlternatives.length > 0 ||
+        mission.hauling.minScu != null ||
+        mission.hauling.maxBoxScu != null ||
+        mission.hauling.cargoGrade ||
+        mission.hauling.cargoRoute ||
+        (mission.hauling.commodities && mission.hauling.commodities.length > 0)),
+  );
+
   return (
-    <div className="mx-auto max-w-4xl space-y-4">
-      {/* Top Navigation / Back Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="mx-auto max-w-6xl space-y-5">
+      {/* Top Utility Navigation */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-1.5 rounded-[4px] border border-slate-300 bg-fd-cream-card px-3 py-1.5 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-charcoal transition hover:border-fd-vermilion hover:text-fd-vermilion dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream dark:hover:border-fd-vermilion cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-[4px] border border-slate-300 bg-fd-cream-card px-3.5 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-charcoal transition hover:border-fd-vermilion hover:text-fd-vermilion dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream dark:hover:border-fd-vermilion cursor-pointer"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             {backLabel}
@@ -323,7 +348,7 @@ export function MissionDetailView({
                 e.preventDefault();
                 onOpenAllMissions();
               }}
-              className="inline-flex items-center gap-1.5 rounded-[4px] border border-slate-200 bg-fd-cream-subtle/60 px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.05em] text-slate-600 transition hover:border-fd-olive hover:text-fd-charcoal dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-[4px] border border-slate-200 bg-fd-cream-subtle/60 px-3 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-slate-600 transition hover:border-fd-olive hover:text-fd-charcoal dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream cursor-pointer"
             >
               <Briefcase className="h-3.5 w-3.5" />
               All Missions
@@ -334,7 +359,7 @@ export function MissionDetailView({
         <button
           type="button"
           onClick={handleCopyLink}
-          className="inline-flex items-center gap-1.5 rounded-[4px] border border-slate-200 bg-fd-cream-card px-3 py-1.5 font-display text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-600 transition hover:border-fd-vermilion hover:text-fd-vermilion dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki dark:hover:text-fd-cream cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-[4px] border border-slate-200 bg-fd-cream-card px-3 py-2 font-display text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-600 transition hover:border-fd-olive hover:text-fd-charcoal dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki dark:hover:border-fd-khaki/60 dark:hover:text-fd-cream cursor-pointer"
         >
           {copiedLink ? (
             <>
@@ -350,741 +375,910 @@ export function MissionDetailView({
         </button>
       </div>
 
-      {/* Main Mission Dossier Card */}
-      <div className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card shadow-xs dark:border-fd-steel dark:bg-fd-carbon">
-        {/* Header */}
-        <div className="border-b border-slate-200 bg-fd-cream-subtle/60 px-5 pt-5 pb-4 dark:border-fd-steel dark:bg-fd-charcoal/85">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex min-w-0 items-start gap-3.5">
-              {/* Faction Initials Tile */}
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[5px] border border-slate-300 bg-fd-cream-card font-display text-base font-bold uppercase tracking-[0.06em] text-fd-charcoal shadow-2xs dark:border-fd-steel dark:bg-fd-steel/70 dark:text-fd-cream">
-                {getFactionInitials(mission.factionName || mission.missionGiver)}
-              </div>
+      {/* FleetDock Contract Dossier Hero */}
+      <section className="relative overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card shadow-xs dark:border-fd-steel dark:bg-fd-carbon">
+        {/* Signature FleetDock dual-tone top accent stripe */}
+        <div className="flex h-[3px] w-full bg-slate-200/70 dark:bg-fd-steel/60">
+          <div className="w-36 bg-fd-vermilion" />
+          <div className="w-24 bg-fd-olive" />
+        </div>
 
-              <div className="min-w-0">
-                <h1 className="font-display text-xl font-bold leading-tight text-fd-charcoal sm:text-2xl dark:text-fd-cream">
-                  {mission.title}
-                </h1>
-                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-fd-khaki">
-                  {mission.factionName &&
-                    (primaryFactionSlug ? (
-                      <a
-                        href={buildAppUrl({ page: 'reputation', factionSlug: primaryFactionSlug })}
-                        onClick={(e) => {
-                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
-                            return;
-                          e.preventDefault();
-                          onOpenFactionReputation(primaryFactionSlug);
-                        }}
-                        className="font-medium text-fd-vermilion hover:underline dark:text-sky-400"
-                      >
-                        {mission.factionName}
-                      </a>
-                    ) : (
-                      <span className="font-medium text-slate-700 dark:text-fd-cream/90">
-                        {mission.factionName}
-                      </span>
-                    ))}
-                  {mission.guildFactionName && (
-                    <>
-                      <span>·</span>
-                      <span>
-                        reputation:{' '}
-                        {guildFactionSlug ? (
-                          <a
-                            href={buildAppUrl({
-                              page: 'reputation',
-                              factionSlug: guildFactionSlug,
-                            })}
-                            onClick={(e) => {
-                              if (
-                                e.metaKey ||
-                                e.ctrlKey ||
-                                e.shiftKey ||
-                                e.altKey ||
-                                e.button !== 0
-                              )
-                                return;
-                              e.preventDefault();
-                              onOpenFactionReputation(guildFactionSlug);
-                            }}
-                            className="text-fd-vermilion hover:underline dark:text-sky-400"
-                          >
-                            {mission.guildFactionName}
-                          </a>
-                        ) : (
-                          <span className="text-slate-700 dark:text-fd-cream/90">
-                            {mission.guildFactionName}
-                          </span>
-                        )}
-                      </span>
-                    </>
-                  )}
-                  {!mission.factionName && mission.missionGiver && (
-                    <span className="font-medium text-slate-700 dark:text-fd-cream/90">
-                      {mission.missionGiver}
-                    </span>
-                  )}
-                </div>
-              </div>
+        <div className="p-5 sm:p-6">
+          {/* Top Eyebrow + Status Stamps */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 font-display text-[11px] font-bold uppercase tracking-[0.11em]">
+              <span className="text-fd-vermilion">Contract Dossier</span>
+              <span className="text-slate-300 dark:text-fd-steel">/</span>
+              <span className="text-slate-600 dark:text-fd-khaki">{mission.missionType}</span>
+              <span className="text-slate-300 dark:text-fd-steel">/</span>
+              <span className="font-mono text-[11px] tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
+                {spawnLabel}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {mission.lawful ? (
+                <span className="inline-flex items-center gap-1 rounded-[2px] border border-fd-olive/45 bg-fd-olive/12 px-2 py-0.5 font-display text-[10px] font-bold uppercase tracking-[0.07em] text-fd-olive dark:border-fd-olive-pale/40 dark:bg-fd-olive/30 dark:text-fd-cream">
+                  <ShieldCheck className="h-3 w-3" />
+                  Lawful
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-[2px] border border-fd-vermilion/50 bg-fd-vermilion/15 px-2 py-0.5 font-display text-[10px] font-bold uppercase tracking-[0.07em] text-fd-vermilion dark:text-red-300">
+                  <ShieldAlert className="h-3 w-3" />
+                  Unlawful
+                </span>
+              )}
+
+              {eligibility.eligible ? (
+                <span className="inline-flex items-center gap-1 rounded-[2px] border border-emerald-600/40 bg-emerald-600/12 px-2.5 py-0.5 font-display text-[10px] font-bold uppercase tracking-[0.07em] text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300">
+                  <CheckCircle2 className="h-3 w-3" />
+                  Eligible
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-[2px] border border-amber-600/45 bg-amber-500/15 px-2.5 py-0.5 font-display text-[10px] font-bold uppercase tracking-[0.07em] text-amber-800 dark:border-amber-500/45 dark:text-amber-300">
+                  <Lock className="h-3 w-3" />
+                  Rank Locked
+                </span>
+              )}
             </div>
           </div>
 
-          {/* Metadata Pill Row */}
-          <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
-            <span className="rounded-[3px] border border-slate-300 bg-fd-cream-card px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream">
-              {spawnLabel}
-            </span>
+          {/* Mission Title */}
+          <h1 className="mt-2.5 font-display text-2xl font-bold uppercase leading-tight tracking-[0.03em] text-fd-charcoal sm:text-3xl dark:text-fd-cream">
+            {mission.title}
+          </h1>
 
-            <span className="rounded-[3px] border border-purple-500/35 bg-purple-500/10 px-2 py-0.5 font-display text-[11px] font-semibold text-purple-700 dark:border-purple-400/35 dark:text-purple-300">
-              {mission.missionType}
-            </span>
+          {/* Structured Spec Strip (Replaces pill soup) */}
+          <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 border-t border-slate-200/80 pt-4 sm:grid-cols-4 dark:border-fd-steel">
+            <div className="min-w-0">
+              <div className="font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-slate-500 dark:text-fd-khaki">
+                Contractor
+              </div>
+              <div className="mt-0.5 truncate text-xs font-semibold text-fd-charcoal dark:text-fd-cream">
+                {mission.factionName ? (
+                  primaryFactionSlug ? (
+                    <a
+                      href={buildAppUrl({ page: 'reputation', factionSlug: primaryFactionSlug })}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
+                          return;
+                        e.preventDefault();
+                        onOpenFactionReputation(primaryFactionSlug);
+                      }}
+                      className="text-fd-vermilion hover:underline dark:text-fd-vermilion-hover"
+                    >
+                      {mission.factionName}
+                    </a>
+                  ) : (
+                    mission.factionName
+                  )
+                ) : (
+                  mission.missionGiver || 'Independent'
+                )}
+              </div>
+            </div>
 
-            {mission.lawful ? (
-              <span className="inline-flex items-center gap-1 rounded-[3px] border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-display text-[10px] font-bold uppercase tracking-[0.06em] text-emerald-700 dark:text-emerald-300">
-                <ShieldCheck className="h-3 w-3" />
-                Legal
-              </span>
+            {mission.guildFactionName ? (
+              <div className="min-w-0">
+                <div className="font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-slate-500 dark:text-fd-khaki">
+                  Guild Standing
+                </div>
+                <div className="mt-0.5 truncate text-xs font-semibold text-fd-charcoal dark:text-fd-cream">
+                  {guildFactionSlug ? (
+                    <a
+                      href={buildAppUrl({ page: 'reputation', factionSlug: guildFactionSlug })}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
+                          return;
+                        e.preventDefault();
+                        onOpenFactionReputation(guildFactionSlug);
+                      }}
+                      className="text-fd-olive hover:underline dark:text-fd-olive-pale"
+                    >
+                      {mission.guildFactionName}
+                    </a>
+                  ) : (
+                    mission.guildFactionName
+                  )}
+                </div>
+              </div>
             ) : (
-              <span className="inline-flex items-center gap-1 rounded-[3px] border border-fd-vermilion/45 bg-fd-vermilion/15 px-2 py-0.5 font-display text-[10px] font-bold uppercase tracking-[0.06em] text-fd-vermilion dark:text-red-300">
-                <ShieldAlert className="h-3 w-3" />
-                Illegal
-              </span>
+              <div className="min-w-0">
+                <div className="font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-slate-500 dark:text-fd-khaki">
+                  Region
+                </div>
+                <div className="mt-0.5 truncate text-xs font-semibold text-fd-charcoal dark:text-fd-cream">
+                  {mission.regions && mission.regions.length > 0
+                    ? mission.regions.join(', ')
+                    : spawnLabel}
+                </div>
+              </div>
             )}
 
-            {isBoard || isBoth ? (
-              <span className="inline-flex items-center gap-1 rounded-[3px] border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 font-display text-[10px] font-bold uppercase tracking-[0.06em] text-sky-700 dark:text-sky-300">
-                <Terminal className="h-3 w-3" />
-                Board
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 rounded-[3px] border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 font-display text-[10px] font-bold uppercase tracking-[0.06em] text-sky-700 dark:text-sky-300">
-                mobiGlas
-              </span>
-            )}
+            <div className="min-w-0">
+              <div className="font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-slate-500 dark:text-fd-khaki">
+                Access Channel
+              </div>
+              <div className="mt-0.5 inline-flex items-center gap-1.5 text-xs font-semibold text-fd-charcoal dark:text-fd-cream">
+                <Terminal className="h-3.5 w-3.5 shrink-0 text-fd-olive dark:text-fd-olive-pale" />
+                <span className="truncate">{channelLabel}</span>
+              </div>
+            </div>
 
-            {acceptAt?.boardType && (
-              <span className="rounded-[3px] border border-slate-300 bg-fd-cream-card px-2 py-0.5 font-display text-[10px] font-semibold uppercase tracking-[0.05em] text-slate-600 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki">
-                {acceptAt.boardType}
-              </span>
-            )}
-
-            {payout.uecPerHour && (
-              <span
-                title={
-                  payout.isEstimated
-                    ? `Estimated from ~${mission.estimatedMinutes}m duration & difficulty score`
-                    : `Based on ~${mission.estimatedMinutes}m estimated duration`
-                }
-                className="inline-flex items-center gap-1 rounded-[3px] border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
-              >
-                <Zap className="h-3 w-3 text-amber-500" />
-                {payout.isEstimated ? '~' : ''}
-                {payout.uecPerHour.toLocaleString()} aUEC/h
-              </span>
-            )}
-
-            {payout.repPerHour && (
-              <span className="inline-flex items-center gap-1 rounded-[3px] border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                <Star className="h-3 w-3 fill-current" />
-                {payout.repPerHour.toLocaleString()} Rep/h
-              </span>
-            )}
-
-            {mission.estimatedMinutes && (
-              <span className="inline-flex items-center gap-1 rounded-[3px] border border-slate-300 bg-fd-cream-card px-2 py-0.5 font-mono text-[11px] text-slate-600 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki">
-                <Clock className="h-3 w-3" />
-                ~{formatMinutesShort(mission.estimatedMinutes)}
-              </span>
-            )}
-
-            {eligibility.eligible ? (
-              <span className="ml-auto inline-flex items-center gap-1 rounded-[3px] bg-emerald-600/15 px-2.5 py-0.5 font-display text-[10px] font-bold uppercase tracking-[0.06em] text-emerald-700 dark:text-emerald-300">
-                <CheckCircle2 className="h-3 w-3" />
-                Eligible
-              </span>
-            ) : (
-              <span className="ml-auto inline-flex items-center gap-1 rounded-[3px] bg-amber-500/15 px-2.5 py-0.5 font-display text-[10px] font-bold uppercase tracking-[0.06em] text-amber-800 dark:text-amber-300">
-                <Lock className="h-3 w-3" />
-                Rank Locked
-              </span>
-            )}
+            <div className="min-w-0">
+              <div className="font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-slate-500 dark:text-fd-khaki">
+                Crew Sharing
+              </div>
+              <div className="mt-0.5 inline-flex items-center gap-1.5 text-xs font-semibold text-fd-charcoal dark:text-fd-cream">
+                <Users className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-fd-khaki" />
+                <span>{mission.canBeShared ? 'Shareable' : 'Solo Only'}</span>
+              </div>
+            </div>
           </div>
         </div>
+      </section>
 
-        {/* Navigation Tabs */}
-        <div className="flex items-center gap-1 border-b border-slate-200 bg-fd-cream-card px-5 dark:border-fd-steel dark:bg-fd-carbon">
-          {(
-            [
-              { id: 'overview', label: 'Overview', icon: FileText },
-              { id: 'requirements', label: 'Requirements', icon: ShieldCheck },
-              { id: 'calculator', label: 'Rep Calculator', icon: Calculator },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => onChangeTab(tab.id)}
-                className={`inline-flex items-center gap-1.5 border-b-2 px-3.5 py-2.5 font-display text-xs font-bold uppercase tracking-[0.08em] transition cursor-pointer ${
-                  active
-                    ? 'border-fd-vermilion text-fd-vermilion dark:border-sky-400 dark:text-sky-400'
-                    : 'border-transparent text-slate-500 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
+      {/* FleetDock Segmented Navigation Rail */}
+      <div
+        role="tablist"
+        aria-label="Contract sections"
+        className="flex flex-wrap items-center gap-1.5 rounded-[5px] border border-slate-200 bg-fd-cream-subtle/80 p-1.5 dark:border-fd-steel dark:bg-fd-charcoal"
+      >
+        {(
+          [
+            { id: 'overview', label: 'Contract Overview', icon: FileText },
+            {
+              id: 'requirements',
+              label: 'Clearance & Rules',
+              icon: ShieldCheck,
+              badge: eligibility.checks.length > 0 ? String(eligibility.checks.length) : undefined,
+            },
+            { id: 'calculator', label: 'Rep Calculator', icon: Calculator },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => onChangeTab(tab.id)}
+              className={`inline-flex flex-1 items-center justify-center gap-2 rounded-[4px] px-4 py-2 font-display text-xs font-bold uppercase tracking-[0.07em] transition sm:flex-initial cursor-pointer ${
+                active
+                  ? 'bg-fd-olive text-fd-cream shadow-2xs dark:bg-fd-olive-soft'
+                  : 'text-slate-600 hover:bg-fd-cream-card hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-carbon dark:hover:text-fd-cream'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              <span>{tab.label}</span>
+              {'badge' in tab && tab.badge && (
+                <span
+                  className={`rounded-[2px] px-1.5 py-0.5 font-mono text-[10px] leading-none ${
+                    active
+                      ? 'bg-fd-charcoal/25 text-fd-cream'
+                      : 'bg-slate-200/80 text-slate-600 dark:bg-fd-steel dark:text-fd-khaki'
+                  }`}
+                >
+                  {tab.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
 
-        {/* Body */}
-        <div className="space-y-5 p-5 sm:p-6">
-          {/* ============================================================== */}
-          {/* TAB 1: OVERVIEW                                                */}
-          {/* ============================================================== */}
-          {activeTab === 'overview' && (
-            <>
-              {/* Accept At Callout */}
-              <div className="rounded-[5px] border border-sky-500/35 bg-sky-500/5 p-3.5 dark:border-sky-400/30 dark:bg-sky-500/10">
-                <div className="grid grid-cols-[96px_1fr] items-baseline gap-y-1.5 text-xs">
-                  <span className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
-                    Accept At
-                  </span>
-                  <div className="flex flex-wrap items-baseline gap-x-2">
-                    <span className="font-display text-sm font-bold text-sky-700 dark:text-sky-300">
-                      {acceptAt?.primary || 'mobiGlas Contracts Manager'}
-                    </span>
-                    {acceptAt?.also && acceptAt.also.length > 0 && (
-                      <span className="text-xs text-slate-500 dark:text-fd-khaki">
-                        (also: {acceptAt.also.join(', ')})
+      {/* ==================================================================== */}
+      {/* TAB 1: CONTRACT OVERVIEW (Asymmetric 2-Column FleetDock Dossier)     */}
+      {/* ==================================================================== */}
+      {activeTab === 'overview' && (
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_330px] lg:items-start">
+          {/* LEFT MAIN COLUMN: Materials Manifest, Briefing, Blueprints */}
+          <div className="space-y-5">
+            {/* Required Cargo & Materials Manifest (Individual Per-Material Totals) */}
+            {hasHaulingDetails && mission.hauling && (
+              <section className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card dark:border-fd-steel dark:bg-fd-carbon">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-fd-cream-subtle/70 px-4 py-2.5 dark:border-fd-steel dark:bg-fd-charcoal/85">
+                  <div className="inline-flex items-center gap-2 font-display text-xs font-bold uppercase tracking-[0.08em] text-fd-charcoal dark:text-fd-cream">
+                    <Box className="h-4 w-4 text-fd-vermilion" />
+                    <span>Required Cargo &amp; Materials</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {haulingItems.length > 0 && (
+                      <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-slate-500 dark:text-fd-khaki">
+                        {haulingItems.length}{' '}
+                        {haulingItems.length === 1 ? 'material' : 'distinct materials'}
+                      </span>
+                    )}
+                    {mission.hauling.cargoGrade && (
+                      <span className="rounded-[2px] border border-fd-olive/40 bg-fd-olive/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-fd-olive dark:border-fd-olive-pale/40 dark:bg-fd-olive/30 dark:text-fd-cream">
+                        {mission.hauling.cargoGrade}
                       </span>
                     )}
                   </div>
-
-                  {acceptAt?.reach && (
-                    <>
-                      <span className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
-                        Reach
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 font-display text-xs font-bold text-sky-700 dark:text-sky-300">
-                        <Compass className="h-3.5 w-3.5" />
-                        {acceptAt.reach}
-                      </span>
-                    </>
-                  )}
-
-                  <span className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
-                    Spawn Area
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 font-medium text-fd-charcoal dark:text-fd-cream">
-                    <MapPin className="h-3.5 w-3.5 text-fd-vermilion" />
-                    {mission.systems.length > 0
-                      ? `${mission.systems.join(', ')}${
-                          mission.regions &&
-                          mission.regions.length > 0 &&
-                          mission.regions.join(',') !== mission.systems.join(',')
-                            ? ` (${mission.regions.join(', ')})`
-                            : ''
-                        }`
-                      : 'Multi-system (any star system with this terminal)'}
-                  </span>
                 </div>
 
-                <p className="mt-2.5 border-t border-sky-500/20 pt-2 text-[11px] text-slate-600 dark:text-fd-khaki">
-                  {acceptGuidance}
-                </p>
-              </div>
-
-              {/* Mission Briefing */}
-              <div>
-                <div className="mb-2 font-mono text-[10px] font-bold uppercase tracking-[0.1em] text-slate-500 dark:text-fd-khaki">
-                  Contract Briefing
-                </div>
-                {mission.description ? (
-                  <div className="rounded-[5px] border border-slate-200 bg-fd-cream-subtle/50 p-4 dark:border-fd-steel dark:bg-fd-charcoal/70">
-                    <FormattedBriefing text={mission.description} />
-                  </div>
-                ) : (
-                  <div className="rounded-[5px] border border-slate-200 bg-fd-cream-subtle/40 p-4 text-xs italic text-slate-500 dark:border-fd-steel dark:bg-fd-charcoal/60 dark:text-fd-khaki">
-                    No contract briefing text recorded in game data for this mission.
-                  </div>
-                )}
-              </div>
-
-              {/* Objective Items / Hauling / Difficulty Strip */}
-              {(mission.missionItems?.length || mission.hauling || mission.difficulty) && (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {mission.missionItems && mission.missionItems.length > 0 && (
-                    <div className="rounded-[5px] border border-slate-200 bg-fd-cream-subtle/40 p-3 dark:border-fd-steel dark:bg-fd-charcoal/70">
-                      <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
-                        <Package className="h-3.5 w-3.5 text-sky-500" />
-                        Target Item
-                      </div>
-                      <div className="mt-1.5 flex flex-wrap gap-1.5">
-                        {mission.missionItems.map((item) => (
-                          <span
-                            key={item}
-                            className="rounded-[3px] border border-slate-300 bg-fd-cream-card px-2 py-0.5 text-xs font-semibold text-fd-charcoal dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream"
-                          >
-                            {item}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {mission.hauling && (
-                    <div className="rounded-[5px] border border-slate-200 bg-fd-cream-subtle/40 p-3 dark:border-fd-steel dark:bg-fd-charcoal/70">
-                      <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
-                        <Box className="h-3.5 w-3.5 text-sky-500" />
-                        Cargo &amp; Hauling Specs
-                      </div>
-                      <div className="mt-1.5 space-y-1 text-xs text-fd-charcoal dark:text-fd-cream">
-                        {mission.hauling.minScu != null && (
-                          <div className="font-mono font-bold">
-                            Volume:{' '}
-                            {mission.hauling.maxScu && mission.hauling.maxScu !== mission.hauling.minScu
-                              ? `${mission.hauling.minScu}–${mission.hauling.maxScu} SCU`
-                              : `${mission.hauling.minScu} SCU`}
-                            {mission.hauling.maxBoxScu
-                              ? ` (max ${mission.hauling.maxBoxScu} SCU container)`
-                              : ''}
-                          </div>
-                        )}
-                        {mission.hauling.commodities && mission.hauling.commodities.length > 0 && (
-                          <div className="text-[11px] text-slate-600 dark:text-fd-khaki">
-                            Commodities: {mission.hauling.commodities.join(', ')}
-                          </div>
-                        )}
-                        {mission.hauling.cargoGrade && (
-                          <div className="text-[11px] text-slate-600 dark:text-fd-khaki">
-                            Grade: {mission.hauling.cargoGrade}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {mission.difficulty && (
+                <div className="p-4">
+                  {/* Individual per-material rows */}
+                  {haulingItems.length > 0 && (
                     <div
-                      className={`rounded-[5px] border border-slate-200 bg-fd-cream-subtle/40 p-3 dark:border-fd-steel dark:bg-fd-charcoal/70 ${
-                        !mission.missionItems?.length && !mission.hauling ? 'sm:col-span-2' : ''
+                      className={`grid gap-2.5 ${
+                        haulingItems.length > 1 ? 'sm:grid-cols-2' : 'grid-cols-1'
                       }`}
                     >
-                      <div className="flex items-center justify-between">
-                        <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
-                          <Gauge className="h-3.5 w-3.5 text-amber-500" />
-                          Difficulty Profile ({mission.difficulty.profile})
-                        </span>
-                        <span className="font-mono text-xs font-bold text-fd-charcoal dark:text-fd-cream">
-                          {mission.difficulty.score.toFixed(2)} / 7
-                        </span>
-                      </div>
-                      <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px]">
-                        {(
-                          [
-                            ['Mechanical', mission.difficulty.mechanicalSkill],
-                            ['Mental Load', mission.difficulty.mentalLoad],
-                            ['Risk of Loss', mission.difficulty.riskOfLoss],
-                            ['Knowledge', mission.difficulty.gameKnowledge],
-                          ] as const
-                        ).map(([label, val]) => (
-                          <div key={label} className="flex items-center justify-between gap-2">
-                            <span className="text-slate-500 dark:text-fd-khaki">{label}</span>
-                            <div className="flex items-center gap-1">
-                              <div className="flex gap-0.5">
-                                {Array.from({ length: 7 }).map((_, i) => (
-                                  <span
-                                    key={i}
-                                    className={`h-1.5 w-2 rounded-[1px] ${
-                                      i < val
-                                        ? val >= 5
-                                          ? 'bg-fd-vermilion'
-                                          : val >= 3
-                                            ? 'bg-amber-500'
-                                            : 'bg-emerald-500'
-                                        : 'bg-slate-200 dark:bg-fd-steel'
-                                    }`}
-                                  />
-                                ))}
+                      {haulingItems.map((item, idx) => (
+                        <div
+                          key={`${item.name}-${item.unit}-${idx}`}
+                          className="flex items-center justify-between gap-3 rounded-[4px] border border-slate-200 border-l-3 border-l-fd-olive bg-fd-cream-subtle/50 px-3.5 py-2.5 dark:border-fd-steel dark:border-l-fd-olive-pale dark:bg-fd-charcoal/75"
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate font-display text-sm font-bold text-fd-charcoal dark:text-fd-cream">
+                              {item.name}
+                            </div>
+                            {item.maxBoxScu ? (
+                              <div className="mt-0.5 font-mono text-[10px] text-slate-500 dark:text-fd-khaki">
+                                Max {item.maxBoxScu} SCU crate
                               </div>
-                              <span className="w-3 text-right font-mono font-bold text-fd-charcoal dark:text-fd-cream">
-                                {val}
-                              </span>
+                            ) : null}
+                          </div>
+
+                          <div className="shrink-0 rounded-[3px] border border-amber-500/35 bg-amber-500/12 px-2.5 py-1 font-mono text-sm font-bold tabular-nums text-amber-800 dark:border-amber-400/30 dark:bg-amber-400/12 dark:text-amber-300">
+                            {formatHaulingItemAmount(item)}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Alternative deliverable options (e.g., deliver any one of these) */}
+                  {haulingAlternatives.length > 0 && (
+                    <div className={haulingItems.length > 0 ? 'mt-4' : ''}>
+                      <div className="mb-2 inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
+                        <Layers className="h-3.5 w-3.5 text-fd-olive dark:text-fd-olive-pale" />
+                        <span>Deliver Any One Option</span>
+                      </div>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {haulingAlternatives.map((optItems, optIdx) => (
+                          <div
+                            key={optIdx}
+                            className="rounded-[4px] border border-dashed border-slate-300 bg-fd-cream-subtle/40 px-3 py-2 dark:border-fd-steel dark:bg-fd-charcoal/60"
+                          >
+                            <div className="font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500 dark:text-fd-khaki">
+                              Option {optIdx + 1}
+                            </div>
+                            <div className="mt-1 space-y-1">
+                              {optItems.map((it, i) => (
+                                <div
+                                  key={`${it.name}-${i}`}
+                                  className="flex items-center justify-between gap-2 text-xs"
+                                >
+                                  <span className="truncate font-medium text-fd-charcoal dark:text-fd-cream">
+                                    {it.name}
+                                  </span>
+                                  <span className="shrink-0 font-mono font-bold text-amber-700 dark:text-amber-300">
+                                    {formatHaulingItemAmount(it)}
+                                  </span>
+                                </div>
+                              ))}
                             </div>
                           </div>
                         ))}
                       </div>
                     </div>
                   )}
-                </div>
-              )}
 
-              {/* Rewards Summary Cards */}
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="rounded-[5px] border border-slate-200 bg-fd-cream-subtle/50 p-3.5 dark:border-fd-steel dark:bg-fd-charcoal/80">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
-                      {payout.isEstimated ? 'Estimated Payout' : 'Reward'}
-                    </span>
-                    {payout.isEstimated && (
-                      <span className="rounded-[2px] border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-amber-700 dark:text-amber-300">
-                        Dynamic
-                      </span>
-                    )}
+                  {/* Fallback for legacy hauling entries that only specify container size / volume without item breakdown */}
+                  {haulingItems.length === 0 && haulingAlternatives.length === 0 && (
+                    <div className="flex flex-wrap items-center gap-3 text-xs text-fd-charcoal dark:text-fd-cream">
+                      {mission.hauling.minScu != null && (
+                        <span className="rounded-[3px] border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 font-mono font-bold text-amber-800 dark:text-amber-300">
+                          {mission.hauling.maxScu &&
+                          mission.hauling.maxScu !== mission.hauling.minScu
+                            ? `${mission.hauling.minScu}–${mission.hauling.maxScu} SCU`
+                            : `${mission.hauling.minScu} SCU`}
+                        </span>
+                      )}
+                      {mission.hauling.maxBoxScu && (
+                        <span className="font-mono text-slate-600 dark:text-fd-khaki">
+                          Max container: {mission.hauling.maxBoxScu} SCU
+                        </span>
+                      )}
+                      {mission.hauling.commodities && mission.hauling.commodities.length > 0 && (
+                        <span className="text-slate-600 dark:text-fd-khaki">
+                          Commodities: {mission.hauling.commodities.join(', ')}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {mission.hauling.cargoRoute && (
+                    <div className="mt-3 border-t border-slate-200/70 pt-2.5 font-mono text-[11px] text-slate-500 dark:border-fd-steel dark:text-fd-khaki">
+                      Route: {mission.hauling.cargoRoute}
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {/* Target Items (if any) */}
+            {mission.missionItems && mission.missionItems.length > 0 && (
+              <section className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card dark:border-fd-steel dark:bg-fd-carbon">
+                <div className="border-b border-slate-200 bg-fd-cream-subtle/70 px-4 py-2.5 dark:border-fd-steel dark:bg-fd-charcoal/85">
+                  <div className="inline-flex items-center gap-2 font-display text-xs font-bold uppercase tracking-[0.08em] text-fd-charcoal dark:text-fd-cream">
+                    <Package className="h-4 w-4 text-fd-olive dark:text-fd-olive-pale" />
+                    <span>Target Item{mission.missionItems.length === 1 ? '' : 's'}</span>
                   </div>
-                  <div className="mt-1.5 flex items-baseline gap-2 font-mono text-lg font-bold text-amber-600 dark:text-amber-400">
-                    <Coins className="h-4 w-4 shrink-0 self-center" />
+                </div>
+                <div className="flex flex-wrap gap-2 p-4">
+                  {mission.missionItems.map((item) => (
+                    <span
+                      key={item}
+                      className="rounded-[3px] border border-slate-300 bg-fd-cream-subtle/70 px-2.5 py-1 text-xs font-semibold text-fd-charcoal dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream"
+                    >
+                      {item}
+                    </span>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Contract Briefing Dispatch */}
+            <section className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card dark:border-fd-steel dark:bg-fd-carbon">
+              <div className="flex items-center justify-between border-b border-slate-200 bg-fd-cream-subtle/70 px-4 py-2.5 dark:border-fd-steel dark:bg-fd-charcoal/85">
+                <div className="inline-flex items-center gap-2 font-display text-xs font-bold uppercase tracking-[0.08em] text-fd-charcoal dark:text-fd-cream">
+                  <FileText className="h-4 w-4 text-fd-vermilion" />
+                  <span>Contract Dispatch</span>
+                </div>
+              </div>
+
+              <div className="border-l-3 border-l-fd-vermilion/70 p-4 sm:p-5">
+                {mission.description ? (
+                  <FormattedBriefing text={mission.description} />
+                ) : (
+                  <p className="text-xs italic text-slate-500 dark:text-fd-khaki">
+                    No contract briefing text recorded in game data for this mission.
+                  </p>
+                )}
+              </div>
+            </section>
+
+            {/* Blueprint Reward Pools */}
+            {blueprintPools.length > 0 && (
+              <section className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card dark:border-fd-steel dark:bg-fd-carbon">
+                <div className="flex items-center justify-between border-b border-slate-200 bg-fd-cream-subtle/70 px-4 py-2.5 dark:border-fd-steel dark:bg-fd-charcoal/85">
+                  <div className="inline-flex items-center gap-2 font-display text-xs font-bold uppercase tracking-[0.08em] text-fd-charcoal dark:text-fd-cream">
+                    <Sparkles className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                    <span>Blueprint Rewards</span>
+                  </div>
+                  <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-slate-500 dark:text-fd-khaki">
+                    {mission.blueprintDrops.length} blueprint
+                    {mission.blueprintDrops.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+
+                <div className="space-y-3 p-4">
+                  {blueprintPools.map((pool) => (
+                    <div
+                      key={pool.poolName}
+                      className="overflow-hidden rounded-[4px] border border-slate-200 bg-fd-cream-subtle/40 dark:border-fd-steel dark:bg-fd-charcoal/70"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-fd-cream-subtle/80 px-3.5 py-2 dark:border-fd-steel dark:bg-fd-charcoal">
+                        <div className="min-w-0">
+                          <div className="truncate font-display text-xs font-bold uppercase tracking-[0.05em] text-fd-charcoal dark:text-fd-cream">
+                            {pool.poolLabel || pool.poolName}
+                          </div>
+                          {pool.poolLabel && (
+                            <div className="truncate font-mono text-[10px] text-slate-500 dark:text-fd-khaki">
+                              {pool.poolName}
+                            </div>
+                          )}
+                        </div>
+                        <span className="shrink-0 rounded-[2px] border border-fd-olive/40 bg-fd-olive/12 px-2 py-0.5 font-mono text-[10px] font-bold text-fd-olive dark:border-fd-olive-pale/35 dark:bg-fd-olive/30 dark:text-fd-cream">
+                          {Math.round(pool.chance * 100)}% drop · 1 of {pool.poolSize}
+                        </span>
+                      </div>
+
+                      <div className="divide-y divide-slate-200/70 dark:divide-fd-steel/70">
+                        {pool.drops.map(({ drop, bp }) => {
+                          const owned = Boolean(ownedBlueprints[bp.id]);
+                          const bpHref = buildAppUrl({
+                            page: 'blueprints',
+                            blueprintSlug: bp.slug,
+                          });
+                          return (
+                            <a
+                              key={bp.id}
+                              href={bpHref}
+                              onClick={(e) => {
+                                if (
+                                  e.metaKey ||
+                                  e.ctrlKey ||
+                                  e.shiftKey ||
+                                  e.altKey ||
+                                  e.button !== 0
+                                )
+                                  return;
+                                e.preventDefault();
+                                onSelectBlueprint(bp);
+                              }}
+                              className="group flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition hover:bg-fd-cream-subtle dark:hover:bg-fd-steel/55 cursor-pointer"
+                            >
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <Wrench className="h-3.5 w-3.5 shrink-0 text-slate-400 transition group-hover:text-fd-vermilion dark:text-fd-khaki" />
+                                <span className="truncate text-xs font-semibold text-fd-charcoal group-hover:text-fd-vermilion dark:text-fd-cream dark:group-hover:text-fd-cream">
+                                  {bp.name}
+                                </span>
+                                {owned && (
+                                  <span className="inline-flex items-center gap-0.5 rounded-[2px] border border-emerald-600/40 bg-emerald-600/12 px-1.5 py-0.5 font-display text-[9px] font-bold uppercase text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300">
+                                    <CheckCircle2 className="h-2.5 w-2.5" />
+                                    Owned
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-2">
+                                <span className="rounded-[2px] border border-slate-200 bg-fd-cream-card px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki">
+                                  {formatDropOddsLabel(
+                                    drop.poolSize,
+                                    drop.weight,
+                                    drop.totalWeight,
+                                    drop.chance,
+                                  )}
+                                </span>
+                                <ArrowUpRight className="h-3.5 w-3.5 text-slate-400 transition group-hover:text-fd-vermilion dark:text-fd-khaki" />
+                              </div>
+                            </a>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+
+          {/* RIGHT SIDEBAR: Telemetry Rail (Payout, Reputation, Terminal, Standing Check) */}
+          <aside className="space-y-4 lg:sticky lg:top-6">
+            {/* Compensation & Standing Card */}
+            <section className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card dark:border-fd-steel dark:bg-fd-carbon">
+              <div className="border-b border-slate-200 bg-fd-cream-subtle/70 px-4 py-2.5 dark:border-fd-steel dark:bg-fd-charcoal/85">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-display text-xs font-bold uppercase tracking-[0.08em] text-fd-charcoal dark:text-fd-cream">
+                    Compensation
+                  </span>
+                  {payout.isEstimated && (
+                    <span className="rounded-[2px] border border-amber-500/40 bg-amber-500/12 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-amber-700 dark:text-amber-300">
+                      Dynamic
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-4 p-4">
+                <div>
+                  <div className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
+                    {payout.isEstimated ? 'Estimated Payout' : 'Contract Payout'}
+                  </div>
+                  <div className="mt-1 flex items-center gap-2 font-mono text-2xl font-bold tabular-nums text-amber-600 dark:text-amber-400">
+                    <Coins className="h-5 w-5 shrink-0" />
                     {payout.amount ? (
                       <span>
                         {payout.isEstimated ? '~' : ''}
-                        {payout.amount.toLocaleString()} aUEC
+                        {payout.amount.toLocaleString()}
+                        <span className="ml-1 text-xs font-semibold uppercase text-amber-700/80 dark:text-amber-300/80">
+                          aUEC
+                        </span>
                       </span>
                     ) : (
-                      <span className="text-sm text-slate-500 dark:text-fd-khaki">
-                        Dynamic / Reputation Only
+                      <span className="text-sm font-semibold text-slate-500 dark:text-fd-khaki">
+                        Dynamic / Rep Only
                       </span>
                     )}
                   </div>
                   {payout.isEstimated && (
-                    <p className="mt-1 text-[10px] text-slate-500 dark:text-fd-khaki">
-                      Calculated server-side from difficulty &amp; ~{mission.estimatedMinutes}m duration.
+                    <p className="mt-1 text-[11px] text-slate-500 dark:text-fd-khaki">
+                      Calculated dynamically server-side.
                     </p>
                   )}
                   {mission.buyIn && mission.buyIn > 0 && (
-                    <p className="mt-1 font-mono text-[11px] text-fd-vermilion">
+                    <div className="mt-2 rounded-[3px] border border-fd-vermilion/40 bg-fd-vermilion/10 px-2.5 py-1.5 font-mono text-[11px] font-semibold text-fd-vermilion dark:text-red-300">
                       Buy-In Required: {mission.buyIn.toLocaleString()} aUEC
-                    </p>
+                    </div>
                   )}
                 </div>
 
-                <div className="rounded-[5px] border border-slate-200 bg-fd-cream-subtle/50 p-3.5 dark:border-fd-steel dark:bg-fd-charcoal/80">
-                  <div className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
+                {/* Reputation Rewards */}
+                <div className="border-t border-slate-200 pt-3.5 dark:border-fd-steel">
+                  <div className="mb-2 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
                     Reputation Rewards
                   </div>
                   {mission.repRewards.length > 0 ? (
-                    <div className="mt-1.5 space-y-1.5">
-                      {mission.repRewards.map((rr, idx) => (
-                        <div
-                          key={`${rr.factionId}-${rr.scopeId}-${idx}`}
-                          className="flex items-center justify-between gap-2 text-xs"
-                        >
-                          <span className="truncate text-fd-charcoal dark:text-fd-cream">
-                            {rr.factionName}{' '}
-                            <span className="text-[11px] text-slate-500 dark:text-fd-khaki">
-                              ({rr.scopeName})
+                    <div className="space-y-2">
+                      {mission.repRewards.map((rr, idx) => {
+                        const slug = factionSlugs.slugById.get(rr.factionId);
+                        return (
+                          <div
+                            key={`${rr.factionId}-${rr.scopeId}-${idx}`}
+                            className="flex items-center justify-between gap-2 rounded-[4px] border border-slate-200/80 bg-fd-cream-subtle/50 px-2.5 py-2 text-xs dark:border-fd-steel dark:bg-fd-charcoal/70"
+                          >
+                            <div className="min-w-0">
+                              {slug ? (
+                                <a
+                                  href={buildAppUrl({ page: 'reputation', factionSlug: slug })}
+                                  onClick={(e) => {
+                                    if (
+                                      e.metaKey ||
+                                      e.ctrlKey ||
+                                      e.shiftKey ||
+                                      e.altKey ||
+                                      e.button !== 0
+                                    )
+                                      return;
+                                    e.preventDefault();
+                                    onOpenFactionReputation(slug);
+                                  }}
+                                  className="block truncate font-semibold text-fd-charcoal hover:text-fd-vermilion hover:underline dark:text-fd-cream dark:hover:text-fd-vermilion-hover"
+                                >
+                                  {rr.factionName}
+                                </a>
+                              ) : (
+                                <div className="truncate font-semibold text-fd-charcoal dark:text-fd-cream">
+                                  {rr.factionName}
+                                </div>
+                              )}
+                              <div className="font-mono text-[10px] text-slate-500 dark:text-fd-khaki">
+                                {rr.scopeName}
+                              </div>
+                            </div>
+                            <span className="shrink-0 font-mono text-xs font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                              +{rr.amount} XP
                             </span>
-                          </span>
-                          <span className="shrink-0 font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                            +{rr.amount} XP
-                          </span>
-                        </div>
-                      ))}
+                          </div>
+                        );
+                      })}
                     </div>
                   ) : (
-                    <div className="mt-1.5 text-xs text-slate-500 dark:text-fd-khaki">
+                    <p className="text-xs text-slate-500 dark:text-fd-khaki">
                       No direct reputation reward listed.
-                    </div>
+                    </p>
                   )}
                 </div>
               </div>
+            </section>
 
-              {/* Blueprint Rewards Pools */}
-              {blueprintPools.length > 0 && (
+            {/* Terminal & Dispatch Info Card */}
+            <section className="overflow-hidden rounded-[6px] border border-slate-200 border-l-4 border-l-fd-olive bg-fd-cream-card dark:border-fd-steel dark:border-l-fd-olive-pale dark:bg-fd-carbon">
+              <div className="border-b border-slate-200 bg-fd-cream-subtle/60 px-4 py-2.5 dark:border-fd-steel dark:bg-fd-charcoal/85">
+                <div className="inline-flex items-center gap-2 font-display text-xs font-bold uppercase tracking-[0.08em] text-fd-charcoal dark:text-fd-cream">
+                  <Terminal className="h-3.5 w-3.5 text-fd-olive dark:text-fd-olive-pale" />
+                  <span>Where to Accept</span>
+                </div>
+              </div>
+
+              <div className="space-y-3 p-4 text-xs">
                 <div>
-                  <div className="mb-2 flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.1em] text-slate-500 dark:text-fd-khaki">
-                      <Sparkles className="h-3.5 w-3.5 text-emerald-500" />
-                      Blueprint Rewards
-                    </span>
-                    <span className="font-mono text-[10px] text-slate-500 dark:text-fd-khaki">
-                      {mission.blueprintDrops.length} blueprint
-                      {mission.blueprintDrops.length === 1 ? '' : 's'}
-                    </span>
+                  <div className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
+                    Terminal
                   </div>
+                  <div className="mt-0.5 font-display text-sm font-bold text-fd-charcoal dark:text-fd-cream">
+                    {acceptAt?.primary || 'mobiGlas Contracts Manager'}
+                  </div>
+                  {acceptAt?.also && acceptAt.also.length > 0 && (
+                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-fd-khaki">
+                      Also available at: {acceptAt.also.join(', ')}
+                    </div>
+                  )}
+                </div>
 
-                  <div className="space-y-3">
-                    {blueprintPools.map((pool) => (
+                <div className="grid grid-cols-2 gap-3 border-t border-slate-200/70 pt-3 dark:border-fd-steel">
+                  {acceptAt?.reach && (
+                    <div>
+                      <div className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
+                        Reach
+                      </div>
+                      <div className="mt-0.5 inline-flex items-center gap-1 font-display text-xs font-bold text-fd-olive dark:text-fd-olive-pale">
+                        <Compass className="h-3.5 w-3.5" />
+                        {acceptAt.reach}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className={acceptAt?.reach ? '' : 'col-span-2'}>
+                    <div className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
+                      Spawn Area
+                    </div>
+                    <div className="mt-0.5 inline-flex items-center gap-1 font-semibold text-fd-charcoal dark:text-fd-cream">
+                      <MapPin className="h-3.5 w-3.5 shrink-0 text-fd-vermilion" />
+                      <span>
+                        {mission.systems.length > 0
+                          ? `${mission.systems.join(', ')}${
+                              mission.regions &&
+                              mission.regions.length > 0 &&
+                              mission.regions.join(',') !== mission.systems.join(',')
+                                ? ` (${mission.regions.join(', ')})`
+                                : ''
+                            }`
+                          : 'Multi-system'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <p className="border-t border-slate-200/70 pt-2.5 text-[11px] leading-relaxed text-slate-600 dark:border-fd-steel dark:text-fd-khaki">
+                  {acceptGuidance}
+                </p>
+              </div>
+            </section>
+
+            {/* Quick Standing Clearance Summary */}
+            <section className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card dark:border-fd-steel dark:bg-fd-carbon">
+              <div className="flex items-center justify-between border-b border-slate-200 bg-fd-cream-subtle/60 px-4 py-2.5 dark:border-fd-steel dark:bg-fd-charcoal/85">
+                <span className="font-display text-xs font-bold uppercase tracking-[0.08em] text-fd-charcoal dark:text-fd-cream">
+                  Rank Clearance
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onChangeTab('requirements')}
+                  className="font-display text-[10px] font-bold uppercase tracking-[0.06em] text-fd-vermilion hover:underline cursor-pointer"
+                >
+                  Details →
+                </button>
+              </div>
+
+              <div className="p-4">
+                {eligibility.checks.length > 0 ? (
+                  <div className="space-y-2">
+                    {eligibility.checks.map((chk, idx) => (
                       <div
-                        key={pool.poolName}
-                        className="overflow-hidden rounded-[5px] border border-slate-200 bg-fd-cream-subtle/40 dark:border-fd-steel dark:bg-fd-charcoal/70"
+                        key={`${chk.requirement.factionId}-${chk.requirement.scopeId}-${idx}`}
+                        className={`rounded-[4px] border px-3 py-2 text-xs ${
+                          chk.met
+                            ? 'border-emerald-600/30 bg-emerald-600/8 dark:border-emerald-500/30 dark:bg-emerald-500/10'
+                            : 'border-fd-vermilion/40 bg-fd-vermilion/8 dark:border-fd-vermilion/40 dark:bg-fd-vermilion/12'
+                        }`}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-fd-cream-subtle/70 px-3.5 py-2 dark:border-fd-steel dark:bg-fd-charcoal">
-                          <div className="min-w-0">
-                            <div className="truncate font-mono text-xs font-bold text-sky-700 dark:text-sky-400">
-                              {pool.poolName}
-                            </div>
-                            {pool.poolLabel && (
-                              <div className="truncate text-[11px] text-slate-500 dark:text-fd-khaki">
-                                {pool.poolLabel}
-                              </div>
-                            )}
-                          </div>
-                          <span className="shrink-0 font-mono text-[11px] font-semibold text-slate-600 dark:text-fd-khaki">
-                            {Math.round(pool.chance * 100)}% chance · 1 of {pool.poolSize}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-semibold text-fd-charcoal dark:text-fd-cream">
+                            {chk.requirement.factionName}
+                          </span>
+                          <span className="shrink-0 font-mono text-[11px] font-bold text-fd-charcoal dark:text-fd-cream">
+                            {chk.label}
                           </span>
                         </div>
-
-                        <div className="divide-y divide-slate-200/60 dark:divide-fd-steel/60">
-                          {pool.drops.map(({ drop, bp }) => {
-                            const owned = Boolean(ownedBlueprints[bp.id]);
-                            const bpHref = buildAppUrl({
-                              page: 'blueprints',
-                              blueprintSlug: bp.slug,
-                            });
-                            return (
-                              <a
-                                key={bp.id}
-                                href={bpHref}
-                                onClick={(e) => {
-                                  if (
-                                    e.metaKey ||
-                                    e.ctrlKey ||
-                                    e.shiftKey ||
-                                    e.altKey ||
-                                    e.button !== 0
-                                  )
-                                    return;
-                                  e.preventDefault();
-                                  onSelectBlueprint(bp);
-                                }}
-                                className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition hover:bg-fd-cream-subtle/80 dark:hover:bg-fd-steel/50 cursor-pointer"
-                              >
-                                <div className="flex min-w-0 items-center gap-2">
-                                  <Wrench className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-fd-khaki" />
-                                  <span className="truncate text-xs font-semibold text-fd-charcoal dark:text-fd-cream">
-                                    {bp.name}
-                                  </span>
-                                  {owned && (
-                                    <span className="inline-flex items-center gap-0.5 rounded-[2px] border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 font-display text-[9px] font-bold uppercase text-sky-700 dark:text-sky-300">
-                                      <CheckCircle2 className="h-2.5 w-2.5" />
-                                      Owned
-                                    </span>
-                                  )}
-                                </div>
-
-                                <div className="flex shrink-0 items-center gap-2">
-                                  <span className="rounded-[2px] border border-slate-200 bg-fd-cream-card px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki">
-                                    {formatDropOddsLabel(
-                                      drop.poolSize,
-                                      drop.weight,
-                                      drop.totalWeight,
-                                      drop.chance,
-                                    )}
-                                  </span>
-                                  <ArrowUpRight className="h-3.5 w-3.5 text-slate-400 dark:text-fd-khaki" />
-                                </div>
-                              </a>
-                            );
-                          })}
+                        <div className="mt-1 flex items-center justify-between font-mono text-[10px]">
+                          <span className="text-slate-500 dark:text-fd-khaki">
+                            {chk.requirement.scopeName}
+                          </span>
+                          <span
+                            className={`font-bold uppercase ${
+                              chk.met
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-fd-vermilion dark:text-red-400'
+                            }`}
+                          >
+                            You: {chk.userRankName}
+                          </span>
                         </div>
                       </div>
                     ))}
                   </div>
-                </div>
-              )}
-            </>
-          )}
+                ) : (
+                  <p className="text-xs text-emerald-700 dark:text-emerald-400">
+                    Open to all ranks — no minimum standing required.
+                  </p>
+                )}
+              </div>
+            </section>
+          </aside>
+        </div>
+      )}
 
-          {/* ============================================================== */}
-          {/* TAB 2: REQUIREMENTS                                            */}
-          {/* ============================================================== */}
-          {activeTab === 'requirements' && (
-            <>
-              {/* Required Standing Section */}
-              <div>
-                <div className="mb-2.5 font-mono text-[10px] font-bold uppercase tracking-[0.1em] text-slate-500 dark:text-fd-khaki">
-                  Required Standing
-                </div>
+      {/* ==================================================================== */}
+      {/* TAB 2: CLEARANCE & RULES (2-Column FleetDock Layout)                 */}
+      {/* ==================================================================== */}
+      {activeTab === 'requirements' && (
+        <div className="grid gap-5 lg:grid-cols-2 lg:items-start">
+          {/* Left: Required Standing + Quick Adjuster + Faction Jumps */}
+          <section className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card dark:border-fd-steel dark:bg-fd-carbon">
+            <div className="border-b border-slate-200 bg-fd-cream-subtle/70 px-4 py-2.5 dark:border-fd-steel dark:bg-fd-charcoal/85">
+              <div className="inline-flex items-center gap-2 font-display text-xs font-bold uppercase tracking-[0.08em] text-fd-charcoal dark:text-fd-cream">
+                <Award className="h-4 w-4 text-fd-vermilion" />
+                <span>Required Standing</span>
+              </div>
+            </div>
 
-                {eligibility.checks.length > 0 ? (
-                  <div className="space-y-3">
-                    {eligibility.checks.map((chk, idx) => {
-                      const req = chk.requirement;
-                      const fac = factionsById.get(req.factionId);
-                      const scope = fac?.scopes.find((s) => s.id === req.scopeId);
-                      const minRankObj = scope?.ranks.find((r) => r.id === req.minRankId);
-                      const maxRankObj = req.maxRankId
-                        ? scope?.ranks.find((r) => r.id === req.maxRankId)
-                        : scope?.ranks[scope.ranks.length - 1];
-                      const userRankObj = getUserRankForScope(fac, scope, userRanks);
+            <div className="space-y-4 p-4 sm:p-5">
+              {eligibility.checks.length > 0 ? (
+                <div className="space-y-3">
+                  {eligibility.checks.map((chk, idx) => {
+                    const req = chk.requirement;
+                    const fac = factionsById.get(req.factionId);
+                    const scope = fac?.scopes.find((s) => s.id === req.scopeId);
+                    const minRankObj = scope?.ranks.find((r) => r.id === req.minRankId);
+                    const maxRankObj = req.maxRankId
+                      ? scope?.ranks.find((r) => r.id === req.maxRankId)
+                      : scope?.ranks[scope.ranks.length - 1];
+                    const userRankObj = getUserRankForScope(fac, scope, userRanks);
 
-                      return (
-                        <div
-                          key={`${req.factionId}-${req.scopeId}-${idx}`}
-                          className="rounded-[5px] border border-slate-200 bg-fd-cream-subtle/50 p-4 dark:border-fd-steel dark:bg-fd-charcoal/70"
-                        >
-                          <div className="grid grid-cols-[110px_1fr] items-baseline gap-y-2 text-xs">
-                            <span className="font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500 dark:text-fd-khaki">
-                              With
+                    return (
+                      <div
+                        key={`${req.factionId}-${req.scopeId}-${idx}`}
+                        className="rounded-[5px] border border-slate-200 bg-fd-cream-subtle/50 p-4 dark:border-fd-steel dark:bg-fd-charcoal/70"
+                      >
+                        <div className="grid grid-cols-[105px_1fr] items-baseline gap-y-2 text-xs">
+                          <span className="font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500 dark:text-fd-khaki">
+                            Faction
+                          </span>
+                          <span className="font-display text-sm font-bold text-fd-charcoal dark:text-fd-cream">
+                            {req.factionName}{' '}
+                            <span className="font-mono text-[11px] font-normal text-slate-500 dark:text-fd-khaki">
+                              ({req.scopeName})
                             </span>
-                            <span className="font-display text-sm font-bold text-amber-700 dark:text-amber-400">
-                              {req.factionName}{' '}
-                              <span className="font-mono text-[11px] font-normal text-slate-500 dark:text-fd-khaki">
-                                ({req.scopeName})
+                          </span>
+
+                          <span className="font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500 dark:text-fd-khaki">
+                            Min Rank
+                          </span>
+                          <div className="flex items-baseline gap-2">
+                            <span className="font-display text-sm font-bold text-amber-700 dark:text-amber-300">
+                              {req.minRankName}
+                            </span>
+                            {minRankObj && (
+                              <span className="font-mono text-[11px] text-slate-500 dark:text-fd-khaki">
+                                {minRankObj.minReputation.toLocaleString()} XP
                               </span>
-                            </span>
-
-                            <span className="font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500 dark:text-fd-khaki">
-                              Min
-                            </span>
-                            <div className="flex items-baseline gap-2">
-                              <span className="font-display text-sm font-bold text-amber-700 dark:text-amber-300">
-                                {req.minRankName}
-                              </span>
-                              {minRankObj && (
-                                <span className="font-mono text-[11px] text-slate-500 dark:text-fd-khaki">
-                                  {minRankObj.minReputation.toLocaleString()} XP
-                                </span>
-                              )}
-                            </div>
-
-                            {maxRankObj && (
-                              <>
-                                <span className="font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500 dark:text-fd-khaki">
-                                  Max
-                                </span>
-                                <div className="flex items-baseline gap-2">
-                                  <span className="font-display text-sm font-bold text-amber-700 dark:text-amber-300">
-                                    {maxRankObj.name}
-                                  </span>
-                                  <span className="font-mono text-[11px] text-slate-500 dark:text-fd-khaki">
-                                    {maxRankObj.minReputation.toLocaleString()} XP
-                                  </span>
-                                </div>
-                              </>
                             )}
-
-                            <span className="font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500 dark:text-fd-khaki">
-                              Shareable To
-                            </span>
-                            <span
-                              className={`font-semibold ${
-                                mission.canBeShared
-                                  ? 'text-emerald-700 dark:text-emerald-400'
-                                  : 'text-slate-500 dark:text-fd-khaki'
-                              }`}
-                            >
-                              {mission.canBeShared ? 'Any rank (party share enabled)' : 'Not shareable'}
-                            </span>
                           </div>
 
-                          {/* Live Your Standing + Quick Adjuster */}
-                          {fac && scope && userRankObj && (
-                            <div
-                              className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[4px] border px-3 py-2 ${
-                                chk.met
-                                  ? 'border-emerald-500/35 bg-emerald-500/10'
-                                  : 'border-fd-vermilion/40 bg-fd-vermilion/10'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2 text-xs">
-                                {chk.met ? (
-                                  <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                                ) : (
-                                  <Lock className="h-4 w-4 text-fd-vermilion" />
-                                )}
-                                <span className="font-display text-[11px] font-bold uppercase tracking-[0.06em] text-fd-charcoal dark:text-fd-cream">
-                                  Your Standing:
+                          {maxRankObj && (
+                            <>
+                              <span className="font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500 dark:text-fd-khaki">
+                                Max Rank
+                              </span>
+                              <div className="flex items-baseline gap-2">
+                                <span className="font-display text-sm font-bold text-amber-700 dark:text-amber-300">
+                                  {maxRankObj.name}
                                 </span>
-                                <span
-                                  className={`font-display text-xs font-bold uppercase ${
-                                    chk.met
-                                      ? 'text-emerald-700 dark:text-emerald-300'
-                                      : 'text-fd-vermilion dark:text-red-300'
-                                  }`}
-                                >
-                                  {userRankObj.name}
+                                <span className="font-mono text-[11px] text-slate-500 dark:text-fd-khaki">
+                                  {maxRankObj.minReputation.toLocaleString()} XP
                                 </span>
                               </div>
-
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  disabled={userRankObj.rankIndex <= 0}
-                                  onClick={() => stepScopeRank(fac, scope, -1)}
-                                  className="rounded border border-slate-300 bg-fd-cream-card p-1 text-slate-600 hover:border-fd-vermilion disabled:opacity-30 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream cursor-pointer"
-                                  title="Decrease your rank"
-                                >
-                                  <Minus className="h-3 w-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={userRankObj.rankIndex >= scope.ranks.length - 1}
-                                  onClick={() => stepScopeRank(fac, scope, 1)}
-                                  className="rounded border border-slate-300 bg-fd-cream-card p-1 text-slate-600 hover:border-emerald-500 disabled:opacity-30 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream cursor-pointer"
-                                  title="Increase your rank"
-                                >
-                                  <Plus className="h-3 w-3" />
-                                </button>
-                              </div>
-                            </div>
+                            </>
                           )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="rounded-[5px] border border-emerald-500/30 bg-emerald-500/5 p-3.5 text-xs text-emerald-800 dark:text-emerald-300">
-                    No minimum reputation rank required — open to any rank.
-                  </div>
-                )}
 
-                {/* Quick Faction / Guild Mission Jump Buttons */}
-                {(mission.factionId || mission.guildFactionId) && (
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    {mission.factionId && mission.factionName && (
+                          <span className="font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500 dark:text-fd-khaki">
+                            Shareable To
+                          </span>
+                          <span
+                            className={`font-semibold ${
+                              mission.canBeShared
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-slate-500 dark:text-fd-khaki'
+                            }`}
+                          >
+                            {mission.canBeShared ? 'Any rank (party share enabled)' : 'Not shareable'}
+                          </span>
+                        </div>
+
+                        {/* Live Your Standing + Quick Adjuster */}
+                        {fac && scope && userRankObj && (
+                          <div
+                            className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[4px] border px-3 py-2 ${
+                              chk.met
+                                ? 'border-emerald-500/35 bg-emerald-500/10'
+                                : 'border-fd-vermilion/40 bg-fd-vermilion/10'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 text-xs">
+                              {chk.met ? (
+                                <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                              ) : (
+                                <Lock className="h-4 w-4 text-fd-vermilion" />
+                              )}
+                              <span className="font-display text-[11px] font-bold uppercase tracking-[0.06em] text-fd-charcoal dark:text-fd-cream">
+                                Your Standing:
+                              </span>
+                              <span
+                                className={`font-display text-xs font-bold uppercase ${
+                                  chk.met
+                                    ? 'text-emerald-700 dark:text-emerald-300'
+                                    : 'text-fd-vermilion dark:text-red-300'
+                                }`}
+                              >
+                                {userRankObj.name}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={userRankObj.rankIndex <= 0}
+                                onClick={() => stepScopeRank(fac, scope, -1)}
+                                className="rounded border border-slate-300 bg-fd-cream-card p-1 text-slate-600 hover:border-fd-vermilion disabled:opacity-30 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream cursor-pointer"
+                                title="Decrease your rank"
+                              >
+                                <Minus className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={userRankObj.rankIndex >= scope.ranks.length - 1}
+                                onClick={() => stepScopeRank(fac, scope, 1)}
+                                className="rounded border border-slate-300 bg-fd-cream-card p-1 text-slate-600 hover:border-emerald-500 disabled:opacity-30 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream cursor-pointer"
+                                title="Increase your rank"
+                              >
+                                <Plus className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="rounded-[5px] border border-emerald-500/30 bg-emerald-500/8 p-3.5 text-xs text-emerald-800 dark:text-emerald-300">
+                  No minimum reputation rank required — open to any rank.
+                </div>
+              )}
+
+              {/* Quick Faction / Guild Mission Jump Buttons */}
+              {(mission.factionId || mission.guildFactionId) && (
+                <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3.5 dark:border-fd-steel">
+                  {mission.factionId && mission.factionName && (
+                    <a
+                      href={buildAppUrl({ page: 'missions', factionId: mission.factionId })}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
+                          return;
+                        e.preventDefault();
+                        onOpenFactionMissions(mission.factionId!);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-[4px] border border-fd-olive/50 bg-fd-olive/10 px-3 py-1.5 font-display text-[11px] font-bold uppercase tracking-[0.05em] text-fd-olive transition hover:bg-fd-olive hover:text-fd-cream dark:border-fd-olive-pale/40 dark:bg-fd-olive/25 dark:text-fd-cream dark:hover:bg-fd-olive cursor-pointer"
+                    >
+                      <ArrowUpRight className="h-3.5 w-3.5" />
+                      {mission.factionName} Missions
+                    </a>
+                  )}
+                  {mission.guildFactionId &&
+                    mission.guildFactionName &&
+                    mission.guildFactionId !== mission.factionId && (
                       <a
-                        href={buildAppUrl({ page: 'missions', factionId: mission.factionId })}
+                        href={buildAppUrl({
+                          page: 'missions',
+                          factionId: mission.guildFactionId,
+                        })}
                         onClick={(e) => {
                           if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
                             return;
                           e.preventDefault();
-                          onOpenFactionMissions(mission.factionId!);
+                          onOpenFactionMissions(mission.guildFactionId!);
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-[4px] border border-dashed border-sky-500/60 bg-sky-500/5 px-3 py-1.5 font-mono text-[11px] font-semibold text-sky-700 transition hover:bg-sky-500/15 dark:border-sky-400/50 dark:text-sky-300 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-[4px] border border-slate-300 bg-fd-cream-subtle/70 px-3 py-1.5 font-display text-[11px] font-bold uppercase tracking-[0.05em] text-fd-charcoal transition hover:border-fd-vermilion hover:text-fd-vermilion dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream cursor-pointer"
                       >
                         <ArrowUpRight className="h-3.5 w-3.5" />
-                        Show {mission.factionName} missions
+                        {mission.guildFactionName} Missions
                       </a>
                     )}
-                    {mission.guildFactionId &&
-                      mission.guildFactionName &&
-                      mission.guildFactionId !== mission.factionId && (
-                        <a
-                          href={buildAppUrl({
-                            page: 'missions',
-                            factionId: mission.guildFactionId,
-                          })}
-                          onClick={(e) => {
-                            if (
-                              e.metaKey ||
-                              e.ctrlKey ||
-                              e.shiftKey ||
-                              e.altKey ||
-                              e.button !== 0
-                            )
-                              return;
-                            e.preventDefault();
-                            onOpenFactionMissions(mission.guildFactionId!);
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-[4px] border border-dashed border-sky-500/60 bg-sky-500/5 px-3 py-1.5 font-mono text-[11px] font-semibold text-sky-700 transition hover:bg-sky-500/15 dark:border-sky-400/50 dark:text-sky-300 cursor-pointer"
-                        >
-                          <ArrowUpRight className="h-3.5 w-3.5" />
-                          Show {mission.guildFactionName} missions
-                        </a>
-                      )}
-                  </div>
-                )}
-              </div>
+                </div>
+              )}
+            </div>
+          </section>
 
+          {/* Right: Contract Rules + Spawn Area */}
+          <section className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card dark:border-fd-steel dark:bg-fd-carbon">
+            <div className="border-b border-slate-200 bg-fd-cream-subtle/70 px-4 py-2.5 dark:border-fd-steel dark:bg-fd-charcoal/85">
+              <div className="inline-flex items-center gap-2 font-display text-xs font-bold uppercase tracking-[0.08em] text-fd-charcoal dark:text-fd-cream">
+                <ShieldCheck className="h-4 w-4 text-fd-olive dark:text-fd-olive-pale" />
+                <span>Contract Rules &amp; Availability</span>
+              </div>
+            </div>
+
+            <div className="space-y-4 p-4 sm:p-5">
               {/* Spawn Area */}
               <div>
-                <div className="mb-2 font-mono text-[10px] font-bold uppercase tracking-[0.1em] text-slate-500 dark:text-fd-khaki">
+                <div className="mb-2 font-mono text-[10px] font-bold uppercase tracking-[0.09em] text-slate-500 dark:text-fd-khaki">
                   Spawn Area
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -1092,14 +1286,14 @@ export function MissionDetailView({
                     mission.systems.map((sys) => (
                       <span
                         key={sys}
-                        className="rounded-[3px] border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 font-mono text-xs font-bold text-sky-700 dark:text-sky-300"
+                        className="rounded-[2px] border border-fd-olive/45 bg-fd-olive/12 px-2.5 py-1 font-mono text-xs font-bold text-fd-olive dark:border-fd-olive-pale/40 dark:bg-fd-olive/30 dark:text-fd-cream"
                       >
                         {sys}
                       </span>
                     ))
                   ) : (
-                    <span className="rounded-[3px] border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 font-mono text-xs font-bold text-sky-700 dark:text-sky-300">
-                      Multi
+                    <span className="rounded-[2px] border border-fd-olive/45 bg-fd-olive/12 px-2.5 py-1 font-mono text-xs font-bold text-fd-olive dark:border-fd-olive-pale/40 dark:bg-fd-olive/30 dark:text-fd-cream">
+                      Multi-System
                     </span>
                   )}
                   {mission.regions
@@ -1107,13 +1301,13 @@ export function MissionDetailView({
                     .map((reg) => (
                       <span
                         key={reg}
-                        className="rounded-[3px] border border-slate-300 bg-fd-cream-subtle px-2 py-1 font-mono text-xs text-slate-700 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream"
+                        className="rounded-[2px] border border-slate-300 bg-fd-cream-subtle px-2 py-1 font-mono text-xs text-slate-700 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream"
                       >
                         {reg}
                       </span>
                     ))}
                 </div>
-                <p className="mt-1.5 text-xs italic text-slate-500 dark:text-fd-khaki">
+                <p className="mt-1.5 text-xs text-slate-500 dark:text-fd-khaki">
                   {mission.systems.length > 0
                     ? `Spawns in ${mission.systems.join(' / ')}${
                         mission.regions &&
@@ -1122,12 +1316,12 @@ export function MissionDetailView({
                           ? ` (${mission.regions.join(', ')})`
                           : ''
                       }.`
-                    : 'No specific location constraint — mission can spawn in any system where this terminal/contract is offered.'}
+                    : 'No specific location constraint — spawns in any system where this terminal/contract is offered.'}
                 </p>
               </div>
 
               {/* Contract Rules Grid */}
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="grid grid-cols-2 gap-2.5">
                 <RuleTile
                   label="Shareable"
                   value={mission.canBeShared ? 'Yes' : 'No'}
@@ -1144,24 +1338,24 @@ export function MissionDetailView({
                   tone={rules?.onceOnly ? 'warn' : 'neutral'}
                 />
                 <RuleTile
-                  label="Re-Accept After Abandon"
+                  label="Re-Accept (Abandon)"
                   value={rules?.canReacceptAfterAbandoning ? 'Yes' : 'No'}
                   tone={rules?.canReacceptAfterAbandoning ? 'positive' : 'neutral'}
                 />
                 <RuleTile
-                  label="Re-Accept After Fail"
+                  label="Re-Accept (Fail)"
                   value={rules?.canReacceptAfterFailing ? 'Yes' : 'No'}
                   tone={rules?.canReacceptAfterFailing ? 'positive' : 'neutral'}
                 />
                 {mission.deadlineMinutes ? (
                   <RuleTile
-                    label="Completion Deadline"
+                    label="Deadline"
                     value={formatMinutesShort(mission.deadlineMinutes)}
                     tone="warn"
                   />
                 ) : rules?.respawnMinutes ? (
                   <RuleTile
-                    label="Board Respawn Time"
+                    label="Board Respawn"
                     value={formatMinutesShort(rules.respawnMinutes)}
                     tone="neutral"
                   />
@@ -1169,7 +1363,7 @@ export function MissionDetailView({
 
                 {rules?.maxPlayersPerInstance && rules.maxPlayersPerInstance > 1 && (
                   <RuleTile
-                    label="Max Players / Instance"
+                    label="Max Players"
                     value={`${rules.maxPlayersPerInstance}`}
                     tone="neutral"
                   />
@@ -1183,7 +1377,7 @@ export function MissionDetailView({
                 )}
 
                 {/* Full-width Cooldown Box */}
-                <div className="rounded-[5px] border border-slate-200 bg-fd-cream-subtle/40 p-3.5 sm:col-span-2 dark:border-fd-steel dark:bg-fd-charcoal/70">
+                <div className="col-span-2 rounded-[4px] border border-slate-200 bg-fd-cream-subtle/50 p-3.5 dark:border-fd-steel dark:bg-fd-charcoal/70">
                   <div className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
                     Cooldown
                   </div>
@@ -1195,275 +1389,256 @@ export function MissionDetailView({
                       : ''}
                   </div>
                   <p className="mt-1 text-[11px] text-slate-500 dark:text-fd-khaki">
-                    Estimated minimum wait time before you can accept this mission again. Actual
-                    availability may also depend on location availability and server state.
+                    Minimum wait before re-accepting. Actual availability may depend on location
+                    slots and server state.
                   </p>
                 </div>
               </div>
-            </>
-          )}
+            </div>
+          </section>
+        </div>
+      )}
 
-          {/* ============================================================== */}
-          {/* TAB 3: REP CALCULATOR                                          */}
-          {/* ============================================================== */}
-          {activeTab === 'calculator' && (
-            <>
-              {/* Rewards Summary Header */}
-              <div className="rounded-[5px] border border-slate-200 bg-fd-cream-subtle/50 p-4 dark:border-fd-steel dark:bg-fd-charcoal/70">
-                <div className="font-mono text-[10px] font-bold uppercase tracking-[0.1em] text-sky-700 dark:text-sky-400">
-                  Rewards{' '}
-                  {effectiveCrewSize > 1 ? `(Per Player · ${effectiveCrewSize} Crew)` : '(Solo)'}
-                </div>
-                <div className="mt-2 flex flex-wrap items-baseline gap-x-5 gap-y-1.5 text-xs">
-                  {perPlayerUec != null && (
-                    <div>
-                      <span className="font-mono text-[10px] uppercase text-slate-500 dark:text-fd-khaki">
-                        UEC:{' '}
-                      </span>
-                      <span className="font-mono font-bold text-amber-600 dark:text-amber-400">
-                        {payout.isEstimated ? '~' : ''}
-                        {perPlayerUec.toLocaleString()} aUEC
-                      </span>
-                    </div>
-                  )}
-                  {repBreakdown.primary && (
-                    <>
-                      <div>
-                        <span className="font-mono text-[10px] uppercase text-slate-500 dark:text-fd-khaki">
-                          Rep/Mission:{' '}
-                        </span>
-                        <span className="font-mono font-bold text-fd-charcoal dark:text-fd-cream">
-                          {Math.round(repBreakdown.primary.rr.amount / effectiveCrewSize)} XP
-                        </span>
-                      </div>
-                      <div>
-                        <span className="font-mono text-[10px] uppercase text-slate-500 dark:text-fd-khaki">
-                          Faction:{' '}
-                        </span>
-                        <span className="font-semibold text-fd-charcoal dark:text-fd-cream">
-                          {repBreakdown.primary.rr.factionName}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="font-mono text-[10px] uppercase text-slate-500 dark:text-fd-khaki">
-                          Scope:{' '}
-                        </span>
-                        <span className="font-semibold text-fd-charcoal dark:text-fd-cream">
-                          {repBreakdown.primary.rr.scopeName}
-                        </span>
-                      </div>
-                    </>
-                  )}
-                  {repBreakdown.guild && (
-                    <div>
-                      <span className="font-mono text-[10px] uppercase text-slate-500 dark:text-fd-khaki">
-                        Guild XP:{' '}
-                      </span>
-                      <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                        +{Math.round(repBreakdown.guild.rr.amount / effectiveCrewSize)} (
-                        {repBreakdown.guild.rr.factionName})
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                {/* Solo / Multicrew Split Selector */}
-                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3 dark:border-fd-steel">
-                  <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500 dark:text-fd-khaki">
-                    <Users className="h-3.5 w-3.5" />
-                    Split:
-                  </span>
-                  <div className="inline-flex rounded-[4px] border border-slate-300 bg-fd-cream-card p-0.5 dark:border-fd-steel dark:bg-fd-carbon">
-                    {[1, 2, 3, 4].map((n) => (
-                      <button
-                        key={n}
-                        type="button"
-                        disabled={n > 1 && !mission.canBeShared}
-                        onClick={() => handleSetCrewSize(n)}
-                        className={`rounded-[3px] px-2.5 py-1 font-display text-[11px] font-semibold transition disabled:opacity-35 cursor-pointer ${
-                          effectiveCrewSize === n
-                            ? 'bg-sky-600 text-white dark:bg-sky-500'
-                            : 'text-slate-600 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
-                        }`}
-                      >
-                        {n === 1 ? 'Solo' : `${n} Crew`}
-                      </button>
-                    ))}
-                  </div>
-                  {!mission.canBeShared && (
-                    <span className="text-[11px] text-slate-500 dark:text-fd-khaki">
-                      Solo only (contract cannot be shared)
-                    </span>
-                  )}
-                </div>
+      {/* ==================================================================== */}
+      {/* TAB 3: REP CALCULATOR                                                */}
+      {/* ==================================================================== */}
+      {activeTab === 'calculator' && (
+        <div className="space-y-5">
+          {/* Rewards Summary & Crew Split Bar */}
+          <section className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card dark:border-fd-steel dark:bg-fd-carbon">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-fd-cream-subtle/70 px-4 py-3 dark:border-fd-steel dark:bg-fd-charcoal/85">
+              <div className="inline-flex items-center gap-2 font-display text-xs font-bold uppercase tracking-[0.08em] text-fd-charcoal dark:text-fd-cream">
+                <Calculator className="h-4 w-4 text-fd-vermilion" />
+                <span>
+                  Per-Player Split{' '}
+                  {effectiveCrewSize > 1 ? `(${effectiveCrewSize} Crew)` : '(Solo)'}
+                </span>
               </div>
 
-              {/* Primary Faction Rank Progression Table */}
-              {repBreakdown.primary && primaryCalcRows.length > 0 ? (
-                <div className="overflow-hidden rounded-[5px] border border-slate-200 dark:border-fd-steel">
-                  <div className="grid grid-cols-[1fr_92px_92px_84px] items-center gap-2 border-b border-slate-200 bg-fd-cream-subtle/80 px-3.5 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki">
-                    <span>Rank · {repBreakdown.primary.rr.scopeName}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500 dark:text-fd-khaki">
+                  <Users className="h-3.5 w-3.5" />
+                  Crew:
+                </span>
+                <div className="inline-flex rounded-[4px] border border-slate-300 bg-fd-cream-card p-0.5 dark:border-fd-steel dark:bg-fd-carbon">
+                  {[1, 2, 3, 4].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      disabled={n > 1 && !mission.canBeShared}
+                      onClick={() => handleSetCrewSize(n)}
+                      className={`rounded-[3px] px-2.5 py-1 font-display text-[11px] font-bold uppercase transition disabled:opacity-35 cursor-pointer ${
+                        effectiveCrewSize === n
+                          ? 'bg-fd-vermilion text-fd-cream'
+                          : 'text-slate-600 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
+                      }`}
+                    >
+                      {n === 1 ? 'Solo' : `${n} Crew`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4 p-4 sm:grid-cols-4">
+              {perPlayerUec != null && (
+                <div>
+                  <div className="font-mono text-[10px] uppercase tracking-[0.07em] text-slate-500 dark:text-fd-khaki">
+                    Payout / Player
+                  </div>
+                  <div className="mt-1 font-mono text-base font-bold tabular-nums text-amber-600 dark:text-amber-400">
+                    {payout.isEstimated ? '~' : ''}
+                    {perPlayerUec.toLocaleString()} aUEC
+                  </div>
+                </div>
+              )}
+
+              {repBreakdown.primary && (
+                <>
+                  <div>
+                    <div className="font-mono text-[10px] uppercase tracking-[0.07em] text-slate-500 dark:text-fd-khaki">
+                      Rep / Mission
+                    </div>
+                    <div className="mt-1 font-mono text-base font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                      +{Math.round(repBreakdown.primary.rr.amount / effectiveCrewSize)} XP
+                    </div>
+                  </div>
+                  <div>
+                    <div className="font-mono text-[10px] uppercase tracking-[0.07em] text-slate-500 dark:text-fd-khaki">
+                      Primary Faction
+                    </div>
+                    <div className="mt-1 truncate text-sm font-semibold text-fd-charcoal dark:text-fd-cream">
+                      {repBreakdown.primary.rr.factionName}
+                    </div>
+                    <div className="font-mono text-[10px] text-slate-500 dark:text-fd-khaki">
+                      {repBreakdown.primary.rr.scopeName}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {repBreakdown.guild && (
+                <div>
+                  <div className="font-mono text-[10px] uppercase tracking-[0.07em] text-slate-500 dark:text-fd-khaki">
+                    Guild Standing
+                  </div>
+                  <div className="mt-1 font-mono text-base font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                    +{Math.round(repBreakdown.guild.rr.amount / effectiveCrewSize)} XP
+                  </div>
+                  <div className="truncate font-mono text-[10px] text-slate-500 dark:text-fd-khaki">
+                    {repBreakdown.guild.rr.factionName}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {!mission.canBeShared && (
+              <div className="border-t border-slate-200 bg-fd-cream-subtle/40 px-4 py-2 text-[11px] text-slate-500 dark:border-fd-steel dark:bg-fd-charcoal/50 dark:text-fd-khaki">
+                Solo only — this contract cannot be shared with party members.
+              </div>
+            )}
+          </section>
+
+          {/* Primary Faction Rank Progression Table */}
+          {repBreakdown.primary && primaryCalcRows.length > 0 ? (
+            <section className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card dark:border-fd-steel dark:bg-fd-carbon">
+              <div className="grid grid-cols-[1fr_92px_92px_84px] items-center gap-2 border-b border-slate-200 bg-fd-cream-subtle/80 px-4 py-2.5 font-mono text-[10px] font-bold uppercase tracking-[0.07em] text-slate-500 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki">
+                <span>
+                  {repBreakdown.primary.rr.factionName} · {repBreakdown.primary.rr.scopeName}
+                </span>
+                <span className="text-right">Starts At</span>
+                <span className="text-right">XP to Fill</span>
+                <span className="text-right">Missions</span>
+              </div>
+
+              <div className="divide-y divide-slate-200/70 dark:divide-fd-steel/60">
+                {primaryCalcRows.map((row) => (
+                  <div
+                    key={row.rank.id}
+                    className={`grid grid-cols-[1fr_92px_92px_84px] items-center gap-2 px-4 py-2.5 text-xs ${
+                      row.isUserRank
+                        ? 'bg-emerald-500/10 font-semibold'
+                        : row.isMin
+                          ? 'bg-fd-olive/10 dark:bg-fd-olive/20'
+                          : row.isMax
+                            ? 'bg-amber-500/8'
+                            : 'bg-fd-cream-card dark:bg-fd-carbon'
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate text-fd-charcoal dark:text-fd-cream">
+                        {row.rank.name}
+                      </span>
+                      {row.isMin && (
+                        <span className="rounded-[2px] border border-fd-olive/45 bg-fd-olive/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-fd-olive dark:border-fd-olive-pale/45 dark:bg-fd-olive/35 dark:text-fd-cream">
+                          MIN
+                        </span>
+                      )}
+                      {row.isMax && (
+                        <span className="rounded-[2px] border border-amber-500/45 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-amber-700 dark:text-amber-300">
+                          MAX
+                        </span>
+                      )}
+                      {row.isUserRank && (
+                        <span className="rounded-[2px] border border-emerald-500/45 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
+                          YOU
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-right font-mono tabular-nums text-slate-500 dark:text-fd-khaki">
+                      {row.startsAt.toLocaleString()}
+                    </span>
+                    <span className="text-right font-mono tabular-nums text-slate-700 dark:text-fd-cream/90">
+                      {row.xpToNext != null ? row.xpToNext.toLocaleString() : '—'}
+                    </span>
+                    <span className="text-right font-mono font-bold tabular-nums text-fd-charcoal dark:text-fd-cream">
+                      {row.missionsNeeded != null ? row.missionsNeeded.toLocaleString() : '—'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : (
+            <div className="rounded-[6px] border border-slate-200 bg-fd-cream-card p-6 text-center text-xs text-slate-500 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki">
+              <Award className="mx-auto mb-2 h-5 w-5 opacity-40" />
+              This contract does not award tracked standing XP for a rank ladder.
+            </div>
+          )}
+
+          {/* Guild XP Progression Table */}
+          {repBreakdown.guild && guildCalcRows.length > 0 && (
+            <section className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card dark:border-fd-steel dark:bg-fd-carbon">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-fd-cream-subtle/70 px-4 py-2.5 dark:border-fd-steel dark:bg-fd-charcoal/85">
+                <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                  <span className="font-display text-xs font-bold uppercase tracking-[0.08em] text-fd-charcoal dark:text-fd-cream">
+                    Guild Ladder · {repBreakdown.guild.rr.factionName}
+                  </span>
+                  <span className="font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                    +{Math.round(repBreakdown.guild.rr.amount / effectiveCrewSize)} XP / mission
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setGuildTableExpanded((v) => !v)}
+                  className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-slate-500 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream cursor-pointer"
+                >
+                  {guildTableExpanded ? (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  )}
+                  {guildCalcRows.length} ranks
+                </button>
+              </div>
+
+              {guildTableExpanded && (
+                <>
+                  <div className="grid grid-cols-[1fr_92px_92px_84px] items-center gap-2 border-b border-slate-200 bg-fd-cream-subtle/40 px-4 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500 dark:border-fd-steel dark:bg-fd-charcoal/60 dark:text-fd-khaki">
+                    <span>Rank</span>
                     <span className="text-right">Starts At</span>
-                    <span className="text-right">XP to Fill</span>
+                    <span className="text-right">XP to Next</span>
                     <span className="text-right">Missions</span>
                   </div>
 
                   <div className="divide-y divide-slate-200/70 dark:divide-fd-steel/60">
-                    {primaryCalcRows.map((row) => (
+                    {guildCalcRows.map((row) => (
                       <div
                         key={row.rank.id}
-                        className={`grid grid-cols-[1fr_92px_92px_84px] items-center gap-2 px-3.5 py-2 text-xs ${
+                        className={`grid grid-cols-[1fr_92px_92px_84px] items-center gap-2 px-4 py-2.5 text-xs ${
                           row.isUserRank
                             ? 'bg-emerald-500/10 font-semibold'
-                            : row.isMin
-                              ? 'bg-sky-500/6'
-                              : row.isMax
-                                ? 'bg-amber-500/6'
-                                : 'bg-fd-cream-card dark:bg-fd-carbon'
+                            : 'bg-fd-cream-card dark:bg-fd-carbon'
                         }`}
                       >
                         <div className="flex min-w-0 items-center gap-1.5">
                           <span className="truncate text-fd-charcoal dark:text-fd-cream">
                             {row.rank.name}
                           </span>
-                          {row.isMin && (
-                            <span className="rounded-[2px] border border-sky-500/45 bg-sky-500/15 px-1 py-0.5 font-mono text-[9px] font-bold uppercase text-sky-700 dark:text-sky-300">
-                              MIN
-                            </span>
-                          )}
-                          {row.isMax && (
-                            <span className="rounded-[2px] border border-amber-500/45 bg-amber-500/15 px-1 py-0.5 font-mono text-[9px] font-bold uppercase text-amber-700 dark:text-amber-300">
-                              MAX
-                            </span>
-                          )}
                           {row.isUserRank && (
-                            <span className="rounded-[2px] border border-emerald-500/45 bg-emerald-500/15 px-1 py-0.5 font-mono text-[9px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
+                            <span className="rounded-[2px] border border-emerald-500/45 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
                               YOU
                             </span>
                           )}
                         </div>
-                        <span className="text-right font-mono text-slate-500 dark:text-fd-khaki">
+                        <span className="text-right font-mono tabular-nums text-slate-500 dark:text-fd-khaki">
                           {row.startsAt.toLocaleString()}
                         </span>
-                        <span className="text-right font-mono text-slate-700 dark:text-fd-cream/90">
+                        <span className="text-right font-mono tabular-nums text-slate-700 dark:text-fd-cream/90">
                           {row.xpToNext != null ? row.xpToNext.toLocaleString() : '—'}
                         </span>
-                        <span className="text-right font-mono font-bold text-fd-charcoal dark:text-fd-cream">
+                        <span className="text-right font-mono font-bold tabular-nums text-fd-charcoal dark:text-fd-cream">
                           {row.missionsNeeded != null ? row.missionsNeeded.toLocaleString() : '—'}
                         </span>
                       </div>
                     ))}
                   </div>
-                </div>
-              ) : (
-                <div className="rounded-[5px] border border-slate-200 bg-fd-cream-subtle/40 p-6 text-center text-xs text-slate-500 dark:border-fd-steel dark:bg-fd-charcoal/60 dark:text-fd-khaki">
-                  <Award className="mx-auto mb-2 h-5 w-5 opacity-40" />
-                  This contract does not award tracked standing XP for a rank ladder.
-                </div>
+                </>
               )}
-
-              {/* Guild XP Progression Table */}
-              {repBreakdown.guild && guildCalcRows.length > 0 && (
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="font-mono text-[10px] font-bold uppercase tracking-[0.1em] text-sky-700 dark:text-sky-400">
-                        Guild XP
-                      </div>
-                      <div className="mt-0.5 text-xs text-slate-600 dark:text-fd-khaki">
-                        XP/Mission:{' '}
-                        <strong className="font-mono text-fd-charcoal dark:text-fd-cream">
-                          {Math.round(repBreakdown.guild.rr.amount / effectiveCrewSize)} XP
-                        </strong>{' '}
-                        · Guild:{' '}
-                        <strong className="text-fd-charcoal dark:text-fd-cream">
-                          {repBreakdown.guild.rr.factionName}
-                        </strong>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setGuildTableExpanded((v) => !v)}
-                      className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-slate-500 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream cursor-pointer"
-                    >
-                      {guildTableExpanded ? (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      )}
-                      Missions per guild rank ({guildCalcRows.length} ranks)
-                    </button>
-                  </div>
-
-                  {guildTableExpanded && (
-                    <div className="overflow-hidden rounded-[5px] border border-slate-200 dark:border-fd-steel">
-                      <div className="grid grid-cols-[1fr_92px_92px_84px] items-center gap-2 border-b border-slate-200 bg-fd-cream-subtle/80 px-3.5 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki">
-                        <span>Rank</span>
-                        <span className="text-right">Starts At</span>
-                        <span className="text-right">XP to Next</span>
-                        <span className="text-right">Missions</span>
-                      </div>
-
-                      <div className="divide-y divide-slate-200/70 dark:divide-fd-steel/60">
-                        {guildCalcRows.map((row) => (
-                          <div
-                            key={row.rank.id}
-                            className={`grid grid-cols-[1fr_92px_92px_84px] items-center gap-2 px-3.5 py-2 text-xs ${
-                              row.isUserRank
-                                ? 'bg-emerald-500/10 font-semibold'
-                                : 'bg-fd-cream-card dark:bg-fd-carbon'
-                            }`}
-                          >
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              <span className="truncate text-fd-charcoal dark:text-fd-cream">
-                                {row.rank.name}
-                              </span>
-                              {row.isUserRank && (
-                                <span className="rounded-[2px] border border-emerald-500/45 bg-emerald-500/15 px-1 py-0.5 font-mono text-[9px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
-                                  YOU
-                                </span>
-                              )}
-                            </div>
-                            <span className="text-right font-mono text-slate-500 dark:text-fd-khaki">
-                              {row.startsAt.toLocaleString()}
-                            </span>
-                            <span className="text-right font-mono text-slate-700 dark:text-fd-cream/90">
-                              {row.xpToNext != null ? row.xpToNext.toLocaleString() : '—'}
-                            </span>
-                            <span className="text-right font-mono font-bold text-fd-charcoal dark:text-fd-cream">
-                              {row.missionsNeeded != null ? row.missionsNeeded.toLocaleString() : '—'}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </>
+            </section>
           )}
         </div>
-
-        {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-fd-cream-subtle/50 px-5 py-3 dark:border-fd-steel dark:bg-fd-charcoal/80">
-          <div className="flex items-center gap-2 font-mono text-[10px] text-slate-500 dark:text-fd-khaki">
-            <BookOpen className="h-3.5 w-3.5" />
-            <span className="truncate max-w-[400px]" title={mission.debugName}>
-              {mission.debugName}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex items-center gap-1.5 rounded-[4px] border border-slate-300 bg-fd-cream-card px-3.5 py-1.5 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-charcoal transition hover:border-fd-vermilion hover:text-fd-vermilion dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream cursor-pointer"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            {backLabel}
-          </button>
-        </div>
-      </div>
+      )}
     </div>
   );
 }
@@ -1487,8 +1662,8 @@ function RuleTile({
           : 'text-fd-charcoal dark:text-fd-cream';
 
   return (
-    <div className="rounded-[5px] border border-slate-200 bg-fd-cream-subtle/40 p-3.5 dark:border-fd-steel dark:bg-fd-charcoal/70">
-      <div className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
+    <div className="rounded-[4px] border border-slate-200 bg-fd-cream-subtle/50 p-3 dark:border-fd-steel dark:bg-fd-charcoal/70">
+      <div className="font-mono text-[10px] font-bold uppercase tracking-[0.07em] text-slate-500 dark:text-fd-khaki">
         {label}
       </div>
       <div className={`mt-1 font-display text-sm font-bold ${valueCls}`}>{value}</div>
