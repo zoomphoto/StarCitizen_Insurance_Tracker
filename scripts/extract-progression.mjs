@@ -499,7 +499,19 @@ function classifyBlueprintCategory(bpCategoryName, rawType, subType, entityRelPa
     return 'Ammo';
   }
   if (rt === 'weaponattachment' || rt === 'weaponpersonal') {
-    if (st.includes('utility') || st.includes('med') || st.includes('tractor') || ep.includes('tractor') || ep.includes('medgun') || ep.includes('multitool')) {
+    if (
+      cat.includes('utility') ||
+      cat.includes('medical') ||
+      st === 'gadget' ||
+      st.includes('utility') ||
+      st.includes('medical') ||
+      st.includes('medgun') ||
+      st.includes('tractor') ||
+      ep.includes('tractor') ||
+      ep.includes('medgun') ||
+      ep.includes('paramed') ||
+      ep.includes('multitool')
+    ) {
       return 'Utility';
     }
     return 'Weapons';
@@ -562,6 +574,7 @@ function classifyBlueprintCategory(bpCategoryName, rawType, subType, entityRelPa
     cat.includes('utility') ||
     cat.includes('medical') ||
     cat.includes('fuse') ||
+    cat.includes('missionitem') ||
     rt === 'gadget' ||
     rt === 'fpsconsumable' ||
     rt === 'misc'
