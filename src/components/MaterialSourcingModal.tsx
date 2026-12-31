@@ -21,6 +21,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import {
   commodityLocationToShopLocation,
+  computeEffectiveCratePurchase,
   computeMultiMaterialSourcingPlan,
   fetchCommodityMarketIndex,
   lookupCommodityBuyLocations,
@@ -371,12 +372,16 @@ export function MaterialSourcingModal({
       const d = drafts[it.name];
       if (!d || !d.location) continue;
       if (mode === 'all' && !d.included) continue;
+      const calc =
+        it.unit === 'SCU'
+          ? computeEffectiveCratePurchase(d.quantity, d.location.containerSizes)
+          : { effectiveScu: d.quantity, minCrate: null, adjustedForMin: false, adjustedForStep: false };
       stations.add(`${d.location.terminalId}::${d.location.terminalName}`);
       selectedEntries.push({
         item: it,
-        draft: d,
+        draft: { ...d, quantity: calc.effectiveScu },
         loc: d.location,
-        lineTotal: Math.round(d.location.priceBuy * d.quantity),
+        lineTotal: Math.round(d.location.priceBuy * calc.effectiveScu),
       });
     }
 
@@ -739,13 +744,28 @@ export function MaterialSourcingModal({
                   {singleLocations.map((loc) => {
                     const qty =
                       drafts[focusedItem.name]?.quantity ?? Math.max(1, Math.round(focusedItem.minAmount));
+                    const crateCalc =
+                      focusedItem.unit === 'SCU'
+                        ? computeEffectiveCratePurchase(qty, loc.containerSizes)
+                        : {
+                            requestedScu: qty,
+                            effectiveScu: qty,
+                            minCrate: null,
+                            adjustedForMin: false,
+                            adjustedForStep: false,
+                          };
+                    const effectiveQty = crateCalc.effectiveScu;
                     const isSelected =
                       drafts[focusedItem.name]?.location?.terminalId === loc.terminalId &&
                       drafts[focusedItem.name]?.location?.terminalName === loc.terminalName;
-                    const enoughStock = loc.scuAvailable >= qty;
-                    const lineTotal = Math.round(loc.priceBuy * qty);
+                    const enoughStock = loc.scuAvailable >= effectiveQty;
+                    const lineTotal = Math.round(loc.priceBuy * effectiveQty);
                     const subtitle = formatLocationSubtitle(loc);
                     const age = formatAge(loc.updatedAt);
+                    const forcesMin =
+                      focusedItem.unit === 'SCU' &&
+                      loc.containerSizes.length > 0 &&
+                      qty < loc.containerSizes[0];
 
                     return (
                       <button
@@ -799,13 +819,36 @@ export function MaterialSourcingModal({
                                   {subtitle}
                                 </span>
                               )}
-                              {loc.containerSizes.length > 0 && (
-                                <span className="font-mono text-[10px]">
-                                  Crates: {loc.containerSizes.join('/')} SCU
-                                </span>
-                              )}
                               {age && <span className="font-mono text-[10px] opacity-75">Updated {age}</span>}
                             </div>
+
+                            {loc.containerSizes.length > 0 && (
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-slate-500 dark:text-fd-khaki">
+                                  Crates (SCU):
+                                </span>
+                                <div className="flex flex-wrap items-center gap-1">
+                                  {loc.containerSizes.map((sz) => {
+                                    const isForcedMinBox = forcesMin && sz === loc.containerSizes[0];
+                                    const fitsRequest = sz <= qty;
+                                    return (
+                                      <span
+                                        key={sz}
+                                        className={`inline-flex min-w-[26px] items-center justify-center rounded-[3px] border px-1.5 py-0.5 font-mono text-[11px] font-bold leading-none tabular-nums select-none ${
+                                          isForcedMinBox
+                                            ? 'border-amber-500/70 bg-amber-500/18 text-amber-800 dark:border-amber-400/60 dark:bg-amber-400/18 dark:text-amber-300'
+                                            : fitsRequest
+                                              ? 'border-fd-olive/45 bg-fd-olive/12 text-fd-charcoal dark:border-fd-olive-pale/45 dark:bg-fd-olive/30 dark:text-fd-cream'
+                                              : 'border-slate-300/90 bg-fd-cream-card text-slate-500 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki'
+                                        }`}
+                                      >
+                                        {sz}
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
                           </div>
                         </div>
 
@@ -815,8 +858,18 @@ export function MaterialSourcingModal({
                             <span className="text-[10px] font-semibold">aUEC</span>
                           </div>
                           <div className="font-mono text-[10px] tabular-nums text-slate-500 dark:text-fd-khaki">
-                            {loc.priceBuy.toLocaleString()} / {focusedItem.unit === 'SCU' ? 'SCU' : 'ea'}
+                            {loc.priceBuy.toLocaleString()} / {focusedItem.unit === 'SCU' ? 'SCU' : 'ea'} × {effectiveQty}
                           </div>
+                          {crateCalc.adjustedForMin && crateCalc.minCrate != null && (
+                            <div className="mt-1 inline-block rounded-[2px] border border-amber-500/45 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-800 dark:border-amber-400/40 dark:text-amber-300">
+                              {crateCalc.minCrate} SCU min crate
+                            </div>
+                          )}
+                          {crateCalc.adjustedForStep && (
+                            <div className="mt-1 inline-block rounded-[2px] border border-amber-500/45 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-800 dark:border-amber-400/40 dark:text-amber-300">
+                              {effectiveQty} SCU min fit
+                            </div>
+                          )}
                         </div>
                       </button>
                     );

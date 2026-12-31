@@ -1,7 +1,7 @@
 import type { MissionHaulingItem, ShopLocation } from '../types';
 
 const UEX_API_BASE = 'https://api.uexcorp.uk/2.0';
-const COMMODITY_CACHE_KEY = 'hangar_ledger_uex_commodities_v2';
+const COMMODITY_CACHE_KEY = 'hangar_ledger_uex_commodities_v3';
 const COMMODITY_TTL_MS = 60 * 60 * 1000; // 1 hour
 
 export interface CommodityBuyLocation {
@@ -27,6 +27,8 @@ export interface CommoditySellLocation {
   starSystem: string;
   priceSell: number;
   scuDemand: number;
+  containerSizes: number[];
+  maxContainerSize?: number;
   updatedAt?: number;
 }
 
@@ -93,6 +95,7 @@ interface RawUexTerminalRow {
   planet_name?: string | null;
   moon_name?: string | null;
   star_system_name?: string | null;
+  max_container_size?: number | null;
 }
 
 type CompactBuyTuple = [
@@ -118,6 +121,8 @@ type CompactSellTuple = [
   starSystem: string,
   priceSell: number,
   scuDemand: number,
+  containerSizes: number[],
+  maxContainerSize: number | null,
   updatedAt: number | null,
 ];
 
@@ -353,6 +358,8 @@ function hydrateFromStorage(): CommodityMarketIndex | null {
             starSystem,
             priceSell,
             scuDemand,
+            containerSizes,
+            maxContainerSize,
             updatedAt,
           ]) => ({
             terminalId,
@@ -363,6 +370,8 @@ function hydrateFromStorage(): CommodityMarketIndex | null {
             starSystem: starSystem || 'Unknown',
             priceSell,
             scuDemand,
+            containerSizes: Array.isArray(containerSizes) ? containerSizes : [],
+            ...(maxContainerSize != null ? { maxContainerSize } : {}),
             ...(updatedAt != null ? { updatedAt } : {}),
           }),
         ),
@@ -485,6 +494,14 @@ export async function fetchCommodityMarketIndex(
 
         const priceSell = Math.round(Number(row.price_sell || 0));
         if (Number.isFinite(priceSell) && priceSell > 0) {
+          const sellSizes = parseContainerSizes(row.container_sizes);
+          const termMax = Number(term?.max_container_size || 0);
+          const maxContainerSize =
+            sellSizes.length > 0
+              ? sellSizes[sellSizes.length - 1]
+              : termMax > 0
+                ? Math.round(termMax)
+                : undefined;
           const sellEntry: CommoditySellLocation = {
             terminalId: terminalId || terminalName.length,
             terminalName,
@@ -494,6 +511,8 @@ export async function fetchCommodityMarketIndex(
             starSystem,
             priceSell,
             scuDemand: Math.max(0, Math.round(Number(row.scu_sell || 0))),
+            containerSizes: sellSizes,
+            ...(maxContainerSize != null ? { maxContainerSize } : {}),
             ...(updatedAt != null ? { updatedAt } : {}),
           };
           let sList = sellByName.get(cKey);
@@ -519,7 +538,7 @@ export async function fetchCommodityMarketIndex(
         );
       }
 
-      // Deduplicate & sort sell locations (highest price first, keep top 12 to keep cache lean)
+      // Deduplicate & sort sell locations (highest price first)
       for (const [k, list] of sellByName) {
         const dedup = new Map<string, CommoditySellLocation>();
         for (const loc of list) {
@@ -529,9 +548,7 @@ export async function fetchCommodityMarketIndex(
         }
         sellByName.set(
           k,
-          Array.from(dedup.values())
-            .sort((a, b) => b.priceSell - a.priceSell)
-            .slice(0, 12),
+          Array.from(dedup.values()).sort((a, b) => b.priceSell - a.priceSell),
         );
       }
 
@@ -586,6 +603,8 @@ export async function fetchCommodityMarketIndex(
             loc.starSystem,
             loc.priceSell,
             loc.scuDemand,
+            loc.containerSizes,
+            loc.maxContainerSize ?? null,
             loc.updatedAt ?? null,
           ]);
         }
@@ -665,9 +684,100 @@ export function commodityLocationToShopLocation(loc: CommodityBuyLocation): Shop
   };
 }
 
+export interface CratePurchaseCalculation {
+  requestedScu: number;
+  effectiveScu: number;
+  minCrate: number | null;
+  /** True when requestedScu is smaller than the terminal's smallest available crate */
+  adjustedForMin: boolean;
+  /** True when requestedScu >= minCrate but had to round up to a valid combination of available crate sizes */
+  adjustedForStep: boolean;
+}
+
+/**
+ * Computes the minimum purchasable SCU at a terminal given its supported crate sizes
+ * (e.g. requesting 2 SCU at a terminal with [8, 16] SCU crates requires buying 8 SCU).
+ */
+export function computeEffectiveCratePurchase(
+  requestedScu: number,
+  containerSizes?: number[],
+): CratePurchaseCalculation {
+  const req = Math.max(1, Math.round(requestedScu || 1));
+  const validSizes = (containerSizes || [])
+    .filter((n) => Number.isFinite(n) && n > 0)
+    .map((n) => Math.round(n))
+    .sort((a, b) => a - b);
+
+  if (validSizes.length === 0) {
+    return {
+      requestedScu: req,
+      effectiveScu: req,
+      minCrate: null,
+      adjustedForMin: false,
+      adjustedForStep: false,
+    };
+  }
+
+  const minCrate = validSizes[0];
+  if (req < minCrate) {
+    return {
+      requestedScu: req,
+      effectiveScu: minCrate,
+      minCrate,
+      adjustedForMin: true,
+      adjustedForStep: false,
+    };
+  }
+
+  // If 1 SCU crate is available, any integer SCU >= 1 is exact
+  if (minCrate === 1) {
+    return {
+      requestedScu: req,
+      effectiveScu: req,
+      minCrate,
+      adjustedForMin: false,
+      adjustedForStep: false,
+    };
+  }
+
+  // Find smallest achievable sum >= req using unbounded combinations of validSizes
+  const maxTarget = req + minCrate;
+  const reachable = new Uint8Array(maxTarget + 1);
+  reachable[0] = 1;
+  for (let s = 1; s <= maxTarget; s++) {
+    for (let i = 0; i < validSizes.length; i++) {
+      const sz = validSizes[i];
+      if (sz <= s && reachable[s - sz]) {
+        reachable[s] = 1;
+        break;
+      }
+    }
+  }
+
+  let effectiveScu = Math.ceil(req / minCrate) * minCrate;
+  for (let s = req; s <= maxTarget; s++) {
+    if (reachable[s]) {
+      effectiveScu = s;
+      break;
+    }
+  }
+
+  return {
+    requestedScu: req,
+    effectiveScu,
+    minCrate,
+    adjustedForMin: false,
+    adjustedForStep: effectiveScu > req,
+  };
+}
+
 export interface HubMaterialCoverage {
   item: MissionHaulingItem;
   location: CommodityBuyLocation;
+  effectiveScu: number;
+  adjustedForMin: boolean;
+  adjustedForStep: boolean;
+  minCrate: number | null;
   lineTotal: number;
   hasEnoughStock: boolean;
 }
@@ -760,11 +870,25 @@ export function computeMultiMaterialSourcingPlan(
         terminalMap.set(tKey, entry);
       }
       if (!entry.covered.has(item)) {
+        const calc =
+          item.unit === 'SCU'
+            ? computeEffectiveCratePurchase(item.minAmount, loc.containerSizes)
+            : {
+                requestedScu: item.minAmount,
+                effectiveScu: item.minAmount,
+                minCrate: null,
+                adjustedForMin: false,
+                adjustedForStep: false,
+              };
         entry.covered.set(item, {
           item,
           location: loc,
-          lineTotal: Math.round(loc.priceBuy * item.minAmount),
-          hasEnoughStock: loc.scuAvailable >= item.minAmount,
+          effectiveScu: calc.effectiveScu,
+          adjustedForMin: calc.adjustedForMin,
+          adjustedForStep: calc.adjustedForStep,
+          minCrate: calc.minCrate,
+          lineTotal: Math.round(loc.priceBuy * calc.effectiveScu),
+          hasEnoughStock: loc.scuAvailable >= calc.effectiveScu,
         });
       }
     }

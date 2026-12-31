@@ -26,6 +26,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import {
   commodityLocationToShopLocation,
+  computeEffectiveCratePurchase,
   computeMultiMaterialSourcingPlan,
   fetchCommodityMarketIndex,
   lookupCommodityBuyLocations,
@@ -45,8 +46,10 @@ interface MaterialFinderViewProps {
 }
 
 const STAR_SYSTEMS = ['All', 'Stanton', 'Pyro', 'Nyx'] as const;
+const SELL_CRATE_SIZES = [1, 2, 4, 8, 16, 24, 32] as const;
 type SystemFilter = (typeof STAR_SYSTEMS)[number];
 type BuySortMode = 'price' | 'stock' | 'name';
+type SellSortMode = 'price' | 'demand' | 'name';
 
 interface BasketEntry {
   name: string;
@@ -77,6 +80,100 @@ function formatAge(tsSeconds?: number): string | null {
   return `${Math.floor(hrs / 24)}d ago`;
 }
 
+function CrateSizeBadges({
+  sizes,
+  requestedScu,
+}: {
+  sizes: number[];
+  requestedScu: number;
+}) {
+  if (sizes.length === 0) return null;
+  const minCrate = sizes[0];
+  const forcesMin = requestedScu < minCrate;
+
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+      <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-slate-500 dark:text-fd-khaki">
+        Crates (SCU):
+      </span>
+      <div className="flex flex-wrap items-center gap-1">
+        {sizes.map((sz) => {
+          const isForcedMinBox = forcesMin && sz === minCrate;
+          const fitsRequest = sz <= requestedScu;
+          return (
+            <span
+              key={sz}
+              className={`inline-flex min-w-[26px] items-center justify-center rounded-[3px] border px-1.5 py-0.5 font-mono text-[11px] font-bold leading-none tabular-nums select-none ${
+                isForcedMinBox
+                  ? 'border-amber-500/70 bg-amber-500/18 text-amber-800 dark:border-amber-400/60 dark:bg-amber-400/18 dark:text-amber-300'
+                  : fitsRequest
+                    ? 'border-fd-olive/45 bg-fd-olive/12 text-fd-charcoal dark:border-fd-olive-pale/45 dark:bg-fd-olive/30 dark:text-fd-cream'
+                    : 'border-slate-300/90 bg-fd-cream-card text-slate-500 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki'
+              }`}
+              title={
+                isForcedMinBox
+                  ? `Minimum available crate size (${sz} SCU)`
+                  : `${sz} SCU container`
+              }
+            >
+              {sz}
+            </span>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function SellCrateSizeBadges({
+  sizes,
+  maxSize,
+  selectedBoxSize,
+}: {
+  sizes: number[];
+  maxSize?: number;
+  selectedBoxSize: number | null;
+}) {
+  if (sizes.length === 0 && maxSize == null) return null;
+  const effectiveMax = sizes.length > 0 ? sizes[sizes.length - 1] : maxSize!;
+  const isTooSmall = selectedBoxSize != null && effectiveMax < selectedBoxSize;
+
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+      <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-slate-500 dark:text-fd-khaki">
+        Accepts (SCU):
+      </span>
+      {sizes.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-1">
+          {sizes.map((sz) => {
+            const isMatchedBox = selectedBoxSize != null && sz === selectedBoxSize;
+            const isMaxReject = isTooSmall && sz === effectiveMax;
+            return (
+              <span
+                key={sz}
+                className={`inline-flex min-w-[26px] items-center justify-center rounded-[3px] border px-1.5 py-0.5 font-mono text-[11px] font-bold leading-none tabular-nums select-none ${
+                  isMatchedBox
+                    ? 'border-emerald-600/70 bg-emerald-600/18 text-emerald-800 dark:border-emerald-400/60 dark:bg-emerald-400/18 dark:text-emerald-300'
+                    : isMaxReject
+                      ? 'border-fd-vermilion/60 bg-fd-vermilion/15 text-fd-vermilion dark:text-red-300'
+                      : 'border-fd-olive/40 bg-fd-olive/10 text-fd-charcoal dark:border-fd-olive-pale/40 dark:bg-fd-olive/25 dark:text-fd-cream'
+                }`}
+                title={`Accepts ${sz} SCU containers`}
+              >
+                {sz}
+              </span>
+            );
+          })}
+        </div>
+      ) : (
+        <span className="rounded-[3px] border border-slate-300 bg-fd-cream-card px-1.5 py-0.5 font-mono text-[11px] font-bold text-fd-charcoal dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream">
+          Up to {effectiveMax} SCU
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function MaterialFinderView({
   selectedMaterialSlug,
   shoppingItems,
@@ -104,7 +201,10 @@ export function MaterialFinderView({
   const [inStockOnly, setInStockOnly] = useState(false);
   const [terminalSearch, setTerminalSearch] = useState('');
   const [buySort, setBuySort] = useState<BuySortMode>('price');
+  const [sellSort, setSellSort] = useState<SellSortMode>('price');
   const [singleOrderQty, setSingleOrderQty] = useState(10);
+  const [sellBoxSize, setSellBoxSize] = useState<number | null>(null);
+  const [hideIncompatibleSell, setHideIncompatibleSell] = useState(true);
 
   // Multi-material basket state
   const [basket, setBasket] = useState<BasketEntry[]>([]);
@@ -223,7 +323,10 @@ export function MaterialFinderView({
       list = list.filter((l) => l.starSystem.toLowerCase() === detailSystem.toLowerCase());
     }
     if (inStockOnly) {
-      list = list.filter((l) => l.scuAvailable >= singleOrderQty);
+      list = list.filter((l) => {
+        const calc = computeEffectiveCratePurchase(singleOrderQty, l.containerSizes);
+        return l.scuAvailable >= calc.effectiveScu;
+      });
     }
     const q = terminalSearch.trim().toLowerCase();
     if (q) {
@@ -242,16 +345,38 @@ export function MaterialFinderView({
         return a.priceBuy - b.priceBuy;
       }
       if (buySort === 'name') return a.terminalName.localeCompare(b.terminalName);
+      const aTotal =
+        a.priceBuy * computeEffectiveCratePurchase(singleOrderQty, a.containerSizes).effectiveScu;
+      const bTotal =
+        b.priceBuy * computeEffectiveCratePurchase(singleOrderQty, b.containerSizes).effectiveScu;
+      if (aTotal !== bTotal) return aTotal - bTotal;
       return a.priceBuy - b.priceBuy;
     });
     return list;
   }, [selectedEntry, detailSystem, inStockOnly, singleOrderQty, terminalSearch, buySort]);
+
+  const sellLocationAcceptsBox = (
+    loc: { containerSizes: number[]; maxContainerSize?: number },
+    boxSize: number | null,
+  ): boolean => {
+    if (boxSize == null) return true;
+    if (loc.containerSizes.length > 0) {
+      return loc.containerSizes.includes(boxSize);
+    }
+    if (loc.maxContainerSize != null) {
+      return loc.maxContainerSize >= boxSize;
+    }
+    return true;
+  };
 
   const selectedSellLocations = useMemo(() => {
     if (!selectedEntry) return [];
     let list = [...selectedEntry.sellLocations];
     if (detailSystem !== 'All') {
       list = list.filter((l) => l.starSystem.toLowerCase() === detailSystem.toLowerCase());
+    }
+    if (sellBoxSize != null && hideIncompatibleSell) {
+      list = list.filter((l) => sellLocationAcceptsBox(l, sellBoxSize));
     }
     const q = terminalSearch.trim().toLowerCase();
     if (q) {
@@ -264,8 +389,16 @@ export function MaterialFinderView({
           l.starSystem.toLowerCase().includes(q),
       );
     }
+    list.sort((a, b) => {
+      if (sellSort === 'demand') {
+        if (b.scuDemand !== a.scuDemand) return b.scuDemand - a.scuDemand;
+        return b.priceSell - a.priceSell;
+      }
+      if (sellSort === 'name') return a.terminalName.localeCompare(b.terminalName);
+      return b.priceSell - a.priceSell;
+    });
     return list;
-  }, [selectedEntry, detailSystem, terminalSearch]);
+  }, [selectedEntry, detailSystem, sellBoxSize, hideIncompatibleSell, terminalSearch, sellSort]);
 
   const detailSystemCounts = useMemo(() => {
     const counts: Record<SystemFilter, number> = { All: 0, Stanton: 0, Pyro: 0, Nyx: 0 };
@@ -350,7 +483,8 @@ export function MaterialFinderView({
     loc: CommodityBuyLocation,
     qty: number,
   ) => {
-    const safeQty = Math.max(1, Math.round(qty || 1));
+    const calc = computeEffectiveCratePurchase(qty, loc.containerSizes);
+    const safeQty = calc.effectiveScu;
     const now = new Date().toISOString();
     const shops = entry.buyLocations.map(commodityLocationToShopLocation);
     const poItem: ShoppingListItem = {
@@ -371,7 +505,10 @@ export function MaterialFinderView({
       createdAt: now,
     };
     onSavePurchaseOrder([poItem]);
-    setAddedFeedback(`Added ${safeQty} SCU ${entry.name} (${loc.terminalName}) to Manifest.`);
+    const minNote = calc.adjustedForMin ? ` (${calc.minCrate} SCU min crate)` : '';
+    setAddedFeedback(
+      `Added ${safeQty} SCU ${entry.name}${minNote} at ${loc.terminalName} to Manifest.`,
+    );
   };
 
   const handleCommitBasketOrder = () => {
@@ -1235,19 +1372,183 @@ export function MaterialFinderView({
                         </div>
                       </div>
 
-                      {selectedEntry.lowestBuyPrice != null && (
-                        <div className="text-right">
-                          <div className="font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-slate-500 dark:text-fd-khaki">
-                            Est. Best Total
+                      {selectedBuyLocations.length > 0 &&
+                        (() => {
+                          let bestTotal = Infinity;
+                          let bestEffective = singleOrderQty;
+                          for (const loc of selectedBuyLocations) {
+                            const c = computeEffectiveCratePurchase(
+                              singleOrderQty,
+                              loc.containerSizes,
+                            );
+                            const tot = Math.round(loc.priceBuy * c.effectiveScu);
+                            if (tot < bestTotal) {
+                              bestTotal = tot;
+                              bestEffective = c.effectiveScu;
+                            }
+                          }
+                          if (!Number.isFinite(bestTotal)) return null;
+                          return (
+                            <div className="text-right">
+                              <div className="font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-slate-500 dark:text-fd-khaki">
+                                Best Available Total
+                                {bestEffective > singleOrderQty ? ` (${bestEffective} SCU min)` : ''}
+                              </div>
+                              <div className="font-mono text-base font-bold tabular-nums text-amber-700 dark:text-amber-400">
+                                {bestTotal.toLocaleString()}{' '}
+                                <span className="text-xs font-semibold">aUEC</span>
+                              </div>
+                            </div>
+                          );
+                        })()}
+                    </div>
+                  )}
+
+                  {/* Prominent Sell Quantity & Crate Size Bar */}
+                  {detailTab === 'sell' && (
+                    <div className="space-y-3 rounded-[5px] border border-emerald-600/40 bg-emerald-600/6 px-4 py-3 dark:border-emerald-500/40 dark:bg-emerald-500/10">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <label
+                            htmlFor="mf-sell-qty"
+                            className="font-display text-xs font-bold uppercase tracking-[0.09em] text-fd-charcoal dark:text-fd-cream"
+                          >
+                            Sell Quantity
+                          </label>
+
+                          <div className="inline-flex items-center rounded-[5px] border-2 border-emerald-600/70 bg-fd-cream-card shadow-xs focus-within:border-emerald-600 focus-within:ring-2 focus-within:ring-emerald-500/25 dark:border-emerald-500/70 dark:bg-fd-charcoal">
+                            <button
+                              type="button"
+                              onClick={() => setSingleOrderQty((q) => Math.max(1, q - 1))}
+                              className="flex h-10 w-9 items-center justify-center border-r border-slate-200 text-fd-charcoal transition hover:bg-fd-cream-subtle hover:text-emerald-700 dark:border-fd-steel dark:text-fd-cream dark:hover:bg-fd-steel cursor-pointer"
+                              aria-label="Decrease Sell SCU"
+                            >
+                              <Minus className="h-4 w-4" />
+                            </button>
+                            <input
+                              id="mf-sell-qty"
+                              type="number"
+                              min={1}
+                              max={9999}
+                              value={singleOrderQty}
+                              onChange={(e) =>
+                                setSingleOrderQty(
+                                  Math.max(1, Math.round(Number(e.target.value) || 1)),
+                                )
+                              }
+                              className="h-10 w-24 bg-transparent px-2 text-center font-mono text-xl font-bold tabular-nums text-fd-charcoal focus:outline-none dark:text-fd-cream"
+                            />
+                            <span className="pr-2.5 font-display text-xs font-bold uppercase tracking-[0.08em] text-emerald-700 dark:text-emerald-400">
+                              SCU
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setSingleOrderQty((q) => Math.min(9999, q + 1))}
+                              className="flex h-10 w-9 items-center justify-center border-l border-slate-200 text-fd-charcoal transition hover:bg-fd-cream-subtle hover:text-emerald-700 dark:border-fd-steel dark:text-fd-cream dark:hover:bg-fd-steel cursor-pointer"
+                              aria-label="Increase Sell SCU"
+                            >
+                              <Plus className="h-4 w-4" />
+                            </button>
                           </div>
-                          <div className="font-mono text-base font-bold tabular-nums text-amber-700 dark:text-amber-400">
-                            {Math.round(
-                              selectedEntry.lowestBuyPrice * singleOrderQty,
-                            ).toLocaleString()}{' '}
-                            <span className="text-xs font-semibold">aUEC</span>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {[1, 5, 10, 24, 32, 64, 100].map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() => setSingleOrderQty(preset)}
+                                className={`rounded-[3px] border px-2 py-1 font-mono text-xs font-bold transition cursor-pointer ${
+                                  singleOrderQty === preset
+                                    ? 'border-emerald-600 bg-emerald-600 text-fd-cream shadow-2xs'
+                                    : 'border-slate-300 bg-fd-cream-card text-slate-600 hover:border-emerald-600 hover:text-emerald-700 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki dark:hover:text-fd-cream'
+                                }`}
+                              >
+                                {preset}
+                              </button>
+                            ))}
                           </div>
                         </div>
-                      )}
+
+                        {(() => {
+                          const compatible = selectedSellLocations.filter((l) =>
+                            sellLocationAcceptsBox(l, sellBoxSize),
+                          );
+                          const best = compatible[0];
+                          if (!best) return null;
+                          const bestTotal = Math.round(best.priceSell * singleOrderQty);
+                          return (
+                            <div className="text-right">
+                              <div className="font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-slate-500 dark:text-fd-khaki">
+                                Best Payout ({singleOrderQty} SCU)
+                              </div>
+                              <div className="font-mono text-base font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                                {bestTotal.toLocaleString()}{' '}
+                                <span className="text-xs font-semibold">aUEC</span>
+                              </div>
+                            </div>
+                          );
+                        })()}
+                      </div>
+
+                      {/* Box Size Compatibility Filter */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-emerald-600/20 pt-2.5 dark:border-emerald-500/20">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-display text-[11px] font-bold uppercase tracking-[0.08em] text-fd-charcoal dark:text-fd-cream">
+                            My Crate Size:
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setSellBoxSize(null)}
+                              className={`rounded-[3px] border px-2 py-1 font-display text-[11px] font-bold uppercase tracking-[0.05em] transition cursor-pointer ${
+                                sellBoxSize == null
+                                  ? 'border-emerald-600 bg-emerald-600 text-fd-cream'
+                                  : 'border-slate-300 bg-fd-cream-card text-slate-600 hover:border-emerald-600 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki dark:hover:text-fd-cream'
+                              }`}
+                            >
+                              Any
+                            </button>
+                            {SELL_CRATE_SIZES.map((sz) => {
+                              const active = sellBoxSize === sz;
+                              return (
+                                <button
+                                  key={sz}
+                                  type="button"
+                                  onClick={() => setSellBoxSize(active ? null : sz)}
+                                  className={`min-w-[34px] rounded-[3px] border px-2 py-1 font-mono text-xs font-bold tabular-nums transition cursor-pointer ${
+                                    active
+                                      ? 'border-emerald-600 bg-emerald-600 text-fd-cream shadow-2xs'
+                                      : 'border-slate-300 bg-fd-cream-card text-fd-charcoal hover:border-emerald-600 hover:text-emerald-700 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream dark:hover:border-emerald-400'
+                                  }`}
+                                  title={`Filter terminals that accept ${sz} SCU crates`}
+                                >
+                                  {sz}
+                                </button>
+                              );
+                            })}
+                            <span className="ml-0.5 font-mono text-[10px] font-semibold uppercase text-slate-500 dark:text-fd-khaki">
+                              SCU box
+                            </span>
+                          </div>
+                        </div>
+
+                        {sellBoxSize != null && (
+                          <button
+                            type="button"
+                            onClick={() => setHideIncompatibleSell((v) => !v)}
+                            className={`inline-flex items-center gap-1 rounded-[3px] border px-2.5 py-1 font-display text-[10px] font-bold uppercase tracking-[0.05em] transition cursor-pointer ${
+                              hideIncompatibleSell
+                                ? 'border-emerald-600/60 bg-emerald-600/15 text-emerald-800 dark:text-emerald-300'
+                                : 'border-slate-300 bg-fd-cream-card text-slate-600 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki'
+                            }`}
+                          >
+                            <CheckCircle2 className="h-3 w-3" />
+                            {hideIncompatibleSell
+                              ? `Hiding terminals that reject ${sellBoxSize} SCU`
+                              : `Showing all (incompatible flagged)`}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
 
@@ -1305,15 +1606,26 @@ export function MaterialFinderView({
                           className="w-36 rounded-[4px] border border-slate-200 bg-fd-cream-subtle/60 py-1 pr-2 pl-8 text-xs text-fd-charcoal placeholder:text-slate-400 focus:border-fd-vermilion focus:outline-none sm:w-44 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream dark:placeholder:text-fd-khaki"
                         />
                       </div>
-                      {detailTab === 'buy' && (
+                      {detailTab === 'buy' ? (
                         <select
                           value={buySort}
                           onChange={(e) => setBuySort(e.target.value as BuySortMode)}
-                          aria-label="Sort terminals"
+                          aria-label="Sort buy terminals"
                           className="rounded-[4px] border border-slate-200 bg-fd-cream-subtle/60 px-2 py-1 font-display text-[11px] font-semibold uppercase text-fd-charcoal dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream cursor-pointer"
                         >
                           <option value="price">Lowest Price</option>
                           <option value="stock">Most Stock</option>
+                          <option value="name">Station A–Z</option>
+                        </select>
+                      ) : (
+                        <select
+                          value={sellSort}
+                          onChange={(e) => setSellSort(e.target.value as SellSortMode)}
+                          aria-label="Sort sell terminals"
+                          className="rounded-[4px] border border-slate-200 bg-fd-cream-subtle/60 px-2 py-1 font-display text-[11px] font-semibold uppercase text-fd-charcoal dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream cursor-pointer"
+                        >
+                          <option value="price">Highest Payout</option>
+                          <option value="demand">Most Demand</option>
                           <option value="name">Station A–Z</option>
                         </select>
                       )}
@@ -1340,8 +1652,13 @@ export function MaterialFinderView({
                     ) : (
                       <div className="space-y-2.5">
                         {selectedBuyLocations.map((loc) => {
-                          const enoughStock = loc.scuAvailable >= singleOrderQty;
-                          const lineTotal = Math.round(loc.priceBuy * singleOrderQty);
+                          const crateCalc = computeEffectiveCratePurchase(
+                            singleOrderQty,
+                            loc.containerSizes,
+                          );
+                          const effectiveScu = crateCalc.effectiveScu;
+                          const enoughStock = loc.scuAvailable >= effectiveScu;
+                          const lineTotal = Math.round(loc.priceBuy * effectiveScu);
                           const subtitle = formatLocationSubtitle(loc);
                           const age = formatAge(loc.updatedAt);
 
@@ -1380,17 +1697,17 @@ export function MaterialFinderView({
                                       {subtitle}
                                     </span>
                                   )}
-                                  {loc.containerSizes.length > 0 && (
-                                    <span className="font-mono text-[10px]">
-                                      Crates: {loc.containerSizes.join('/')} SCU
-                                    </span>
-                                  )}
                                   {age && (
                                     <span className="font-mono text-[10px] opacity-75">
                                       Updated {age}
                                     </span>
                                   )}
                                 </div>
+
+                                <CrateSizeBadges
+                                  sizes={loc.containerSizes}
+                                  requestedScu={singleOrderQty}
+                                />
                               </div>
 
                               <div className="flex shrink-0 items-center gap-3">
@@ -1400,8 +1717,18 @@ export function MaterialFinderView({
                                     <span className="text-[10px] font-semibold">aUEC</span>
                                   </div>
                                   <div className="font-mono text-[10px] tabular-nums text-slate-500 dark:text-fd-khaki">
-                                    {loc.priceBuy.toLocaleString()} / SCU × {singleOrderQty}
+                                    {loc.priceBuy.toLocaleString()} / SCU × {effectiveScu}
                                   </div>
+                                  {crateCalc.adjustedForMin && crateCalc.minCrate != null && (
+                                    <div className="mt-1 inline-block rounded-[2px] border border-amber-500/45 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-800 dark:border-amber-400/40 dark:text-amber-300">
+                                      {crateCalc.minCrate} SCU min crate
+                                    </div>
+                                  )}
+                                  {crateCalc.adjustedForStep && (
+                                    <div className="mt-1 inline-block rounded-[2px] border border-amber-500/45 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-800 dark:border-amber-400/40 dark:text-amber-300">
+                                      {effectiveScu} SCU min fit
+                                    </div>
+                                  )}
                                 </div>
 
                                 <button
@@ -1422,17 +1749,46 @@ export function MaterialFinderView({
                     )
                   ) : selectedSellLocations.length === 0 ? (
                     <div className="rounded-[5px] border border-dashed border-slate-300 bg-fd-cream-subtle/40 p-10 text-center text-xs text-slate-500 dark:border-fd-steel dark:bg-fd-charcoal/50 dark:text-fd-khaki">
-                      No sell terminals found{detailSystem !== 'All' ? ` in ${detailSystem}` : ''}.
+                      <Package className="mx-auto mb-2.5 h-7 w-7 text-slate-400 dark:text-fd-khaki" />
+                      <div className="font-display text-sm font-bold uppercase text-fd-charcoal dark:text-fd-cream">
+                        No Matching Sell Terminals
+                        {detailSystem !== 'All' ? ` in ${detailSystem}` : ''}
+                      </div>
+                      <p className="mx-auto mt-1.5 max-w-md">
+                        {sellBoxSize != null && selectedEntry.sellLocations.length > 0
+                          ? `No sell terminals${detailSystem !== 'All' ? ` in ${detailSystem}` : ''} accept ${sellBoxSize} SCU crates. Try clearing your crate size filter or switching to "All Systems".`
+                          : 'No sell terminals reported on UEX for this material.'}
+                      </p>
+                      {sellBoxSize != null && (
+                        <button
+                          type="button"
+                          onClick={() => setSellBoxSize(null)}
+                          className="mt-3 rounded-[4px] border border-emerald-600 bg-emerald-600/12 px-3 py-1.5 font-display text-xs font-bold uppercase text-emerald-700 hover:bg-emerald-600 hover:text-fd-cream dark:text-emerald-300 cursor-pointer"
+                        >
+                          Show All Crate Sizes
+                        </button>
+                      )}
                     </div>
                   ) : (
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                       {selectedSellLocations.map((loc) => {
                         const subtitle = formatLocationSubtitle(loc);
                         const age = formatAge(loc.updatedAt);
+                        const acceptsSelectedBox = sellLocationAcceptsBox(loc, sellBoxSize);
+                        const maxAccepted =
+                          loc.containerSizes.length > 0
+                            ? loc.containerSizes[loc.containerSizes.length - 1]
+                            : loc.maxContainerSize;
+                        const totalPayout = Math.round(loc.priceSell * singleOrderQty);
+
                         return (
                           <div
                             key={`${loc.terminalId}-${loc.terminalName}`}
-                            className="flex flex-wrap items-center justify-between gap-3 rounded-[5px] border border-slate-200 bg-fd-cream-subtle/45 px-4 py-3 dark:border-fd-steel dark:bg-fd-charcoal/70"
+                            className={`flex flex-wrap items-center justify-between gap-3 rounded-[5px] border px-4 py-3 transition ${
+                              acceptsSelectedBox
+                                ? 'border-slate-200 bg-fd-cream-subtle/45 hover:border-emerald-600/50 dark:border-fd-steel dark:bg-fd-charcoal/70'
+                                : 'border-fd-vermilion/40 bg-fd-vermilion/5 opacity-80 dark:border-fd-vermilion/45 dark:bg-fd-vermilion/10'
+                            }`}
                           >
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-2">
@@ -1442,17 +1798,30 @@ export function MaterialFinderView({
                                 <span className="rounded-[2px] border border-fd-olive/40 bg-fd-olive/12 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-fd-olive dark:border-fd-olive-pale/35 dark:bg-fd-olive/30 dark:text-fd-cream">
                                   {loc.starSystem}
                                 </span>
+                                {loc.scuDemand > 0 && (
+                                  <span
+                                    className={`rounded-[2px] px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                                      loc.scuDemand >= singleOrderQty
+                                        ? 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-300'
+                                        : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                                    }`}
+                                  >
+                                    Demand: {loc.scuDemand.toLocaleString()} SCU
+                                  </span>
+                                )}
+                                {!acceptsSelectedBox && sellBoxSize != null && (
+                                  <span className="rounded-[2px] border border-fd-vermilion/45 bg-fd-vermilion/15 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-fd-vermilion dark:text-red-300">
+                                    Won&apos;t accept {sellBoxSize} SCU box
+                                    {maxAccepted != null ? ` (max ${maxAccepted})` : ''}
+                                  </span>
+                                )}
                               </div>
+
                               <div className="mt-1 flex flex-wrap items-center gap-x-3 text-[11px] text-slate-500 dark:text-fd-khaki">
                                 {subtitle && (
                                   <span className="inline-flex items-center gap-1">
                                     <MapPin className="h-3 w-3" />
                                     {subtitle}
-                                  </span>
-                                )}
-                                {loc.scuDemand > 0 && (
-                                  <span className="font-mono text-[10px]">
-                                    Demand: {loc.scuDemand.toLocaleString()} SCU
                                   </span>
                                 )}
                                 {age && (
@@ -1461,11 +1830,22 @@ export function MaterialFinderView({
                                   </span>
                                 )}
                               </div>
+
+                              <SellCrateSizeBadges
+                                sizes={loc.containerSizes}
+                                maxSize={loc.maxContainerSize}
+                                selectedBoxSize={sellBoxSize}
+                              />
                             </div>
 
-                            <div className="text-right font-mono text-sm font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
-                              {loc.priceSell.toLocaleString()}{' '}
-                              <span className="text-[10px] font-semibold">aUEC / SCU</span>
+                            <div className="shrink-0 text-right">
+                              <div className="font-mono text-sm font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                                {totalPayout.toLocaleString()}{' '}
+                                <span className="text-[10px] font-semibold">aUEC</span>
+                              </div>
+                              <div className="font-mono text-[10px] tabular-nums text-slate-500 dark:text-fd-khaki">
+                                {loc.priceSell.toLocaleString()} / SCU × {singleOrderQty}
+                              </div>
                             </div>
                           </div>
                         );
