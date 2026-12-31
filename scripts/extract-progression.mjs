@@ -24,6 +24,7 @@ export const PROGRESSION_DCB_FILTERS = [
   ['**/crafting/blueprintrewards/**', 'Exporting blueprint mission reward pools from Game2.dcb...'],
   ['**/crafting/craftedproperties/**', 'Exporting crafting quality property defs from Game2.dcb...'],
   ['**/crafting/blueprintcategories/**', 'Exporting blueprint categories from Game2.dcb...'],
+  ['**/crafting/qualityquantization/**', 'Exporting material quality quantization bands from Game2.dcb...'],
   ['**/entities/scitem/weapons/**', 'Exporting FPS weapons & ammo from Game2.dcb...'],
   ['**/entities/scitem/characters/**', 'Exporting FPS armor & wearables from Game2.dcb...'],
   ['**/entities/scitem/carryables/**', 'Exporting carryables & crafting minerals from Game2.dcb...'],
@@ -107,19 +108,68 @@ function round(n, decimals = 2) {
 }
 
 // ============================================================================
-// 1. Resource Type Database & Crafted Property Names
+// 1. Resource Type Database, Quality Quantization & Crafted Property Names
 // ============================================================================
 
-function loadResourceTypes(dcbDir, locMap, localize) {
+function normalizeMaterialKey(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/^resourcetype\./, '')
+    .replace(/^quantization_/, '')
+    .replace(/^(?:raw|ore)_?/, '')
+    .replace(/_(?:raw|ore)$/, '')
+    .replace(/[^a-z0-9]+/g, '')
+    .trim();
+}
+
+function loadQualityQuantizations(dcbDir) {
+  const byPath = new Map();
+  const byKey = new Map();
+  const dir = path.join(dcbDir, 'libs', 'foundry', 'records', 'crafting', 'qualityquantization');
+  for (const file of walkJsonFiles(dir)) {
+    try {
+      const rec = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const rawBands = rec._RecordValue_?.qualityQuantization?.bands || [];
+      if (rawBands.length === 0) continue;
+      const bands = rawBands
+        .map((b, idx) => ({
+          band: `B${idx + 1}`,
+          start: Number(b.start ?? 0),
+          end: Number(b.end ?? 1000),
+          value: Number(b.mappedValue ?? 0),
+        }))
+        .sort((a, b) => a.value - b.value);
+      const rel = path.relative(dcbDir, file).replace(/\\/g, '/').toLowerCase();
+      byPath.set(rel, bands);
+      const stem = path.basename(file, '.json');
+      const key = normalizeMaterialKey(stem);
+      if (key && !byKey.has(key)) byKey.set(key, bands);
+    } catch {
+      // ignore
+    }
+  }
+  return { byPath, byKey };
+}
+
+function loadResourceTypes(dcbDir, locMap, localize, quantizations) {
   const byId = new Map();
   const byName = new Map();
+  const bandsById = new Map();
+  const bandsByKey = new Map();
+
+  if (quantizations) {
+    for (const [k, v] of quantizations.byKey) bandsByKey.set(k, v);
+  }
+
   const file = path.join(dcbDir, 'libs', 'foundry', 'records', 'resourcetypedatabase', 'resourcetypedatabase.json');
-  if (!fs.existsSync(file)) return { byId, byName };
+  if (!fs.existsSync(file)) return { byId, byName, bandsById, bandsByKey };
   try {
     const rec = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const allResources = [];
     const walkGroup = (g) => {
       if (!g || typeof g !== 'object') return;
       for (const r of g.resources || []) {
+        allResources.push(r);
         const id = String(r._RecordId_ || '').toLowerCase();
         const recName = String(r._RecordName_ || '');
         const locName = localize(locMap, r.displayName);
@@ -127,14 +177,44 @@ function loadResourceTypes(dcbDir, locMap, localize) {
         const displayName = !isPlaceholderText(locName) ? locName : fallback;
         if (id) byId.set(id, displayName);
         if (recName) byName.set(recName.toLowerCase(), displayName);
+
+        // Extract direct qualityQuantization reference if present
+        if (quantizations) {
+          const craftProp = (r.properties || []).find(
+            (p) => p._Type_ === 'ResourceTypeCraftingData' && p.qualityQuantization?.qualityQuantizationRecord,
+          );
+          const qqRel = normalizeRecordPath(craftProp?.qualityQuantization?.qualityQuantizationRecord);
+          const bands = qqRel ? quantizations.byPath.get(qqRel) : null;
+          if (bands) {
+            if (id) bandsById.set(id, bands);
+            const mk = normalizeMaterialKey(recName);
+            if (mk && !bandsByKey.has(mk)) bandsByKey.set(mk, bands);
+            const dk = normalizeMaterialKey(displayName);
+            if (dk && !bandsByKey.has(dk)) bandsByKey.set(dk, bands);
+          }
+        }
       }
       for (const sub of g.groups || []) walkGroup(sub);
     };
     for (const g of rec._RecordValue_?.groups || []) walkGroup(g);
+
+    // Second pass: inherit quantization bands for refined resources whose properties array is empty (e.g. Ouratite <- RawOuratite)
+    if (quantizations) {
+      for (const r of allResources) {
+        const id = String(r._RecordId_ || '').toLowerCase();
+        if (!id || bandsById.has(id)) continue;
+        const recName = String(r._RecordName_ || '');
+        const displayName = byId.get(id) || '';
+        const bands =
+          bandsByKey.get(normalizeMaterialKey(recName)) ||
+          bandsByKey.get(normalizeMaterialKey(displayName));
+        if (bands) bandsById.set(id, bands);
+      }
+    }
   } catch {
     // ignore
   }
-  return { byId, byName };
+  return { byId, byName, bandsById, bandsByKey };
 }
 
 function loadCraftedProperties(dcbDir, locMap, localize) {
@@ -607,15 +687,44 @@ function parseModifiersFromContext(contextArr, craftedPropsByPath) {
     for (const m of list) {
       const propRel = normalizeRecordPath(m.gameplayPropertyRecord);
       const propMeta = propRel ? craftedPropsByPath.get(propRel) : null;
-      const vr = (m.valueRanges || [])[0];
-      if (!vr) continue;
+      const rawRanges = (m.valueRanges || []).filter((vr) => vr && typeof vr === 'object');
+      if (rawRanges.length === 0) continue;
+
+      const isAdditive = rawRanges.some(
+        (vr) =>
+          vr._Type_ === 'CraftingGameplayPropertyModifierValueRange_LinearIntegerAdditive' ||
+          'additiveModifierAtStart' in vr,
+      );
+
+      const ranges = rawRanges
+        .map((vr) => ({
+          startQuality: Number(vr.startQuality ?? 0),
+          endQuality: Number(vr.endQuality ?? 1000),
+          startValue: Number(
+            isAdditive
+              ? (vr.additiveModifierAtStart ?? 0)
+              : (vr.modifierAtStart ?? 1),
+          ),
+          endValue: Number(
+            isAdditive
+              ? (vr.additiveModifierAtEnd ?? 0)
+              : (vr.modifierAtEnd ?? 1),
+          ),
+        }))
+        .sort((a, b) => a.startQuality - b.startQuality);
+
+      const propKey = propMeta?.key || humanizeIdentifier(propRel || 'stat');
+      const propName = propMeta?.name || humanizeIdentifier(propRel || 'Stat');
+      const unit =
+        propMeta?.unit ||
+        (isAdditive && propName.toLowerCase().includes('pip') ? 'pip' : undefined);
+
       modifiers.push({
-        propertyKey: propMeta?.key || humanizeIdentifier(propRel || 'stat'),
-        propertyName: propMeta?.name || humanizeIdentifier(propRel || 'Stat'),
-        startQuality: Number(vr.startQuality ?? 0),
-        endQuality: Number(vr.endQuality ?? 1000),
-        modifierAtStart: Number(vr.modifierAtStart ?? 1),
-        modifierAtEnd: Number(vr.modifierAtEnd ?? 1),
+        propertyKey: propKey,
+        propertyName: propName,
+        mode: isAdditive ? 'additive' : 'linear',
+        ...(unit ? { unit } : {}),
+        ranges,
       });
     }
   }
@@ -634,6 +743,10 @@ function extractRecipeSlots(costNode, inheritedSlotName, inheritedModifiers, dep
       resourceTypes.byName.get(resRecName) ||
       humanizeIdentifier(costNode.resource?._RecordName_ || 'Material');
     const scu = round(Number(costNode.quantity?.standardCargoUnits || 0), 4) || 0;
+    const qualityBands =
+      resourceTypes.bandsById.get(resId) ||
+      resourceTypes.bandsByKey.get(normalizeMaterialKey(resRecName)) ||
+      resourceTypes.bandsByKey.get(normalizeMaterialKey(materialName));
     return [
       {
         slotName: inheritedSlotName || 'Material',
@@ -641,6 +754,7 @@ function extractRecipeSlots(costNode, inheritedSlotName, inheritedModifiers, dep
         kind: 'resource',
         scu,
         minQuality: Number(costNode.minQuality ?? 0),
+        ...(qualityBands ? { qualityBands } : {}),
         modifiers: inheritedModifiers,
       },
     ];
@@ -648,10 +762,22 @@ function extractRecipeSlots(costNode, inheritedSlotName, inheritedModifiers, dep
 
   if (costNode._Type_ === 'CraftingCost_Item') {
     const ent = loadRecord(costNode.entityClass);
-    const attach = ent?._RecordValue_?.Components?.find((c) => c._Type_ === 'SAttachableComponentParams')?.AttachDef;
+    const comps = ent?._RecordValue_?.Components || [];
+    const attach = comps.find((c) => c._Type_ === 'SAttachableComponentParams')?.AttachDef;
     const locName = localize(locMap, attach?.Localization?.Name);
     const fallback = path.basename(normalizeRecordPath(costNode.entityClass) || 'item', '.json').replace(/_/g, ' ');
     const materialName = !isPlaceholderText(locName) ? locName : fallback;
+
+    // Resolve quality quantization via ResourceContainer.defaultComposition (e.g. Sadaryx, Dolivine, Hadanite gems)
+    const resComp = comps.find((c) => c._Type_ === 'ResourceContainer');
+    const compEntry = resComp?.defaultComposition?.[0]?.entry;
+    const compResId = String(compEntry?._RecordId_ || '').toLowerCase();
+    const compResName = String(compEntry?._RecordName_ || '');
+    const qualityBands =
+      (compResId && resourceTypes.bandsById.get(compResId)) ||
+      (compResName && resourceTypes.bandsByKey.get(normalizeMaterialKey(compResName))) ||
+      resourceTypes.bandsByKey.get(normalizeMaterialKey(materialName));
+
     return [
       {
         slotName: inheritedSlotName || 'Component',
@@ -659,6 +785,7 @@ function extractRecipeSlots(costNode, inheritedSlotName, inheritedModifiers, dep
         kind: 'item',
         quantity: Number(costNode.quantity || 1),
         minQuality: Number(costNode.minQuality ?? 0),
+        ...(qualityBands ? { qualityBands } : {}),
         modifiers: inheritedModifiers,
       },
     ];
@@ -687,8 +814,17 @@ function extractRecipeSlots(costNode, inheritedSlotName, inheritedModifiers, dep
   return [];
 }
 
+function slugifyBlueprintName(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/['"`]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'blueprint';
+}
+
 function extractBlueprints(dcbDir, loadRecord, locMap, localize, manufacturers, componentsList) {
-  const resourceTypes = loadResourceTypes(dcbDir, locMap, localize);
+  const quantizations = loadQualityQuantizations(dcbDir);
+  const resourceTypes = loadResourceTypes(dcbDir, locMap, localize, quantizations);
   const craftedPropsByPath = loadCraftedProperties(dcbDir, locMap, localize);
 
   const componentByUuid = new Map();
@@ -854,6 +990,16 @@ function extractBlueprints(dcbDir, loadRecord, locMap, localize, manufacturers, 
   }
 
   blueprints.sort((a, b) => a.name.localeCompare(b.name));
+
+  // Assign deterministic unique URL slugs (e.g. "gammamax", "abrade-scraper-module")
+  const usedSlugs = new Map();
+  for (const bp of blueprints) {
+    const base = slugifyBlueprintName(bp.name);
+    const count = usedSlugs.get(base) || 0;
+    usedSlugs.set(base, count + 1);
+    bp.slug = count === 0 ? base : `${base}-${count + 1}`;
+  }
+
   return { blueprints, blueprintByRelPath, blueprintById };
 }
 

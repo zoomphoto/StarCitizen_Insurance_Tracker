@@ -4,24 +4,38 @@ import {
   CheckCircle2,
   Clock,
   FileSearch,
+  Grid2x2,
   Minus,
+  Pickaxe,
   Plus,
   Search,
+  SlidersHorizontal,
   Star,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   computeRecipeQualityBonuses,
   evaluateBlueprintEligibility,
   evaluateMissionEligibility,
+  evaluateModifierAtQuality,
+  findBandForQuality,
+  formatAdditiveValue,
   formatCraftTime,
   formatDropOddsLabel,
+  formatModifierLegend,
+  formatModifierValueDisplay,
+  getEligibleBandsForSlot,
+  getPresetQualityForSlot,
   getUserRankForScope,
+  snapQualityToBand,
+  type QualityPreset,
+  type SliderMode,
 } from '../services/progression';
 import type {
   BlueprintCategory,
   BlueprintDefinition,
+  BlueprintIngredientSlot,
   FactionDefinition,
   MissionDefinition,
   OwnedBlueprintEntry,
@@ -38,7 +52,9 @@ interface BlueprintsViewProps {
   huntingBlueprints: string[];
   lastLogScanAt?: string;
   initialFactionId?: string;
-  initialBlueprintId?: string;
+  selectedBlueprintSlug?: string;
+  selectedBlueprintId?: string;
+  onSelectBlueprintSlug: (slug: string, replace?: boolean) => void;
   onSetRank: (factionId: string, scopeId: string, rankId: string) => void;
   onToggleOwned: (blueprintId: string) => void;
   onApplyLogMatches: (
@@ -62,6 +78,21 @@ const CATEGORY_TABS: Array<{ id: 'All' | BlueprintCategory; label: string }> = [
 
 const SYSTEMS = ['Stanton', 'Pyro', 'Nyx'] as const;
 
+const QUALITY_PRESETS: Array<{ id: QualityPreset; label: string }> = [
+  { id: 'min', label: 'Min' },
+  { id: 'base', label: 'Base' },
+  { id: 'mid', label: '50%' },
+  { id: 'max', label: 'Max' },
+];
+
+function buildDefaultSlotQualities(
+  bp: BlueprintDefinition,
+  mode: SliderMode,
+  preset: QualityPreset = 'mid',
+): number[] {
+  return bp.recipe.map((slot) => getPresetQualityForSlot(slot, preset, mode));
+}
+
 export function BlueprintsView({
   factions,
   missions,
@@ -71,7 +102,9 @@ export function BlueprintsView({
   huntingBlueprints,
   lastLogScanAt,
   initialFactionId,
-  initialBlueprintId,
+  selectedBlueprintSlug,
+  selectedBlueprintId,
+  onSelectBlueprintSlug,
   onSetRank,
   onToggleOwned,
   onApplyLogMatches,
@@ -86,8 +119,9 @@ export function BlueprintsView({
   const [hideOwned, setHideOwned] = useState(false);
   const [myBlueprintsOnly, setMyBlueprintsOnly] = useState(false);
 
-  const [selectedBpId, setSelectedBpId] = useState<string | null>(initialBlueprintId || null);
-  const [materialQuality, setMaterialQuality] = useState<number>(830);
+  const [sliderMode, setSliderMode] = useState<SliderMode>('snap');
+  /** Keyed by `${blueprintId}::${slotIndex}` so each blueprint remembers its per-slot material qualities */
+  const [slotQualityOverrides, setSlotQualityOverrides] = useState<Record<string, number>>({});
   const [missionSystemFilter, setMissionSystemFilter] = useState<string | null>(null);
   const [rightTab, setRightTab] = useState<'reputation' | 'hunting'>('reputation');
   const [scanModalOpen, setScanModalOpen] = useState(false);
@@ -102,6 +136,10 @@ export function BlueprintsView({
   );
   const blueprintsById = useMemo(
     () => new Map(blueprints.map((b) => [b.id, b])),
+    [blueprints],
+  );
+  const blueprintsBySlug = useMemo(
+    () => new Map(blueprints.map((b) => [b.slug.toLowerCase(), b])),
     [blueprints],
   );
   const huntingSet = useMemo(() => new Set(huntingBlueprints), [huntingBlueprints]);
@@ -230,18 +268,89 @@ export function BlueprintsView({
     missionsById,
   ]);
 
-  // Keep a valid selected blueprint
+  // Resolve selected blueprint from route slug -> route id -> first filtered item
   const selectedBp = useMemo(() => {
-    if (selectedBpId && blueprintsById.has(selectedBpId)) {
-      return blueprintsById.get(selectedBpId)!;
+    if (selectedBlueprintSlug) {
+      const bySlug = blueprintsBySlug.get(selectedBlueprintSlug.toLowerCase());
+      if (bySlug) return bySlug;
+    }
+    if (selectedBlueprintId) {
+      const byId = blueprintsById.get(selectedBlueprintId);
+      if (byId) return byId;
     }
     return filteredBlueprints[0] || blueprints[0] || null;
-  }, [selectedBpId, blueprintsById, filteredBlueprints, blueprints]);
+  }, [
+    selectedBlueprintSlug,
+    selectedBlueprintId,
+    blueprintsBySlug,
+    blueprintsById,
+    filteredBlueprints,
+    blueprints,
+  ]);
 
-  const selectedBonuses = useMemo(
-    () => (selectedBp ? computeRecipeQualityBonuses(selectedBp, materialQuality) : []),
-    [selectedBp, materialQuality],
+  // Sync browser URL to /blueprints/<slug> when landing on bare /blueprints or legacy ?bp=id
+  useEffect(() => {
+    if (!selectedBp) return;
+    if (selectedBlueprintSlug?.toLowerCase() !== selectedBp.slug.toLowerCase()) {
+      onSelectBlueprintSlug(selectedBp.slug, true);
+    }
+  }, [selectedBp, selectedBlueprintSlug, onSelectBlueprintSlug]);
+
+  // Per-slot active qualities for the selected blueprint
+  const activeSlotQualities = useMemo(() => {
+    if (!selectedBp) return [];
+    const defaults = buildDefaultSlotQualities(selectedBp, sliderMode, 'mid');
+    return selectedBp.recipe.map((slot, idx) => {
+      const key = `${selectedBp.id}::${idx}`;
+      const raw = slotQualityOverrides[key] ?? defaults[idx];
+      if (sliderMode === 'snap') {
+        const bands = getEligibleBandsForSlot(slot);
+        if (bands.length > 0) {
+          return (snapQualityToBand(raw, bands) || bands[0]).value;
+        }
+      }
+      return Math.max(slot.minQuality || 0, Math.min(1000, raw));
+    });
+  }, [selectedBp, sliderMode, slotQualityOverrides]);
+
+  const combinedCraftedStats = useMemo(
+    () => (selectedBp ? computeRecipeQualityBonuses(selectedBp, activeSlotQualities) : []),
+    [selectedBp, activeSlotQualities],
   );
+
+  const handleSetSlotQuality = (slotIndex: number, quality: number) => {
+    if (!selectedBp) return;
+    const key = `${selectedBp.id}::${slotIndex}`;
+    setSlotQualityOverrides((prev) => ({ ...prev, [key]: quality }));
+  };
+
+  const handleApplyPresetAllSlots = (preset: QualityPreset) => {
+    if (!selectedBp) return;
+    setSlotQualityOverrides((prev) => {
+      const next = { ...prev };
+      selectedBp.recipe.forEach((slot, idx) => {
+        next[`${selectedBp.id}::${idx}`] = getPresetQualityForSlot(slot, preset, sliderMode);
+      });
+      return next;
+    });
+  };
+
+  const handleSwitchSliderMode = (nextMode: SliderMode) => {
+    setSliderMode(nextMode);
+    if (nextMode === 'snap' && selectedBp) {
+      setSlotQualityOverrides((prev) => {
+        const next = { ...prev };
+        selectedBp.recipe.forEach((slot, idx) => {
+          const key = `${selectedBp.id}::${idx}`;
+          const bands = getEligibleBandsForSlot(slot);
+          if (bands.length > 0 && key in next) {
+            next[key] = (snapQualityToBand(next[key], bands) || bands[0]).value;
+          }
+        });
+        return next;
+      });
+    }
+  };
 
   // Missions giving the selected blueprint
   const selectedMissionCards = useMemo(() => {
@@ -266,6 +375,9 @@ export function BlueprintsView({
 
   const ownedCount = Object.keys(ownedBlueprints).length;
   const activeFactionFilter = factionFilterId ? factionsById.get(factionFilterId) : undefined;
+  const anySlotHasBands = Boolean(
+    selectedBp?.recipe.some((s) => (s.qualityBands?.length || 0) > 0),
+  );
 
   const stepScopeRank = (
     faction: FactionDefinition,
@@ -434,13 +546,13 @@ export function BlueprintsView({
               return (
                 <div
                   key={bp.id}
-                  onClick={() => setSelectedBpId(bp.id)}
+                  onClick={() => onSelectBlueprintSlug(bp.slug, false)}
                   role="button"
                   tabIndex={0}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      setSelectedBpId(bp.id);
+                      onSelectBlueprintSlug(bp.slug, false);
                     }
                   }}
                   className={`flex items-center justify-between gap-2 px-3 py-2.5 transition cursor-pointer ${
@@ -520,7 +632,7 @@ export function BlueprintsView({
           </div>
         </div>
 
-        {/* Column 2: Selected Blueprint Details + Recipe + Material Quality Simulator */}
+        {/* Column 2: Selected Blueprint Details + Per-Slot Recipe & Snap/Free Quality Workbench */}
         <div className="space-y-4 lg:col-span-5 lg:h-[calc(100vh-270px)] lg:min-h-[540px] lg:overflow-y-auto lg:pr-1">
           {selectedBp ? (
             <>
@@ -610,40 +722,88 @@ export function BlueprintsView({
                 )}
               </div>
 
-              {/* Recipe & Quality Card */}
+              {/* Recipe & Per-Material Quality Workbench */}
               <div className="rounded-[6px] border border-slate-200 bg-fd-cream-card p-4 dark:border-fd-steel dark:bg-fd-carbon">
-                <div className="flex items-center justify-between border-b border-slate-200 pb-2.5 dark:border-fd-steel">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5 dark:border-fd-steel">
                   <h3 className="font-display text-sm font-bold uppercase tracking-[0.08em] text-fd-charcoal dark:text-fd-cream">
-                    Recipe
+                    Recipe &amp; Material Quality
                   </h3>
                   <div className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase text-slate-500 dark:text-fd-khaki">
                     <Clock className="h-3.5 w-3.5" />
-                    CRAFTS IN {formatCraftTime(selectedBp.craftTimeSeconds)} · {selectedBp.recipe.length} SLOTS
+                    {formatCraftTime(selectedBp.craftTimeSeconds)} · {selectedBp.recipe.length} SLOTS
                   </div>
                 </div>
 
-                {selectedBp.recipe.length > 0 ? (
-                  <div className="mt-3 space-y-2">
-                    {selectedBp.recipe.map((slot, idx) => (
-                      <div
-                        key={`${slot.slotName}-${slot.materialName}-${idx}`}
-                        className="flex items-center justify-between gap-3 rounded-[4px] border border-slate-200 bg-fd-cream-subtle/50 px-3 py-2.5 dark:border-fd-steel dark:bg-fd-charcoal/70"
-                      >
-                        <div>
-                          <div className="font-display text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
-                            {slot.slotName}
-                            {slot.minQuality > 0 ? ` · MIN Q${slot.minQuality}` : ''}
-                          </div>
-                          <div className="text-sm font-semibold text-fd-charcoal dark:text-fd-cream">
-                            {slot.materialName}
-                          </div>
-                        </div>
-                        <div className="font-mono text-sm font-bold text-fd-charcoal dark:text-fd-cream">
-                          {slot.kind === 'resource'
-                            ? `${slot.scu ?? 0} SCU`
-                            : `× ${slot.quantity ?? 1}`}
-                        </div>
+                {/* Slider Mode (Snap / Free) & Quality Presets Bar */}
+                {selectedBp.recipe.length > 0 && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-slate-200 bg-fd-cream-subtle/50 px-3 py-2 dark:border-fd-steel dark:bg-fd-charcoal/70">
+                    <div className="flex items-center gap-2">
+                      <span className="font-display text-[10px] font-bold uppercase tracking-[0.07em] text-slate-500 dark:text-fd-khaki">
+                        Slider:
+                      </span>
+                      <div className="inline-flex rounded-[3px] border border-slate-300 bg-fd-cream-card p-0.5 dark:border-fd-steel dark:bg-fd-carbon">
+                        <button
+                          type="button"
+                          onClick={() => handleSwitchSliderMode('free')}
+                          className={`inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 font-display text-[10px] font-semibold uppercase tracking-[0.05em] transition cursor-pointer ${
+                            sliderMode === 'free'
+                              ? 'bg-fd-vermilion text-fd-cream'
+                              : 'text-slate-600 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
+                          }`}
+                        >
+                          <SlidersHorizontal className="h-3 w-3" />
+                          Free
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!anySlotHasBands}
+                          onClick={() => handleSwitchSliderMode('snap')}
+                          title={
+                            anySlotHasBands
+                              ? 'Snap each material slider strictly to its real obtainable quality bands (B1–B8)'
+                              : 'No material quantization bands for this recipe'
+                          }
+                          className={`inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 font-display text-[10px] font-semibold uppercase tracking-[0.05em] transition disabled:opacity-40 cursor-pointer ${
+                            sliderMode === 'snap'
+                              ? 'bg-sky-600 text-white dark:bg-sky-500'
+                              : 'text-slate-600 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
+                          }`}
+                        >
+                          <Grid2x2 className="h-3 w-3" />
+                          Snap
+                        </button>
                       </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-display text-[10px] font-bold uppercase tracking-[0.07em] text-slate-500 dark:text-fd-khaki">
+                        Presets:
+                      </span>
+                      {QUALITY_PRESETS.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => handleApplyPresetAllSlots(p.id)}
+                          className="rounded-[3px] border border-slate-300 bg-fd-cream-card px-2 py-0.5 font-display text-[10px] font-semibold uppercase tracking-[0.05em] text-slate-700 transition hover:border-fd-vermilion hover:text-fd-vermilion dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream dark:hover:border-fd-vermilion cursor-pointer"
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Per-Slot Independent Material Cards */}
+                {selectedBp.recipe.length > 0 ? (
+                  <div className="mt-3 space-y-3">
+                    {selectedBp.recipe.map((slot, idx) => (
+                      <RecipeSlotCard
+                        key={`${selectedBp.id}-${slot.slotName}-${slot.materialName}-${idx}`}
+                        slot={slot}
+                        quality={activeSlotQualities[idx] ?? 500}
+                        sliderMode={sliderMode}
+                        onChangeQuality={(q) => handleSetSlotQuality(idx, q)}
+                      />
                     ))}
                   </div>
                 ) : (
@@ -652,54 +812,67 @@ export function BlueprintsView({
                   </p>
                 )}
 
-                {/* Quality of Your Materials Slider */}
-                {selectedBonuses.length > 0 && (
-                  <div className="mt-4 border-t border-slate-200 pt-3.5 dark:border-fd-steel">
-                    <div className="flex items-center justify-between">
-                      <label
-                        htmlFor="bp-quality-slider"
-                        className="font-display text-[11px] font-bold uppercase tracking-[0.08em] text-slate-600 dark:text-fd-khaki"
-                      >
-                        Quality of Your Materials
-                      </label>
-                      <span className="font-mono text-base font-bold text-fd-charcoal dark:text-fd-cream">
-                        {materialQuality}
-                      </span>
+                {/* Combined Crafted Totals Summary */}
+                {combinedCraftedStats.length > 0 && (
+                  <div className="mt-4 rounded-[4px] border border-slate-200 bg-fd-cream-subtle/60 p-3 dark:border-fd-steel dark:bg-fd-charcoal/80">
+                    <div className="font-display text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
+                      Combined Crafted Output
                     </div>
-                    <input
-                      id="bp-quality-slider"
-                      type="range"
-                      min={0}
-                      max={1000}
-                      step={5}
-                      value={materialQuality}
-                      onChange={(e) => setMaterialQuality(Number(e.target.value))}
-                      className="mt-2 w-full accent-fd-vermilion cursor-pointer"
-                    />
-                    <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5">
-                      {selectedBonuses.map((b) => {
-                        const positive = b.deltaPercent >= 0;
-                        const sign = positive ? '+' : '';
+                    <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                      {combinedCraftedStats.map((stat) => {
+                        const isAdditive = stat.mode === 'additive';
+                        const positive = isAdditive
+                          ? stat.value > 0
+                          : stat.deltaPercent > 0.05;
+                        const negative = isAdditive
+                          ? stat.value < 0
+                          : stat.deltaPercent < -0.05;
+                        const toneCls = positive
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : negative
+                            ? 'text-fd-vermilion dark:text-red-400'
+                            : 'text-slate-600 dark:text-fd-cream';
+
+                        // Check if this additive Power Pips modifier maps to the item's base Power Gen stat
+                        let computedPowerNote: string | null = null;
+                        if (
+                          isAdditive &&
+                          stat.propertyKey === 'GPP_ItemResource_PowerGeneration'
+                        ) {
+                          const basePower = selectedBp.stats?.find(
+                            (s) => s.label === 'Power Gen',
+                          );
+                          const baseNum = basePower ? Number(basePower.value) : NaN;
+                          if (Number.isFinite(baseNum)) {
+                            computedPowerNote = `${baseNum} → ${baseNum + stat.value}`;
+                          }
+                        }
+
                         return (
                           <div
-                            key={b.propertyKey}
-                            className="flex items-center justify-between text-xs"
+                            key={stat.propertyKey}
+                            className="flex items-center justify-between gap-2 rounded-[3px] border border-slate-200/80 bg-fd-cream-card px-2.5 py-1.5 text-xs dark:border-fd-steel/80 dark:bg-fd-carbon"
                           >
-                            <span className="truncate font-display text-[11px] uppercase tracking-[0.04em] text-slate-500 dark:text-fd-khaki">
-                              {b.propertyName}
+                            <span className="truncate font-display text-[11px] font-semibold uppercase tracking-[0.04em] text-slate-600 dark:text-fd-khaki">
+                              {stat.propertyName}
                             </span>
-                            <span
-                              className={`font-mono font-bold ${
-                                b.deltaPercent > 0.05
-                                  ? 'text-emerald-700 dark:text-emerald-400'
-                                  : b.deltaPercent < -0.05
-                                    ? 'text-fd-vermilion dark:text-red-400'
-                                    : 'text-slate-600 dark:text-fd-cream'
-                              }`}
-                            >
-                              {sign}
-                              {b.deltaPercent.toFixed(1)}%
-                            </span>
+                            <div className="flex shrink-0 items-baseline gap-1.5 font-mono font-bold">
+                              {!isAdditive && (
+                                <span className="text-[10px] font-normal text-slate-400 dark:text-fd-khaki">
+                                  ×{stat.value.toFixed(3)}
+                                </span>
+                              )}
+                              <span className={toneCls}>
+                                {isAdditive
+                                  ? formatAdditiveValue(stat.value, stat.unit)
+                                  : `${stat.deltaPercent >= 0 ? '+' : ''}${stat.deltaPercent.toFixed(1)}%`}
+                              </span>
+                              {computedPowerNote && (
+                                <span className="text-[10px] font-normal text-slate-500 dark:text-fd-khaki">
+                                  ({computedPowerNote})
+                                </span>
+                              )}
+                            </div>
                           </div>
                         );
                       })}
@@ -942,13 +1115,13 @@ export function BlueprintsView({
                     return (
                       <div
                         key={id}
-                        onClick={() => setSelectedBpId(bp.id)}
+                        onClick={() => onSelectBlueprintSlug(bp.slug, false)}
                         role="button"
                         tabIndex={0}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
-                            setSelectedBpId(bp.id);
+                            onSelectBlueprintSlug(bp.slug, false);
                           }
                         }}
                         className="flex items-center justify-between gap-2 px-3 py-2 hover:bg-fd-cream-subtle/60 dark:hover:bg-fd-steel/40 cursor-pointer"
@@ -1002,6 +1175,180 @@ export function BlueprintsView({
           onApplyMatches={onApplyLogMatches}
           onClose={() => setScanModalOpen(false)}
         />
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
+// Per-Slot Material Quality Card
+// ============================================================================
+
+interface RecipeSlotCardProps {
+  slot: BlueprintIngredientSlot;
+  quality: number;
+  sliderMode: SliderMode;
+  onChangeQuality: (quality: number) => void;
+}
+
+function RecipeSlotCard({
+  slot,
+  quality,
+  sliderMode,
+  onChangeQuality,
+}: RecipeSlotCardProps) {
+  const bands = useMemo(() => getEligibleBandsForSlot(slot), [slot]);
+  const useSnap = sliderMode === 'snap' && bands.length > 0;
+  const activeBand = findBandForQuality(quality, bands);
+
+  const snapIndex = useMemo(() => {
+    if (!useSnap) return 0;
+    const exactIdx = bands.findIndex((b) => b.value === quality);
+    if (exactIdx !== -1) return exactIdx;
+    const nearest = snapQualityToBand(quality, bands);
+    const nearIdx = nearest ? bands.findIndex((b) => b.value === nearest.value) : 0;
+    return Math.max(0, nearIdx);
+  }, [useSnap, bands, quality]);
+
+  const minFreeQ = Math.max(0, slot.minQuality || 0);
+
+  return (
+    <div className="rounded-[5px] border border-slate-200 bg-fd-cream-subtle/40 p-3 dark:border-fd-steel dark:bg-fd-charcoal/70">
+      {/* Slot Title + Material + Quantity */}
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div>
+          <div className="font-display text-xs font-bold uppercase tracking-[0.06em] text-sky-700 dark:text-sky-400">
+            {slot.slotName}
+          </div>
+          <div className="mt-0.5 inline-flex items-center gap-1.5 text-sm font-semibold text-fd-charcoal dark:text-fd-cream">
+            <Pickaxe className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+            <span>{slot.materialName}</span>
+          </div>
+        </div>
+
+        <div className="text-right font-mono">
+          <span className="text-sm font-bold text-fd-charcoal dark:text-fd-cream">
+            {slot.kind === 'resource' ? `${slot.scu ?? 0} SCU` : `× ${slot.quantity ?? 1}`}
+          </span>
+          {slot.minQuality > 0 && (
+            <span className="ml-1.5 text-[10px] text-slate-500 dark:text-fd-khaki">
+              (min Q{slot.minQuality})
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Independent Material Quality Slider */}
+      {slot.modifiers.length > 0 && (
+        <div className="mt-2.5">
+          <div className="flex items-center gap-3">
+            <span className="font-display text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
+              Quality
+            </span>
+
+            {useSnap ? (
+              <input
+                type="range"
+                min={0}
+                max={Math.max(0, bands.length - 1)}
+                step={1}
+                value={snapIndex}
+                onChange={(e) => {
+                  const b = bands[Number(e.target.value)];
+                  if (b) onChangeQuality(b.value);
+                }}
+                aria-label={`${slot.materialName} quality band`}
+                className="flex-1 accent-sky-500 cursor-pointer"
+              />
+            ) : (
+              <input
+                type="range"
+                min={minFreeQ}
+                max={1000}
+                step={1}
+                value={Math.max(minFreeQ, Math.min(1000, quality))}
+                onChange={(e) => onChangeQuality(Number(e.target.value))}
+                aria-label={`${slot.materialName} quality`}
+                className="flex-1 accent-fd-vermilion cursor-pointer"
+              />
+            )}
+
+            <div className="flex w-[72px] shrink-0 items-baseline justify-end gap-1.5 font-mono">
+              <span className="text-sm font-bold text-sky-700 dark:text-sky-400">
+                {quality}
+              </span>
+              {activeBand && (
+                <span className="text-[10px] font-semibold text-slate-500 dark:text-fd-khaki">
+                  {activeBand.band}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Clickable Material Snap Band Pills (B1..B8) */}
+          {bands.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1">
+              {bands.map((b) => {
+                const isActive = useSnap
+                  ? b.value === quality
+                  : activeBand?.band === b.band;
+                return (
+                  <button
+                    key={b.band}
+                    type="button"
+                    onClick={() => onChangeQuality(b.value)}
+                    title={`${b.band}: Quality ${b.value} (band ${b.start}–${b.end})`}
+                    className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[10px] transition cursor-pointer ${
+                      isActive
+                        ? 'border-sky-500 bg-sky-500/20 font-bold text-sky-800 dark:text-sky-300'
+                        : 'border-slate-200/80 bg-fd-cream-card/70 text-slate-500 hover:border-sky-500/50 hover:text-fd-charcoal dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki dark:hover:text-fd-cream'
+                    }`}
+                  >
+                    {b.value}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Per-Slot Stat Modifiers & Bracket Legend */}
+          <div className="mt-2.5 space-y-2 border-t border-slate-200/70 pt-2 dark:border-fd-steel/70">
+            {slot.modifiers.map((mod) => {
+              const val = evaluateModifierAtQuality(mod, quality);
+              const disp = formatModifierValueDisplay(mod, val);
+              const legend = formatModifierLegend(mod);
+              const toneCls =
+                disp.tone === 'positive'
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : disp.tone === 'negative'
+                    ? 'text-fd-vermilion dark:text-red-400'
+                    : 'text-slate-600 dark:text-fd-cream';
+
+              return (
+                <div key={mod.propertyKey}>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-fd-charcoal dark:text-fd-cream">
+                      {mod.propertyName}
+                    </span>
+                    <div className="flex items-baseline gap-2 font-mono font-bold">
+                      {disp.secondary && (
+                        <span className="text-[11px] font-normal text-slate-500 dark:text-fd-khaki">
+                          {disp.secondary}
+                        </span>
+                      )}
+                      <span className={toneCls}>{disp.primary}</span>
+                    </div>
+                  </div>
+                  {legend && (
+                    <div className="mt-0.5 text-center font-mono text-[10px] text-slate-500 dark:text-fd-khaki/90">
+                      {legend}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
       )}
     </div>
   );

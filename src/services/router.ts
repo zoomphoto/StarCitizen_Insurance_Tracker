@@ -4,7 +4,7 @@ export type AppRoute =
   | { page: 'parts' }
   | { page: 'reputation' }
   | { page: 'missions'; factionId?: string }
-  | { page: 'blueprints'; factionId?: string; blueprintId?: string }
+  | { page: 'blueprints'; factionId?: string; blueprintSlug?: string; blueprintId?: string }
   | { page: 'ship'; slug: string }
   | { page: 'admin' };
 
@@ -45,9 +45,12 @@ export function buildAppUrl(route: AppRoute): string {
   if (route.page === 'blueprints') {
     const params = new URLSearchParams();
     if (route.factionId) params.set('faction', route.factionId);
-    if (route.blueprintId) params.set('bp', route.blueprintId);
+    if (!route.blueprintSlug && route.blueprintId) params.set('bp', route.blueprintId);
     const qs = params.toString() ? `?${params.toString()}` : '';
-    return `${prefix}/blueprints${qs}`;
+    const slugSegment = route.blueprintSlug
+      ? `/${encodeURIComponent(route.blueprintSlug)}`
+      : '';
+    return `${prefix}/blueprints${slugSegment}${qs}`;
   }
   if (route.page === 'admin') return `${prefix}/admin`;
   if (route.page === 'ship') return `${prefix}/ship/${encodeURIComponent(route.slug)}`;
@@ -88,6 +91,16 @@ export function parseCurrentRoute(): AppRoute {
       page: 'blueprints',
       ...(factionId ? { factionId } : {}),
       ...(blueprintId ? { blueprintId } : {}),
+    };
+  }
+
+  const bpMatch = path.match(/^\/blueprints\/([^/]+)$/);
+  if (bpMatch) {
+    const factionId = params.get('faction') || undefined;
+    return {
+      page: 'blueprints',
+      blueprintSlug: decodeURIComponent(bpMatch[1]),
+      ...(factionId ? { factionId } : {}),
     };
   }
 

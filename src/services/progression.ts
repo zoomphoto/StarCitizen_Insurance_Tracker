@@ -1,5 +1,8 @@
 import type {
   BlueprintDefinition,
+  BlueprintIngredientSlot,
+  BlueprintQualityBand,
+  BlueprintQualityModifier,
   FactionDefinition,
   MissionDefinition,
   MissionRankRequirement,
@@ -159,50 +162,235 @@ export function evaluateBlueprintEligibility(
   };
 }
 
-export interface ComputedQualityBonus {
+export type QualityPreset = 'min' | 'base' | 'mid' | 'max';
+export type SliderMode = 'snap' | 'free';
+
+/**
+ * Returns valid quantization bands for a slot, filtered to values >= slot.minQuality.
+ */
+export function getEligibleBandsForSlot(slot: BlueprintIngredientSlot): BlueprintQualityBand[] {
+  const bands = slot.qualityBands || [];
+  if (bands.length === 0) return [];
+  const eligible = bands.filter((b) => b.value >= slot.minQuality);
+  return eligible.length > 0 ? eligible : bands;
+}
+
+/**
+ * Finds the band whose mapped value is nearest to the requested quality (or exact band).
+ */
+export function snapQualityToBand(
+  quality: number,
+  bands: BlueprintQualityBand[],
+): BlueprintQualityBand | null {
+  if (!bands || bands.length === 0) return null;
+  let best = bands[0];
+  let bestDist = Math.abs(quality - best.value);
+  for (let i = 1; i < bands.length; i++) {
+    const dist = Math.abs(quality - bands[i].value);
+    if (dist < bestDist) {
+      best = bands[i];
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
+/**
+ * Finds the matching quantization band label for a given quality (in Snap mode or Free mode).
+ */
+export function findBandForQuality(
+  quality: number,
+  bands: BlueprintQualityBand[] | undefined,
+): BlueprintQualityBand | null {
+  if (!bands || bands.length === 0) return null;
+  const exact = bands.find((b) => b.value === quality);
+  if (exact) return exact;
+  const inRange = bands.find((b) => quality >= b.start && quality <= b.end);
+  return inRange || snapQualityToBand(quality, bands);
+}
+
+/**
+ * Computes a preset quality value for an individual ingredient slot, honoring Snap mode bands.
+ */
+export function getPresetQualityForSlot(
+  slot: BlueprintIngredientSlot,
+  preset: QualityPreset,
+  mode: SliderMode,
+): number {
+  const minQ = Math.max(0, slot.minQuality || 0);
+  const bands = getEligibleBandsForSlot(slot);
+
+  if (mode === 'snap' && bands.length > 0) {
+    if (preset === 'min') return bands[0].value;
+    if (preset === 'max') return bands[bands.length - 1].value;
+    if (preset === 'base') {
+      // Closest band to quality 500
+      return (snapQualityToBand(500, bands) || bands[0]).value;
+    }
+    // 'mid' (50% of band steps, e.g. B4)
+    const midIdx = Math.floor((bands.length - 1) / 2);
+    return bands[midIdx].value;
+  }
+
+  if (preset === 'min') return minQ;
+  if (preset === 'max') return 1000;
+  if (preset === 'base') return Math.max(minQ, 500);
+  return Math.round((minQ + 1000) / 2);
+}
+
+/**
+ * Evaluates a single BlueprintQualityModifier (piecewise linear multiplier OR stepped additive integer)
+ * at a given material quality (0..1000).
+ */
+export function evaluateModifierAtQuality(
+  mod: BlueprintQualityModifier,
+  quality: number,
+): number {
+  const q = Math.max(0, Math.min(1000, quality));
+  const ranges = mod.ranges || [];
+  if (ranges.length === 0) return mod.mode === 'additive' ? 0 : 1;
+
+  // Find matching range (inclusive), or bridge gaps like 500 -> 501 cleanly
+  let seg = ranges.find((r) => q >= r.startQuality && q <= r.endQuality);
+  if (!seg) {
+    if (q < ranges[0].startQuality) {
+      seg = ranges[0];
+    } else if (q > ranges[ranges.length - 1].endQuality) {
+      seg = ranges[ranges.length - 1];
+    } else {
+      // Pick the first range whose endQuality >= q
+      seg = ranges.find((r) => q <= r.endQuality) || ranges[ranges.length - 1];
+    }
+  }
+
+  const span = seg.endQuality - seg.startQuality;
+  const t = span > 0 ? Math.max(0, Math.min(1, (q - seg.startQuality) / span)) : 0;
+  const rawVal = seg.startValue + t * (seg.endValue - seg.startValue);
+  return mod.mode === 'additive' ? Math.round(rawVal) : rawVal;
+}
+
+export function formatAdditiveValue(val: number, unit?: string): string {
+  const rounded = Math.round(val);
+  const sign = rounded >= 0 ? '+' : '';
+  if (!unit) return `${sign}${rounded}`;
+  const plural = Math.abs(rounded) === 1 ? unit : unit.endsWith('s') ? unit : `${unit}s`;
+  return `${sign}${rounded} ${plural}`;
+}
+
+export function formatModifierValueDisplay(mod: BlueprintQualityModifier, value: number): {
+  primary: string;
+  secondary?: string;
+  tone: 'positive' | 'negative' | 'neutral';
+} {
+  if (mod.mode === 'additive') {
+    const rounded = Math.round(value);
+    return {
+      primary: formatAdditiveValue(rounded, mod.unit),
+      tone: rounded > 0 ? 'positive' : rounded < 0 ? 'negative' : 'neutral',
+    };
+  }
+  const deltaPct = (value - 1) * 100;
+  const sign = deltaPct >= 0 ? '+' : '';
+  return {
+    primary: `${sign}${deltaPct.toFixed(1)}%`,
+    secondary: `×${value.toFixed(3)}`,
+    tone: deltaPct > 0.05 ? 'positive' : deltaPct < -0.05 ? 'negative' : 'neutral',
+  };
+}
+
+/**
+ * Formats human-readable bracket/curve legend beneath a slot's modifier readout.
+ * e.g. "Q: 0–1000 · ×0.8–1.2 · Base: 500" or "0–249: -2 pips | 250–499: -1 pip | ..."
+ */
+export function formatModifierLegend(mod: BlueprintQualityModifier): string {
+  const ranges = mod.ranges || [];
+  if (ranges.length === 0) return '';
+
+  if (mod.mode === 'additive') {
+    return ranges
+      .map((r) => {
+        const val =
+          r.startValue === r.endValue
+            ? formatAdditiveValue(r.startValue, mod.unit)
+            : `${formatAdditiveValue(r.startValue, mod.unit)}..${formatAdditiveValue(r.endValue, mod.unit)}`;
+        return `${r.startQuality}–${r.endQuality}: ${val}`;
+      })
+      .join(' | ');
+  }
+
+  const first = ranges[0];
+  const last = ranges[ranges.length - 1];
+  const baseSeg = ranges.find(
+    (r) =>
+      (r.startValue <= 1 && r.endValue >= 1) ||
+      (r.startValue >= 1 && r.endValue <= 1),
+  );
+  let baseQuality: number | null = null;
+  if (baseSeg) {
+    if (Math.abs(baseSeg.endValue - 1) < 0.001) baseQuality = baseSeg.endQuality;
+    else if (Math.abs(baseSeg.startValue - 1) < 0.001) baseQuality = baseSeg.startQuality;
+    else if (baseSeg.endValue !== baseSeg.startValue) {
+      const t = (1 - baseSeg.startValue) / (baseSeg.endValue - baseSeg.startValue);
+      baseQuality = Math.round(baseSeg.startQuality + t * (baseSeg.endQuality - baseSeg.startQuality));
+    }
+  }
+
+  return `Q: ${first.startQuality}–${last.endQuality} · ×${first.startValue}–${last.endValue}${
+    baseQuality != null ? ` · Base: ${baseQuality}` : ''
+  }`;
+}
+
+export interface ComputedCraftedStat {
   propertyKey: string;
   propertyName: string;
-  multiplier: number;
+  mode: 'linear' | 'additive';
+  unit?: string;
+  /** Multiplicative factor (for linear) or integer sum (for additive) */
+  value: number;
   deltaPercent: number;
 }
 
 /**
- * Computes aggregated stat multipliers across all recipe ingredient slots at a given
- * material quality (0..1000), matching Star Citizen's multiplicative slot modifier formula.
+ * Computes combined crafted stat effects across all ingredient slots using each slot's
+ * independent material quality. Multiplicative properties multiply across slots;
+ * additive properties (like Power Pips) sum across slots.
  */
 export function computeRecipeQualityBonuses(
   blueprint: BlueprintDefinition,
-  quality: number,
-): ComputedQualityBonus[] {
-  const clampedQ = Math.max(0, Math.min(1000, quality));
-  const combined = new Map<string, { propertyName: string; multiplier: number }>();
+  slotQualities: number[],
+): ComputedCraftedStat[] {
+  const combined = new Map<
+    string,
+    { propertyName: string; mode: 'linear' | 'additive'; unit?: string; value: number }
+  >();
 
-  for (const slot of blueprint.recipe) {
+  blueprint.recipe.forEach((slot, idx) => {
+    const q = slotQualities[idx] ?? 500;
     for (const mod of slot.modifiers) {
-      const span = mod.endQuality - mod.startQuality;
-      const t =
-        span > 0
-          ? Math.max(0, Math.min(1, (clampedQ - mod.startQuality) / span))
-          : 1;
-      const value = mod.modifierAtStart + t * (mod.modifierAtEnd - mod.modifierAtStart);
+      const val = evaluateModifierAtQuality(mod, q);
       const prev = combined.get(mod.propertyKey);
       if (prev) {
-        prev.multiplier *= value;
+        if (mod.mode === 'additive') prev.value += val;
+        else prev.value *= val;
       } else {
         combined.set(mod.propertyKey, {
           propertyName: mod.propertyName,
-          multiplier: value,
+          mode: mod.mode,
+          unit: mod.unit,
+          value: val,
         });
       }
     }
-  }
+  });
 
   return Array.from(combined.entries())
     .map(([propertyKey, info]) => ({
       propertyKey,
       propertyName: info.propertyName,
-      multiplier: info.multiplier,
-      deltaPercent: (info.multiplier - 1) * 100,
+      mode: info.mode,
+      unit: info.unit,
+      value: info.value,
+      deltaPercent: info.mode === 'linear' ? (info.value - 1) * 100 : 0,
     }))
     .sort((a, b) => a.propertyName.localeCompare(b.propertyName));
 }

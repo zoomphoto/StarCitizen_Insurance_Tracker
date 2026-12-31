@@ -545,13 +545,26 @@ export type BlueprintCategory =
   | 'Utility'
   | 'Other';
 
+export interface BlueprintQualityBand {
+  band: string;
+  start: number;
+  end: number;
+  value: number;
+}
+
+export interface BlueprintModifierValueRange {
+  startQuality: number;
+  endQuality: number;
+  startValue: number;
+  endValue: number;
+}
+
 export interface BlueprintQualityModifier {
   propertyKey: string;
   propertyName: string;
-  startQuality: number;
-  endQuality: number;
-  modifierAtStart: number;
-  modifierAtEnd: number;
+  mode: 'linear' | 'additive';
+  unit?: string;
+  ranges: BlueprintModifierValueRange[];
 }
 
 export interface BlueprintIngredientSlot {
@@ -561,6 +574,7 @@ export interface BlueprintIngredientSlot {
   scu?: number;
   quantity?: number;
   minQuality: number;
+  qualityBands?: BlueprintQualityBand[];
   modifiers: BlueprintQualityModifier[];
 }
 
@@ -579,6 +593,7 @@ export interface BlueprintStatItem {
 
 export interface BlueprintDefinition {
   id: string;
+  slug: string;
   recordName: string;
   name: string;
   manufacturer?: string;

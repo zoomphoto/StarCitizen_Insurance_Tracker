@@ -383,6 +383,7 @@ function ensureProgressionDcbUnpacked() {
     path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'missionbroker'),
     path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'crafting', 'blueprintrewards'),
     path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'crafting', 'craftedproperties'),
+    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'crafting', 'qualityquantization'),
     path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'entities', 'scitem', 'weapons'),
     path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'entities', 'scitem', 'characters'),
     path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'entities', 'scitem', 'carryables'),

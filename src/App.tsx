@@ -2048,14 +2048,19 @@ export default function App() {
               ownedBlueprints={progression.ownedBlueprints}
               initialFactionId={route.factionId}
               onSetRank={handleSetReputationRank}
-              onSelectBlueprint={(blueprintId) =>
-                navigate({ page: 'blueprints', blueprintId })
-              }
+              onSelectBlueprint={(blueprintId) => {
+                const targetBp = blueprints.find((b) => b.id === blueprintId);
+                navigate({
+                  page: 'blueprints',
+                  ...(targetBp?.slug
+                    ? { blueprintSlug: targetBp.slug }
+                    : { blueprintId }),
+                });
+              }}
               onOpenReputation={() => navigate({ page: 'reputation' })}
             />
           ) : (
             <BlueprintsView
-              key={`${route.factionId || ''}:${route.blueprintId || ''}`}
               factions={factions}
               missions={missions}
               blueprints={blueprints}
@@ -2064,7 +2069,18 @@ export default function App() {
               huntingBlueprints={progression.huntingBlueprints}
               lastLogScanAt={progression.lastLogScanAt}
               initialFactionId={route.factionId}
-              initialBlueprintId={route.blueprintId}
+              selectedBlueprintSlug={route.blueprintSlug}
+              selectedBlueprintId={route.blueprintId}
+              onSelectBlueprintSlug={(slug, replace = false) =>
+                navigate(
+                  {
+                    page: 'blueprints',
+                    blueprintSlug: slug,
+                    ...(route.factionId ? { factionId: route.factionId } : {}),
+                  },
+                  replace,
+                )
+              }
               onSetRank={handleSetReputationRank}
               onToggleOwned={handleToggleOwnedBlueprint}
               onApplyLogMatches={handleApplyBlueprintLogMatches}
