@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "package": "node scripts/deploy.mjs --dry-run",
     "extract:gamedata": "node scripts/extract-gamedata.mjs",
+    "audit:blueprints-log": "node scripts/audit-blueprint-logs.mjs",
     "deploy": "node scripts/deploy.mjs",
     "build:firebase": "node scripts/deploy-firebase.mjs --build-only",
     "deploy:firebase": "node scripts/deploy-firebase.mjs",

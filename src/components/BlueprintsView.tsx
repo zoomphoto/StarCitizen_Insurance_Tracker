@@ -73,7 +73,9 @@ interface BlueprintsViewProps {
   onApplyLogMatches: (
     entries: Array<{ blueprintId: string; ownedAt?: string }>,
     scannedAt: string,
+    options?: { replaceExisting?: boolean },
   ) => void;
+  onClearAllOwnedBlueprints: () => void;
   onToggleHunting: (blueprintId: string) => void;
   onOpenMissionFaction: (factionId: string) => void;
 }
@@ -127,6 +129,7 @@ export function BlueprintsView({
   onSetRank,
   onToggleOwned,
   onApplyLogMatches,
+  onClearAllOwnedBlueprints,
   onToggleHunting,
   onOpenMissionFaction,
 }: BlueprintsViewProps) {
@@ -1329,6 +1332,7 @@ export function BlueprintsView({
           blueprints={blueprints}
           ownedBlueprints={ownedBlueprints}
           onApplyMatches={onApplyLogMatches}
+          onClearAllOwned={onClearAllOwnedBlueprints}
           onClose={onCloseScanModal}
         />
       )}

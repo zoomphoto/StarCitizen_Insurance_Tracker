@@ -120,6 +120,7 @@ import type {
   ComponentCategory,
   FactionDefinition,
   MissionDefinition,
+  OwnedBlueprintEntry,
   ShipStockProfile,
   ShoppingListItem,
   TrackedShip,
@@ -1599,19 +1600,44 @@ export default function App() {
   }, []);
 
   const handleApplyBlueprintLogMatches = useCallback(
-    (entries: Array<{ blueprintId: string; ownedAt?: string }>, scannedAt: string) => {
+    (
+      entries: Array<{ blueprintId: string; ownedAt?: string }>,
+      scannedAt: string,
+      options?: { replaceExisting?: boolean },
+    ) => {
+      const replaceExisting = Boolean(options?.replaceExisting);
+      const prevOwned = progressionRef.current.ownedBlueprints;
+      const incomingIds = new Set(entries.map((e) => e.blueprintId));
+
       let addedCount = 0;
-      setProgression((prev) => {
-        const next = { ...prev.ownedBlueprints };
+      let removedCount = 0;
+      if (replaceExisting) {
+        for (const id of Object.keys(prevOwned)) {
+          if (!incomingIds.has(id)) removedCount++;
+        }
         for (const entry of entries) {
-          if (!next[entry.blueprintId]) {
-            addedCount++;
+          if (!prevOwned[entry.blueprintId]) addedCount++;
+        }
+      } else {
+        for (const entry of entries) {
+          if (!prevOwned[entry.blueprintId]) addedCount++;
+        }
+      }
+
+      setProgression((prev) => {
+        const next: Record<string, OwnedBlueprintEntry> = replaceExisting
+          ? {}
+          : { ...prev.ownedBlueprints };
+
+        for (const entry of entries) {
+          const existing = prev.ownedBlueprints[entry.blueprintId];
+          if (!existing || replaceExisting) {
             next[entry.blueprintId] = {
-              ownedAt: entry.ownedAt || scannedAt,
+              ownedAt: entry.ownedAt || existing?.ownedAt || scannedAt,
               source: 'log',
             };
-          } else if (entry.ownedAt && !next[entry.blueprintId].ownedAt) {
-            next[entry.blueprintId] = { ...next[entry.blueprintId], ownedAt: entry.ownedAt };
+          } else if (entry.ownedAt && !existing.ownedAt) {
+            next[entry.blueprintId] = { ...existing, ownedAt: entry.ownedAt };
           }
         }
         return {
@@ -1620,14 +1646,36 @@ export default function App() {
           lastLogScanAt: scannedAt,
         };
       });
-      setToastMessage(
-        addedCount > 0
-          ? `Log scan complete: added ${addedCount} newly unlocked blueprint${addedCount === 1 ? '' : 's'}.`
-          : `Log scan complete: all ${entries.length} found blueprints were already tracked.`,
-      );
+
+      if (replaceExisting) {
+        setToastMessage(
+          `Fresh reload complete: saved ${entries.length} owned blueprint${entries.length === 1 ? '' : 's'}${
+            removedCount > 0 ? ` (removed ${removedCount} stale)` : ''
+          }.`,
+        );
+      } else {
+        setToastMessage(
+          addedCount > 0
+            ? `Log scan complete: added ${addedCount} newly unlocked blueprint${addedCount === 1 ? '' : 's'}.`
+            : `Log scan complete: all ${entries.length} found blueprints were already tracked.`,
+        );
+      }
     },
     [],
   );
+
+  const handleClearAllOwnedBlueprints = useCallback(() => {
+    const count = Object.keys(progressionRef.current.ownedBlueprints).length;
+    setProgression((prev) => ({
+      ...prev,
+      ownedBlueprints: {},
+    }));
+    setToastMessage(
+      count > 0
+        ? `Cleared all ${count} owned blueprint${count === 1 ? '' : 's'}.`
+        : 'Owned blueprints list is already empty.',
+    );
+  }, []);
 
   const handleToggleHuntingBlueprint = useCallback((blueprintId: string) => {
     setProgression((prev) => {
@@ -2329,6 +2377,7 @@ export default function App() {
               onSetRank={handleSetReputationRank}
               onToggleOwned={handleToggleOwnedBlueprint}
               onApplyLogMatches={handleApplyBlueprintLogMatches}
+              onClearAllOwnedBlueprints={handleClearAllOwnedBlueprints}
               onToggleHunting={handleToggleHuntingBlueprint}
               onOpenMissionFaction={(factionId) =>
                 navigate({ page: 'missions', factionId })

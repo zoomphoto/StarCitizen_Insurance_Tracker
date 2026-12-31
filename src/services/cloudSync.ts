@@ -299,6 +299,8 @@ export async function deleteShipsFromCloud(
 
 /**
  * Saves the user's shopping list, RSI sync metadata, and progression state into `users/{uid}/meta/state`.
+ * Uses top-level `mergeFields` (instead of deep `merge: true`) so removing keys inside nested maps
+ * like `progression.ownedBlueprints` or `progression.reputationRanks` actually deletes them in Firestore.
  */
 export async function saveCloudMeta(
   uid: string,
@@ -310,16 +312,13 @@ export async function saveCloudMeta(
   if (!services) return;
 
   const metaRef = doc(services.db, 'users', uid, 'meta', 'state');
-  await setDoc(
-    metaRef,
-    stripUndefined({
-      shoppingList,
-      rsiMeta,
-      ...(progression ? { progression } : {}),
-      updatedAt: new Date().toISOString(),
-    }),
-    { merge: true },
-  );
+  const payload = stripUndefined({
+    shoppingList,
+    rsiMeta,
+    ...(progression ? { progression } : {}),
+    updatedAt: new Date().toISOString(),
+  });
+  await setDoc(metaRef, payload, { mergeFields: Object.keys(payload) });
 }
 
 export async function saveCloudProgression(
@@ -330,14 +329,11 @@ export async function saveCloudProgression(
   if (!services) return;
 
   const metaRef = doc(services.db, 'users', uid, 'meta', 'state');
-  await setDoc(
-    metaRef,
-    stripUndefined({
-      progression,
-      updatedAt: new Date().toISOString(),
-    }),
-    { merge: true },
-  );
+  const payload = stripUndefined({
+    progression,
+    updatedAt: new Date().toISOString(),
+  });
+  await setDoc(metaRef, payload, { mergeFields: Object.keys(payload) });
 }
 
 const MAX_CLOUD_STOCK_CACHE_BYTES = 750_000;
