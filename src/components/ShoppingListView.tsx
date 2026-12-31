@@ -1,5 +1,7 @@
 import {
   ArrowRight,
+  Box,
+  Briefcase,
   CheckCircle2,
   Coins,
   MapPin,
@@ -21,9 +23,11 @@ interface ShoppingListViewProps {
   onRemoveItem: (id: string) => void;
   onClearInstalled: () => void;
   onOpenShip: (shipId: string) => void;
+  onOpenMission?: (missionSlug: string) => void;
 }
 
 type GroupMode = 'station' | 'ship';
+type KindFilter = 'all' | 'upgrade' | 'material';
 
 export function ShoppingListView({
   items,
@@ -33,17 +37,32 @@ export function ShoppingListView({
   onRemoveItem,
   onClearInstalled,
   onOpenShip,
+  onOpenMission,
 }: ShoppingListViewProps) {
   const [groupBy, setGroupBy] = useState<GroupMode>(() => loadShoppingViewPrefs().groupBy);
+  const [kindFilter, setKindFilter] = useState<KindFilter>('all');
 
   useEffect(() => {
     saveShoppingViewPrefs({ groupBy });
   }, [groupBy]);
 
-  const activeItems = useMemo(
+  const allActiveItems = useMemo(
     () => items.filter((it) => it.status !== 'installed'),
     [items],
   );
+  const hasMaterialOrders = useMemo(
+    () => allActiveItems.some((it) => it.kind === 'material'),
+    [allActiveItems],
+  );
+  const hasShipUpgrades = useMemo(
+    () => allActiveItems.some((it) => it.kind !== 'material'),
+    [allActiveItems],
+  );
+  const activeItems = useMemo(() => {
+    if (kindFilter === 'material') return allActiveItems.filter((it) => it.kind === 'material');
+    if (kindFilter === 'upgrade') return allActiveItems.filter((it) => it.kind !== 'material');
+    return allActiveItems;
+  }, [allActiveItems, kindFilter]);
   const installedItems = useMemo(
     () => items.filter((it) => it.status === 'installed'),
     [items],
@@ -94,7 +113,7 @@ export function ShoppingListView({
           <div className="absolute inset-x-0 top-0 h-[2px] bg-fd-vermilion" />
           <div className="flex items-center justify-between">
             <span className="font-display text-xs font-semibold uppercase tracking-[0.07em] text-fd-khaki-dark dark:text-fd-khaki">
-              Planned Upgrades
+              {hasMaterialOrders && !hasShipUpgrades ? 'Purchase Orders' : 'Planned Items'}
             </span>
             <div className="flex h-9 w-9 items-center justify-center rounded-[4px] border border-fd-vermilion/30 bg-fd-vermilion/12">
               <ShoppingCart className="h-4 w-4 text-fd-vermilion" />
@@ -104,7 +123,7 @@ export function ShoppingListView({
             {stats.activeCount}
           </div>
           <div className="mt-1 text-xs text-fd-khaki-dark dark:text-fd-khaki">
-            Waiting to buy or install
+            Waiting to buy or deliver
           </div>
         </div>
 
@@ -174,30 +193,61 @@ export function ShoppingListView({
           </p>
         </div>
 
-        {activeItems.length > 0 && (
-          <div className="inline-flex rounded-[4px] border border-slate-200 bg-fd-cream-subtle p-1 dark:border-fd-steel dark:bg-fd-carbon">
-            <button
-              onClick={() => setGroupBy('station')}
-              className={`inline-flex items-center gap-1.5 rounded-[3px] px-3.5 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.05em] transition cursor-pointer ${
-                groupBy === 'station'
-                  ? 'bg-fd-vermilion text-fd-cream shadow-xs'
-                  : 'text-slate-600 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
-              }`}
-            >
-              <MapPin className="h-3.5 w-3.5" />
-              By Station
-            </button>
-            <button
-              onClick={() => setGroupBy('ship')}
-              className={`inline-flex items-center gap-1.5 rounded-[3px] px-3.5 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.05em] transition cursor-pointer ${
-                groupBy === 'ship'
-                  ? 'bg-fd-vermilion text-fd-cream shadow-xs'
-                  : 'text-slate-600 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
-              }`}
-            >
-              <Ship className="h-3.5 w-3.5" />
-              By Ship
-            </button>
+        {allActiveItems.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2.5">
+            {hasMaterialOrders && hasShipUpgrades && (
+              <div className="inline-flex rounded-[4px] border border-slate-200 bg-fd-cream-subtle p-1 dark:border-fd-steel dark:bg-fd-carbon">
+                {(
+                  [
+                    { id: 'all', label: 'All' },
+                    { id: 'material', label: 'Purchase Orders' },
+                    { id: 'upgrade', label: 'Ship Parts' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setKindFilter(opt.id)}
+                    className={`rounded-[3px] px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.05em] transition cursor-pointer ${
+                      kindFilter === opt.id
+                        ? 'bg-fd-olive text-fd-cream shadow-xs'
+                        : 'text-slate-600 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="inline-flex rounded-[4px] border border-slate-200 bg-fd-cream-subtle p-1 dark:border-fd-steel dark:bg-fd-carbon">
+              <button
+                onClick={() => setGroupBy('station')}
+                className={`inline-flex items-center gap-1.5 rounded-[3px] px-3.5 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.05em] transition cursor-pointer ${
+                  groupBy === 'station'
+                    ? 'bg-fd-vermilion text-fd-cream shadow-xs'
+                    : 'text-slate-600 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
+                }`}
+              >
+                <MapPin className="h-3.5 w-3.5" />
+                By Station
+              </button>
+              <button
+                onClick={() => setGroupBy('ship')}
+                className={`inline-flex items-center gap-1.5 rounded-[3px] px-3.5 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.05em] transition cursor-pointer ${
+                  groupBy === 'ship'
+                    ? 'bg-fd-vermilion text-fd-cream shadow-xs'
+                    : 'text-slate-600 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
+                }`}
+              >
+                {hasMaterialOrders ? (
+                  <Briefcase className="h-3.5 w-3.5" />
+                ) : (
+                  <Ship className="h-3.5 w-3.5" />
+                )}
+                {hasMaterialOrders ? 'By Source' : 'By Ship'}
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -288,7 +338,9 @@ export function ShoppingListView({
                             </span>
 
                             <span className="rounded-[2px] bg-fd-cream-subtle px-2 py-0.5 font-mono text-xs font-bold tabular-nums text-fd-charcoal dark:bg-fd-steel dark:text-fd-cream">
-                              ×{plan.quantity}
+                              {plan.kind === 'material' && plan.unit === 'SCU'
+                                ? `${plan.quantity} SCU`
+                                : `×${plan.quantity}`}
                             </span>
 
                             {plan.size != null && (
@@ -301,19 +353,44 @@ export function ShoppingListView({
                                 GR-{plan.grade}
                               </span>
                             )}
-                            <span className="rounded-[2px] border border-slate-200 bg-fd-cream px-2 py-0.5 font-mono text-[11px] uppercase text-slate-500 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki">
-                              {plan.category}
-                            </span>
+                            {plan.kind === 'material' ? (
+                              <span className="inline-flex items-center gap-1 rounded-[2px] border border-amber-500/40 bg-amber-500/12 px-2 py-0.5 font-mono text-[11px] font-semibold uppercase text-amber-800 dark:border-amber-400/35 dark:text-amber-300">
+                                <Box className="h-3 w-3" />
+                                Purchase Order
+                              </span>
+                            ) : (
+                              <span className="rounded-[2px] border border-slate-200 bg-fd-cream px-2 py-0.5 font-mono text-[11px] uppercase text-slate-500 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki">
+                                {plan.category}
+                              </span>
+                            )}
                           </div>
 
                           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pl-7 text-sm text-slate-500 dark:text-fd-khaki">
-                            <button
-                              onClick={() => onOpenShip(plan.shipId)}
-                              className="font-display font-semibold uppercase tracking-[0.03em] text-fd-charcoal hover:text-fd-vermilion hover:underline dark:text-fd-cream dark:hover:text-fd-vermilion-hover cursor-pointer"
-                            >
-                              {plan.shipName}
-                              {plan.shipNickname ? ` (“${plan.shipNickname}”)` : ''}
-                            </button>
+                            {plan.kind === 'material' ? (
+                              plan.missionSlug && onOpenMission ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenMission(plan.missionSlug!)}
+                                  className="inline-flex items-center gap-1.5 font-display font-semibold uppercase tracking-[0.03em] text-fd-charcoal hover:text-fd-vermilion hover:underline dark:text-fd-cream dark:hover:text-fd-vermilion-hover cursor-pointer"
+                                >
+                                  <Briefcase className="h-3.5 w-3.5 text-fd-olive dark:text-fd-olive-pale" />
+                                  {plan.missionTitle || plan.shipName}
+                                </button>
+                              ) : (
+                                <span className="inline-flex items-center gap-1.5 font-display font-semibold uppercase tracking-[0.03em] text-fd-charcoal dark:text-fd-cream">
+                                  <Briefcase className="h-3.5 w-3.5 text-fd-olive dark:text-fd-olive-pale" />
+                                  {plan.missionTitle || plan.shipName}
+                                </span>
+                              )
+                            ) : (
+                              <button
+                                onClick={() => onOpenShip(plan.shipId)}
+                                className="font-display font-semibold uppercase tracking-[0.03em] text-fd-charcoal hover:text-fd-vermilion hover:underline dark:text-fd-cream dark:hover:text-fd-vermilion-hover cursor-pointer"
+                              >
+                                {plan.shipName}
+                                {plan.shipNickname ? ` (“${plan.shipNickname}”)` : ''}
+                              </button>
+                            )}
                             {plan.replacesName && (
                               <span className="inline-flex items-center gap-1 text-xs">
                                 <span>replaces {plan.replacesName}</span>
@@ -371,7 +448,8 @@ export function ShoppingListView({
                                 </div>
                                 {plan.quantity > 1 && plan.unitPrice && (
                                   <div className="font-mono text-xs tabular-nums text-fd-khaki">
-                                    {plan.unitPrice.toLocaleString()} each
+                                    {plan.unitPrice.toLocaleString()}{' '}
+                                    {plan.kind === 'material' && plan.unit === 'SCU' ? '/ SCU' : 'each'}
                                   </div>
                                 )}
                               </>
@@ -384,10 +462,23 @@ export function ShoppingListView({
                             <button
                               onClick={() => onApplyToShip(plan)}
                               className="inline-flex items-center gap-1.5 rounded-[4px] border border-fd-olive/50 bg-fd-olive/12 px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-olive transition hover:bg-fd-olive hover:text-fd-cream dark:border-fd-olive-light/50 dark:bg-fd-olive/30 dark:text-fd-cream dark:hover:bg-fd-olive cursor-pointer"
-                              title="Install directly on the ship record now"
+                              title={
+                                plan.kind === 'material'
+                                  ? 'Mark this purchase order as delivered'
+                                  : 'Install directly on the ship record now'
+                              }
                             >
-                              <Wrench className="h-3.5 w-3.5" />
-                              Mark Installed
+                              {plan.kind === 'material' ? (
+                                <>
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  Mark Delivered
+                                </>
+                              ) : (
+                                <>
+                                  <Wrench className="h-3.5 w-3.5" />
+                                  Mark Installed
+                                </>
+                              )}
                             </button>
 
                             <button
@@ -435,19 +526,34 @@ export function ShoppingListView({
                 <div className="flex flex-wrap items-center gap-2.5">
                   <CheckCircle2 className="h-4 w-4 text-fd-olive dark:text-fd-olive-pale" />
                   <span className="font-semibold text-fd-charcoal dark:text-fd-cream">
-                    {plan.quantity > 1 ? `${plan.quantity}× ` : ''}
+                    {plan.kind === 'material' && plan.unit === 'SCU'
+                      ? `${plan.quantity} SCU `
+                      : plan.quantity > 1
+                        ? `${plan.quantity}× `
+                        : ''}
                     {plan.targetName}
                   </span>
-                  <span className="text-fd-khaki">on</span>
-                  <button
-                    onClick={() => onOpenShip(plan.shipId)}
-                    className="font-display text-xs font-semibold uppercase tracking-[0.04em] text-slate-600 hover:text-fd-vermilion hover:underline dark:text-fd-cream/85 cursor-pointer"
-                  >
-                    {plan.shipName}
-                  </button>
+                  <span className="text-fd-khaki">{plan.kind === 'material' ? 'for' : 'on'}</span>
+                  {plan.kind === 'material' && plan.missionSlug && onOpenMission ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenMission(plan.missionSlug!)}
+                      className="font-display text-xs font-semibold uppercase tracking-[0.04em] text-slate-600 hover:text-fd-vermilion hover:underline dark:text-fd-cream/85 cursor-pointer"
+                    >
+                      {plan.missionTitle || plan.shipName}
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => onOpenShip(plan.shipId)}
+                      className="font-display text-xs font-semibold uppercase tracking-[0.04em] text-slate-600 hover:text-fd-vermilion hover:underline dark:text-fd-cream/85 cursor-pointer"
+                    >
+                      {plan.shipName}
+                    </button>
+                  )}
                 </div>
                 <span className="font-mono text-xs tabular-nums text-fd-khaki">
-                  Installed {plan.installedAt ? new Date(plan.installedAt).toLocaleDateString() : ''}
+                  {plan.kind === 'material' ? 'Delivered' : 'Installed'}{' '}
+                  {plan.installedAt ? new Date(plan.installedAt).toLocaleDateString() : ''}
                 </span>
               </div>
             ))}

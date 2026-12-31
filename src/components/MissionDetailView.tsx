@@ -21,6 +21,7 @@ import {
   Plus,
   ShieldAlert,
   ShieldCheck,
+  ShoppingCart,
   Sparkles,
   Terminal,
   Users,
@@ -46,14 +47,18 @@ import type {
   MissionHaulingItem,
   OwnedBlueprintEntry,
   ReputationScopeDefinition,
+  ShoppingListItem,
 } from '../types';
+import { MaterialSourcingModal } from './MaterialSourcingModal';
 
 export interface MissionDetailViewProps {
   mission: MissionDefinition;
+  missionSlug: string;
   factions: FactionDefinition[];
   blueprints: BlueprintDefinition[];
   userRanks: Record<string, string>;
   ownedBlueprints: Record<string, OwnedBlueprintEntry>;
+  shoppingItems: ShoppingListItem[];
   activeTab: MissionDetailTab;
   backLabel?: string;
   showAllMissionsLink?: boolean;
@@ -64,6 +69,8 @@ export interface MissionDetailViewProps {
   onSelectBlueprint: (blueprint: BlueprintDefinition) => void;
   onOpenFactionMissions: (factionId: string) => void;
   onOpenFactionReputation: (factionSlug: string) => void;
+  onSavePurchaseOrder: (entries: ShoppingListItem[]) => void;
+  onOpenShoppingList: () => void;
 }
 
 function formatHaulingItemAmount(item: MissionHaulingItem): string {
@@ -122,10 +129,12 @@ function FormattedBriefing({ text }: { text: string }) {
 
 export function MissionDetailView({
   mission,
+  missionSlug,
   factions,
   blueprints,
   userRanks,
   ownedBlueprints,
+  shoppingItems,
   activeTab,
   backLabel = 'Back to Missions',
   showAllMissionsLink = false,
@@ -136,6 +145,8 @@ export function MissionDetailView({
   onSelectBlueprint,
   onOpenFactionMissions,
   onOpenFactionReputation,
+  onSavePurchaseOrder,
+  onOpenShoppingList,
 }: MissionDetailViewProps) {
   const [crewSize, setCrewSize] = useState<number>(() => {
     const saved = loadMissionsViewPrefs().crewSize;
@@ -143,6 +154,26 @@ export function MissionDetailView({
   });
   const [guildTableExpanded, setGuildTableExpanded] = useState(true);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [sourcingModal, setSourcingModal] = useState<{
+    items: MissionHaulingItem[];
+    initialMaterialName: string | null;
+  } | null>(null);
+
+  const missionOrders = useMemo(
+    () =>
+      shoppingItems.filter(
+        (it) => it.kind === 'material' && it.missionId === mission.id && it.status !== 'installed',
+      ),
+    [shoppingItems, mission.id],
+  );
+
+  const orderByMaterial = useMemo(() => {
+    const map = new Map<string, ShoppingListItem>();
+    for (const o of missionOrders) {
+      map.set(o.targetName.toLowerCase(), o);
+    }
+    return map;
+  }, [missionOrders]);
 
   // If mission isn't shareable, keep crew size at 1
   const effectiveCrewSize = mission.canBeShared ? crewSize : 1;
@@ -327,7 +358,7 @@ export function MissionDetailView({
   );
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5">
+    <div className="mx-auto max-w-7xl space-y-5">
       {/* Top Utility Navigation */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
@@ -596,38 +627,92 @@ export function MissionDetailView({
                         {mission.hauling.cargoGrade}
                       </span>
                     )}
+                    {missionOrders.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={onOpenShoppingList}
+                        className="inline-flex items-center gap-1 rounded-[3px] border border-emerald-600/45 bg-emerald-600/12 px-2 py-1 font-display text-[10px] font-bold uppercase tracking-[0.06em] text-emerald-700 transition hover:bg-emerald-600 hover:text-fd-cream dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300 cursor-pointer"
+                        title="View active purchase order in Procurement Manifest"
+                      >
+                        <CheckCircle2 className="h-3 w-3" />
+                        PO ({missionOrders.length})
+                      </button>
+                    )}
+                    {haulingItems.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSourcingModal({
+                            items: haulingItems,
+                            initialMaterialName:
+                              haulingItems.length === 1 ? haulingItems[0].name : null,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-[3px] bg-fd-vermilion px-2.5 py-1 font-display text-[11px] font-bold uppercase tracking-[0.06em] text-fd-cream shadow-2xs transition hover:bg-fd-vermilion-hover cursor-pointer"
+                      >
+                        <ShoppingCart className="h-3 w-3" />
+                        {haulingItems.length > 1 ? 'Source All' : 'Find Buy Locations'}
+                      </button>
+                    )}
                   </div>
                 </div>
 
                 <div className="p-4">
-                  {/* Individual per-material rows */}
+                  {/* Individual per-material clickable cards */}
                   {haulingItems.length > 0 && (
                     <div
                       className={`grid gap-2.5 ${
                         haulingItems.length > 1 ? 'sm:grid-cols-2' : 'grid-cols-1'
                       }`}
                     >
-                      {haulingItems.map((item, idx) => (
-                        <div
-                          key={`${item.name}-${item.unit}-${idx}`}
-                          className="flex items-center justify-between gap-3 rounded-[4px] border border-slate-200 border-l-3 border-l-fd-olive bg-fd-cream-subtle/50 px-3.5 py-2.5 dark:border-fd-steel dark:border-l-fd-olive-pale dark:bg-fd-charcoal/75"
-                        >
-                          <div className="min-w-0">
-                            <div className="truncate font-display text-sm font-bold text-fd-charcoal dark:text-fd-cream">
-                              {item.name}
-                            </div>
-                            {item.maxBoxScu ? (
-                              <div className="mt-0.5 font-mono text-[10px] text-slate-500 dark:text-fd-khaki">
-                                Max {item.maxBoxScu} SCU crate
+                      {haulingItems.map((item, idx) => {
+                        const existingPo = orderByMaterial.get(item.name.toLowerCase());
+                        return (
+                          <button
+                            key={`${item.name}-${item.unit}-${idx}`}
+                            type="button"
+                            onClick={() =>
+                              setSourcingModal({
+                                items: haulingItems,
+                                initialMaterialName: item.name,
+                              })
+                            }
+                            className="group flex w-full items-center justify-between gap-3 rounded-[4px] border border-slate-200 border-l-3 border-l-fd-olive bg-fd-cream-subtle/50 px-3.5 py-2.5 text-left transition hover:border-fd-vermilion hover:bg-fd-cream-subtle dark:border-fd-steel dark:border-l-fd-olive-pale dark:bg-fd-charcoal/75 dark:hover:border-fd-vermilion dark:hover:bg-fd-steel/50 cursor-pointer"
+                            title={`Click to view buy locations and create a purchase order for ${item.name}`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate font-display text-sm font-bold text-fd-charcoal transition group-hover:text-fd-vermilion dark:text-fd-cream dark:group-hover:text-fd-cream">
+                                  {item.name}
+                                </span>
+                                <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-slate-400 transition group-hover:text-fd-vermilion dark:text-fd-khaki" />
                               </div>
-                            ) : null}
-                          </div>
 
-                          <div className="shrink-0 rounded-[3px] border border-amber-500/35 bg-amber-500/12 px-2.5 py-1 font-mono text-sm font-bold tabular-nums text-amber-800 dark:border-amber-400/30 dark:bg-amber-400/12 dark:text-amber-300">
-                            {formatHaulingItemAmount(item)}
-                          </div>
-                        </div>
-                      ))}
+                              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10px]">
+                                {existingPo ? (
+                                  <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400">
+                                    <MapPin className="h-2.5 w-2.5" />
+                                    PO: {existingPo.selectedShop || 'Planned'}
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-500 transition group-hover:text-fd-vermilion dark:text-fd-khaki dark:group-hover:text-fd-cream/90">
+                                    Click to find buy locations
+                                  </span>
+                                )}
+                                {item.maxBoxScu ? (
+                                  <span className="text-slate-500 dark:text-fd-khaki">
+                                    · Max {item.maxBoxScu} SCU crate
+                                  </span>
+                                ) : null}
+                              </div>
+                            </div>
+
+                            <div className="shrink-0 rounded-[3px] border border-amber-500/35 bg-amber-500/12 px-2.5 py-1 font-mono text-sm font-bold tabular-nums text-amber-800 dark:border-amber-400/30 dark:bg-amber-400/12 dark:text-amber-300">
+                              {formatHaulingItemAmount(item)}
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
 
@@ -640,12 +725,20 @@ export function MissionDetailView({
                       </div>
                       <div className="grid gap-2 sm:grid-cols-2">
                         {haulingAlternatives.map((optItems, optIdx) => (
-                          <div
+                          <button
                             key={optIdx}
-                            className="rounded-[4px] border border-dashed border-slate-300 bg-fd-cream-subtle/40 px-3 py-2 dark:border-fd-steel dark:bg-fd-charcoal/60"
+                            type="button"
+                            onClick={() =>
+                              setSourcingModal({
+                                items: optItems,
+                                initialMaterialName: optItems.length === 1 ? optItems[0].name : null,
+                              })
+                            }
+                            className="rounded-[4px] border border-dashed border-slate-300 bg-fd-cream-subtle/40 px-3 py-2 text-left transition hover:border-fd-vermilion hover:bg-fd-cream-subtle dark:border-fd-steel dark:bg-fd-charcoal/60 dark:hover:border-fd-vermilion cursor-pointer"
                           >
-                            <div className="font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500 dark:text-fd-khaki">
-                              Option {optIdx + 1}
+                            <div className="flex items-center justify-between font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500 dark:text-fd-khaki">
+                              <span>Option {optIdx + 1}</span>
+                              <span className="text-[9px] text-fd-vermilion">Source →</span>
                             </div>
                             <div className="mt-1 space-y-1">
                               {optItems.map((it, i) => (
@@ -662,7 +755,7 @@ export function MissionDetailView({
                                 </div>
                               ))}
                             </div>
-                          </div>
+                          </button>
                         ))}
                       </div>
                     </div>
@@ -1638,6 +1731,19 @@ export function MissionDetailView({
             </section>
           )}
         </div>
+      )}
+      {/* Material Sourcing & Purchase Order Modal */}
+      {sourcingModal && (
+        <MaterialSourcingModal
+          mission={mission}
+          missionSlug={missionSlug}
+          items={sourcingModal.items}
+          initialMaterialName={sourcingModal.initialMaterialName}
+          existingOrders={shoppingItems}
+          onSavePurchaseOrder={onSavePurchaseOrder}
+          onOpenShoppingList={onOpenShoppingList}
+          onClose={() => setSourcingModal(null)}
+        />
       )}
     </div>
   );

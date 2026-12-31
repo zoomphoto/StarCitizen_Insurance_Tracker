@@ -4,6 +4,7 @@ import {
   Award,
   Ban,
   BookOpen,
+  Box,
   Briefcase,
   Camera,
   CheckCircle2,
@@ -31,6 +32,7 @@ import {
 import { FleetOverview } from './components/FleetOverview';
 import { Footer } from './components/Footer';
 import { ImportShipModal } from './components/ImportShipModal';
+import { MaterialFinderView } from './components/MaterialFinderView';
 import { MissionDetailView } from './components/MissionDetailView';
 import { MissionsView } from './components/MissionsView';
 import { PartFinderView } from './components/PartFinderView';
@@ -291,6 +293,36 @@ export default function App() {
       cancelled = true;
     };
   }, [route.page, progressionDataLoaded]);
+
+  const staleMissionsRefreshAttemptedRef = useRef(false);
+
+  // If an already-open tab (e.g. after Vite HMR or a fresh data deploy) still holds
+  // missions from before per-material hauling items were extracted, force-refresh once.
+  useEffect(() => {
+    if (!progressionDataLoaded || staleMissionsRefreshAttemptedRef.current) return;
+    const hasStaleHauling = missions.some(
+      (m) =>
+        m.hauling?.commodities &&
+        m.hauling.commodities.length > 0 &&
+        (!m.hauling.items || m.hauling.items.length === 0) &&
+        (!m.hauling.alternatives || m.hauling.alternatives.length === 0),
+    );
+    if (!hasStaleHauling) return;
+
+    staleMissionsRefreshAttemptedRef.current = true;
+    let cancelled = false;
+    fetchLocalMissions(true)
+      .then((fresh) => {
+        if (!cancelled && fresh && fresh.length > 0) {
+          setMissions(fresh);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [progressionDataLoaded, missions]);
 
   // RSI Hangar sync modal state (header button hidden for now; re-add button to trigger)
   const [rsiModalOpen, setRsiModalOpen] = useState(false);
@@ -1404,6 +1436,33 @@ export default function App() {
     setToastMessage(`Added ${plan.targetName} to your shopping list.`);
   };
 
+  const handleSavePurchaseOrder = (entries: ShoppingListItem[]) => {
+    if (entries.length === 0) return;
+    setShoppingList((prev) => {
+      const next = [...prev];
+      for (const entry of entries) {
+        const idx = next.findIndex(
+          (p) =>
+            p.status !== 'installed' &&
+            (p.id === entry.id ||
+              (p.kind === 'material' &&
+                p.missionId &&
+                p.missionId === entry.missionId &&
+                p.targetName.toLowerCase() === entry.targetName.toLowerCase())),
+        );
+        if (idx >= 0) {
+          next[idx] = entry;
+        } else {
+          next.unshift(entry);
+        }
+      }
+      return next;
+    });
+    setToastMessage(
+      `Saved purchase order (${entries.length} ${entries.length === 1 ? 'material' : 'materials'}) to your Procurement Manifest.`,
+    );
+  };
+
   const handleTogglePurchased = (id: string) => {
     setShoppingList((prev) =>
       prev.map((p) =>
@@ -1421,6 +1480,18 @@ export default function App() {
   };
 
   const handleApplyPlanToShip = (plan: ShoppingListItem) => {
+    if (plan.kind === 'material') {
+      setShoppingList((prev) =>
+        prev.map((p) =>
+          p.id === plan.id
+            ? { ...p, status: 'installed', installedAt: new Date().toISOString() }
+            : p,
+        ),
+      );
+      setToastMessage(`Marked ${plan.targetName} delivered and completed.`);
+      return;
+    }
+
     const targetShip = ships.find((s) => s.id === plan.shipId);
     if (targetShip) {
       let replaced = false;
@@ -1689,11 +1760,7 @@ export default function App() {
     });
   }, []);
 
-  const isFleetModule =
-    route.page === 'fleet' ||
-    route.page === 'ship' ||
-    route.page === 'shopping' ||
-    route.page === 'parts';
+  const isFleetModule = route.page === 'fleet' || route.page === 'ship';
 
   const ownedBlueprintCount = Object.keys(progression.ownedBlueprints).length;
 
@@ -1708,7 +1775,7 @@ export default function App() {
           <div className="flex-1 bg-transparent" />
         </div>
 
-        <div className="mx-auto flex max-w-[1536px] items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-[1760px] items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-4 xl:gap-6">
             <a
               href={buildAppUrl({ page: 'fleet' })}
@@ -1723,10 +1790,10 @@ export default function App() {
               <FleetDockLockup />
             </a>
 
-            {/* Primary Main Menu: Fleet | Reputation | Missions | Blueprints | Admin */}
+            {/* Primary Main Menu: Fleet | Part Finder | Material Finder | Reputation | Missions | Blueprints | Manifest | Admin */}
             <nav
               aria-label="Main Menu"
-              className="inline-flex shrink-0 items-center gap-1 overflow-x-auto rounded-[4px] border border-slate-200 bg-fd-cream-subtle/80 p-1 dark:border-fd-steel dark:bg-fd-carbon"
+              className="inline-flex min-w-0 items-center gap-1 overflow-x-auto rounded-[4px] border border-slate-200 bg-fd-cream-subtle/80 p-1 dark:border-fd-steel dark:bg-fd-carbon"
             >
               <a
                 href={buildAppUrl({ page: 'fleet' })}
@@ -1735,7 +1802,7 @@ export default function App() {
                   e.preventDefault();
                   navigate({ page: 'fleet' });
                 }}
-                className={`relative inline-flex items-center gap-2 whitespace-nowrap rounded-[3px] px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3.5 cursor-pointer ${
+                className={`relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-[3px] px-2.5 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3 cursor-pointer ${
                   isFleetModule
                     ? 'bg-fd-cream-card text-fd-charcoal shadow-2xs ring-1 ring-slate-200 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/25'
                     : 'text-slate-600 hover:bg-fd-cream-card/60 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-steel/50 dark:hover:text-fd-cream'
@@ -1749,12 +1816,59 @@ export default function App() {
                   }`}
                 />
                 <span>Fleet</span>
-                {activeShoppingCount > 0 && !isFleetModule && (
-                  <span className="rounded-[2px] bg-fd-vermilion px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums text-fd-cream">
-                    {activeShoppingCount}
-                  </span>
-                )}
                 {isFleetModule && (
+                  <span className="absolute inset-x-2 -bottom-[5px] h-[2px] bg-fd-vermilion" />
+                )}
+              </a>
+
+              <a
+                href={buildAppUrl({ page: 'parts' })}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  navigate({ page: 'parts' });
+                }}
+                className={`relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-[3px] px-2.5 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3 cursor-pointer ${
+                  route.page === 'parts'
+                    ? 'bg-fd-cream-card text-fd-charcoal shadow-2xs ring-1 ring-slate-200 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/25'
+                    : 'text-slate-600 hover:bg-fd-cream-card/60 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-steel/50 dark:hover:text-fd-cream'
+                }`}
+              >
+                <ScannerSearchIcon
+                  className={`h-4 w-4 shrink-0 ${
+                    route.page === 'parts'
+                      ? 'text-fd-vermilion'
+                      : 'text-fd-olive-light dark:text-fd-khaki'
+                  }`}
+                />
+                <span>Part Finder</span>
+                {route.page === 'parts' && (
+                  <span className="absolute inset-x-2 -bottom-[5px] h-[2px] bg-fd-vermilion" />
+                )}
+              </a>
+
+              <a
+                href={buildAppUrl({ page: 'materials' })}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  navigate({ page: 'materials' });
+                }}
+                className={`relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-[3px] px-2.5 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3 cursor-pointer ${
+                  route.page === 'materials'
+                    ? 'bg-fd-cream-card text-fd-charcoal shadow-2xs ring-1 ring-slate-200 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/25'
+                    : 'text-slate-600 hover:bg-fd-cream-card/60 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-steel/50 dark:hover:text-fd-cream'
+                }`}
+              >
+                <Box
+                  className={`h-4 w-4 shrink-0 ${
+                    route.page === 'materials'
+                      ? 'text-fd-vermilion'
+                      : 'text-fd-olive-light dark:text-fd-khaki'
+                  }`}
+                />
+                <span>Material Finder</span>
+                {route.page === 'materials' && (
                   <span className="absolute inset-x-2 -bottom-[5px] h-[2px] bg-fd-vermilion" />
                 )}
               </a>
@@ -1766,7 +1880,7 @@ export default function App() {
                   e.preventDefault();
                   navigate({ page: 'reputation' });
                 }}
-                className={`relative inline-flex items-center gap-2 whitespace-nowrap rounded-[3px] px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3.5 cursor-pointer ${
+                className={`relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-[3px] px-2.5 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3 cursor-pointer ${
                   route.page === 'reputation'
                     ? 'bg-fd-cream-card text-fd-charcoal shadow-2xs ring-1 ring-slate-200 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/25'
                     : 'text-slate-600 hover:bg-fd-cream-card/60 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-steel/50 dark:hover:text-fd-cream'
@@ -1792,7 +1906,7 @@ export default function App() {
                   e.preventDefault();
                   navigate({ page: 'missions' });
                 }}
-                className={`relative inline-flex items-center gap-2 whitespace-nowrap rounded-[3px] px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3.5 cursor-pointer ${
+                className={`relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-[3px] px-2.5 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3 cursor-pointer ${
                   route.page === 'missions'
                     ? 'bg-fd-cream-card text-fd-charcoal shadow-2xs ring-1 ring-slate-200 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/25'
                     : 'text-slate-600 hover:bg-fd-cream-card/60 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-steel/50 dark:hover:text-fd-cream'
@@ -1818,7 +1932,7 @@ export default function App() {
                   e.preventDefault();
                   navigate({ page: 'blueprints' });
                 }}
-                className={`relative inline-flex items-center gap-2 whitespace-nowrap rounded-[3px] px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3.5 cursor-pointer ${
+                className={`relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-[3px] px-2.5 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3 cursor-pointer ${
                   route.page === 'blueprints'
                     ? 'bg-fd-cream-card text-fd-charcoal shadow-2xs ring-1 ring-slate-200 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/25'
                     : 'text-slate-600 hover:bg-fd-cream-card/60 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-steel/50 dark:hover:text-fd-cream'
@@ -1842,6 +1956,37 @@ export default function App() {
                 )}
               </a>
 
+              <a
+                href={buildAppUrl({ page: 'shopping' })}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  navigate({ page: 'shopping' });
+                }}
+                className={`relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-[3px] px-2.5 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3 cursor-pointer ${
+                  route.page === 'shopping'
+                    ? 'bg-fd-cream-card text-fd-charcoal shadow-2xs ring-1 ring-slate-200 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/25'
+                    : 'text-slate-600 hover:bg-fd-cream-card/60 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-steel/50 dark:hover:text-fd-cream'
+                }`}
+              >
+                <ManifestIcon
+                  className={`h-4 w-4 shrink-0 ${
+                    route.page === 'shopping'
+                      ? 'text-fd-vermilion'
+                      : 'text-fd-olive-light dark:text-fd-khaki'
+                  }`}
+                />
+                <span>Manifest</span>
+                {activeShoppingCount > 0 && (
+                  <span className="rounded-[2px] bg-fd-vermilion px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums text-fd-cream">
+                    {activeShoppingCount}
+                  </span>
+                )}
+                {route.page === 'shopping' && (
+                  <span className="absolute inset-x-2 -bottom-[5px] h-[2px] bg-fd-vermilion" />
+                )}
+              </a>
+
               {authUser && isAdmin && (
                 <a
                   href={buildAppUrl({ page: 'admin' })}
@@ -1850,7 +1995,7 @@ export default function App() {
                     e.preventDefault();
                     navigate({ page: 'admin' });
                   }}
-                  className={`relative inline-flex items-center gap-2 whitespace-nowrap rounded-[3px] px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3.5 cursor-pointer ${
+                  className={`relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-[3px] px-2.5 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3 cursor-pointer ${
                     route.page === 'admin'
                       ? 'bg-fd-cream-card text-fd-vermilion shadow-2xs ring-1 ring-slate-200 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-vermilion/40'
                       : 'text-slate-600 hover:bg-fd-cream-card/60 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-steel/50 dark:hover:text-fd-cream'
@@ -1940,7 +2085,7 @@ export default function App() {
         {/* Fleet Module Sub-Navigation Bar */}
         {isFleetModule && (
           <div className="border-t border-slate-200/80 bg-fd-cream-subtle/50 dark:border-fd-steel/70 dark:bg-fd-carbon/70">
-            <div className="mx-auto flex max-w-[1536px] flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-6 lg:px-8">
+            <div className="mx-auto flex max-w-[1760px] flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-6 lg:px-8">
               <div className="flex items-center gap-1.5">
                 <a
                   href={buildAppUrl({ page: 'fleet' })}
@@ -1957,45 +2102,6 @@ export default function App() {
                 >
                   <DockingFleetIcon className="h-3.5 w-3.5" />
                   <span>Fleet Manager</span>
-                </a>
-
-                <a
-                  href={buildAppUrl({ page: 'shopping' })}
-                  onClick={(e) => {
-                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                    e.preventDefault();
-                    navigate({ page: 'shopping' });
-                  }}
-                  className={`inline-flex items-center gap-1.5 rounded-[3px] px-2.5 py-1 font-display text-[11px] font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${
-                    route.page === 'shopping'
-                      ? 'bg-fd-cream-card text-fd-charcoal ring-1 ring-slate-300 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/30'
-                      : 'text-slate-600 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
-                  }`}
-                >
-                  <ManifestIcon className="h-3.5 w-3.5" />
-                  <span>Manifest</span>
-                  {activeShoppingCount > 0 && (
-                    <span className="rounded-[2px] bg-fd-vermilion px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums text-fd-cream">
-                      {activeShoppingCount}
-                    </span>
-                  )}
-                </a>
-
-                <a
-                  href={buildAppUrl({ page: 'parts' })}
-                  onClick={(e) => {
-                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                    e.preventDefault();
-                    navigate({ page: 'parts' });
-                  }}
-                  className={`inline-flex items-center gap-1.5 rounded-[3px] px-2.5 py-1 font-display text-[11px] font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${
-                    route.page === 'parts'
-                      ? 'bg-fd-cream-card text-fd-charcoal ring-1 ring-slate-300 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/30'
-                      : 'text-slate-600 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
-                  }`}
-                >
-                  <ScannerSearchIcon className="h-3.5 w-3.5" />
-                  <span>Part Finder</span>
                 </a>
               </div>
 
@@ -2032,7 +2138,7 @@ export default function App() {
 
       {/* Blocked Account Notice */}
       {authUser && isAccountBlocked && (
-        <div className="mx-auto max-w-[1536px] px-4 pt-5 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-[1760px] px-4 pt-5 sm:px-6 lg:px-8">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] border border-fd-vermilion/50 border-l-4 border-l-fd-vermilion bg-fd-vermilion/10 px-5 py-3.5 text-sm font-medium text-fd-charcoal dark:bg-fd-vermilion/15 dark:text-fd-cream">
             <div className="flex items-center gap-2.5">
               <Ban className="h-5 w-5 shrink-0 text-fd-vermilion" />
@@ -2053,7 +2159,7 @@ export default function App() {
 
       {/* Auto-Reconcile Toast Banner */}
       {toastMessage && (
-        <div className="mx-auto max-w-[1536px] px-4 pt-5 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-[1760px] px-4 pt-5 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between gap-3 rounded-[4px] border border-fd-olive/40 border-l-4 border-l-fd-olive bg-fd-olive/10 px-5 py-3.5 text-sm font-medium text-fd-charcoal dark:border-fd-olive-light/40 dark:border-l-fd-olive-light dark:bg-fd-olive/25 dark:text-fd-cream">
             <div className="flex items-center gap-2.5">
               <CheckCircle2 className="h-5 w-5 shrink-0 text-fd-olive dark:text-fd-olive-pale" />
@@ -2070,7 +2176,7 @@ export default function App() {
       )}
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-[1536px] flex-1 px-4 py-7 sm:px-6 lg:px-8">
+      <main className="mx-auto w-full max-w-[1760px] flex-1 px-4 py-7 sm:px-6 lg:px-8">
         {route.page === 'admin' ? (
           authUser && isAdmin ? (
             <AdminPanel
@@ -2191,13 +2297,21 @@ export default function App() {
                   return (
                     <MissionDetailView
                       mission={selectedMission}
+                      missionSlug={
+                        missionSlugs.slugById.get(selectedMission.id) ||
+                        route.missionSlug ||
+                        selectedMission.id
+                      }
                       factions={factions}
                       blueprints={blueprints}
                       userRanks={progression.reputationRanks}
                       ownedBlueprints={progression.ownedBlueprints}
+                      shoppingItems={shoppingList}
                       activeTab={route.tab || 'overview'}
                       backLabel={backLabel}
                       showAllMissionsLink={showAllMissionsLink}
+                      onSavePurchaseOrder={handleSavePurchaseOrder}
+                      onOpenShoppingList={() => navigate({ page: 'shopping' })}
                       onChangeTab={(tab) =>
                         navigate(
                           {
@@ -2401,6 +2515,20 @@ export default function App() {
             onSelectShip={(slug) => navigate({ page: 'ship', slug })}
             onEquipPartOnShip={handleEquipPartOnShip}
           />
+        ) : route.page === 'materials' ? (
+          <MaterialFinderView
+            selectedMaterialSlug={route.materialSlug}
+            shoppingItems={shoppingList}
+            onSelectMaterialSlug={(materialSlug, replace = false) =>
+              navigate(
+                { page: 'materials', ...(materialSlug ? { materialSlug } : {}) },
+                replace,
+                { scrollTop: false },
+              )
+            }
+            onSavePurchaseOrder={handleSavePurchaseOrder}
+            onOpenShoppingList={() => navigate({ page: 'shopping' })}
+          />
         ) : route.page === 'shopping' ? (
           <ShoppingListView
             items={shoppingList}
@@ -2416,6 +2544,9 @@ export default function App() {
               } else {
                 navigate({ page: 'fleet' });
               }
+            }}
+            onOpenMission={(missionSlug) => {
+              navigate({ page: 'missions', missionSlug });
             }}
           />
         ) : route.page === 'ship' ? (

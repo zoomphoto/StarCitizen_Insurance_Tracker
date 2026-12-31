@@ -389,9 +389,16 @@ export type ShoppingItemStatus = 'planned' | 'purchased' | 'installed';
 
 export interface ShoppingListItem {
   id: string;
+  /** Defaults to 'upgrade' (ship part upgrade); 'material' for mission purchase orders */
+  kind?: 'upgrade' | 'material';
   shipId: string;
   shipName: string;
   shipNickname?: string;
+  /** Mission metadata when kind === 'material' */
+  missionId?: string;
+  missionSlug?: string;
+  missionTitle?: string;
+  unit?: 'SCU' | 'qty';
   replacesItemId?: string;
   replacesName?: string;
   targetName: string;

@@ -11,6 +11,19 @@ export default defineConfig(({ command }) => {
 
   return {
     base,
-    plugins: [react(), tailwindcss()],
+    plugins: [
+      react(),
+      tailwindcss(),
+      {
+        name: 'reload-on-gamedata-change',
+        configureServer(server) {
+          server.watcher.on('change', (file) => {
+            if (file.replace(/\\/g, '/').endsWith('/public/data/manifest.json')) {
+              server.ws.send({ type: 'full-reload' })
+            }
+          })
+        },
+      },
+    ],
   }
 })

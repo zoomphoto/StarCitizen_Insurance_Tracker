@@ -19,7 +19,7 @@ export function reconcileShoppingListForShip(
   const newlyInstalled: ShoppingListItem[] = [];
 
   const updatedList = shoppingList.map((plan) => {
-    if (plan.status === 'installed') return plan;
+    if (plan.status === 'installed' || plan.kind === 'material') return plan;
 
     // Match by exact ship ID (or same ship name if user saved as new/re-imported)
     const sameShip =

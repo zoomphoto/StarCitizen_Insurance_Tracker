@@ -131,7 +131,7 @@ export function Footer() {
         <div className="flex-1 bg-transparent" />
       </div>
 
-      <div className="mx-auto flex max-w-[1536px] flex-col gap-5 px-4 py-5 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:px-8">
+      <div className="mx-auto flex max-w-[1760px] flex-col gap-5 px-4 py-5 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:px-8">
         {/* Official Made by the Community Logo + RSI Fankit Mandatory Disclaimer */}
         <div className="flex items-start gap-4 sm:items-center">
           <a

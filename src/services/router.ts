@@ -5,6 +5,7 @@ export type AppRoute =
   | { page: 'fleet' }
   | { page: 'shopping' }
   | { page: 'parts'; partSlug?: string }
+  | { page: 'materials'; materialSlug?: string }
   | { page: 'reputation'; factionSlug?: string }
   | { page: 'missions'; factionId?: string; missionSlug?: string; tab?: MissionDetailTab }
   | {
@@ -27,6 +28,7 @@ const RESERVED_TOP_SEGMENTS = new Set([
   'ship',
   'shopping-list',
   'parts',
+  'materials',
   'reputation',
   'missions',
   'blueprints',
@@ -57,6 +59,10 @@ export function buildAppUrl(route: AppRoute): string {
   if (route.page === 'parts') {
     const seg = route.partSlug ? `/${encodeURIComponent(route.partSlug)}` : '';
     return `${prefix}/parts${seg}`;
+  }
+  if (route.page === 'materials') {
+    const seg = route.materialSlug ? `/${encodeURIComponent(route.materialSlug)}` : '';
+    return `${prefix}/materials${seg}`;
   }
   if (route.page === 'reputation') {
     const seg = route.factionSlug ? `/${encodeURIComponent(route.factionSlug)}` : '';
@@ -112,6 +118,15 @@ export function parseCurrentRoute(): AppRoute {
   const partMatch = path.match(/^\/parts\/([^/]+)$/);
   if (partMatch) {
     return { page: 'parts', partSlug: decodeURIComponent(partMatch[1]) };
+  }
+
+  if (path === '/materials') {
+    return { page: 'materials' };
+  }
+
+  const matMatch = path.match(/^\/materials\/([^/]+)$/);
+  if (matMatch) {
+    return { page: 'materials', materialSlug: decodeURIComponent(matMatch[1]) };
   }
 
   if (path === '/reputation') {
