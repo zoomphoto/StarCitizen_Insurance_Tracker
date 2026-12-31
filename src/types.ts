@@ -434,4 +434,181 @@ export interface CloudUserProfile {
   deletedAt?: string | null;
 }
 
+// ============================================================================
+// Factions, Reputation, Missions & Crafting Blueprints
+// ============================================================================
+
+export interface ReputationRankDefinition {
+  id: string;
+  rankIndex: number;
+  name: string;
+  minReputation: number;
+  gated?: boolean;
+}
+
+export interface ReputationScopeDefinition {
+  id: string;
+  scopeKey: string;
+  name: string;
+  ceiling: number;
+  initialReputation: number;
+  defaultRankIndex: number;
+  ranks: ReputationRankDefinition[];
+}
+
+export interface FactionDefinition {
+  id: string;
+  key: string;
+  name: string;
+  description?: string;
+  lawful?: boolean;
+  headquarters?: string;
+  leadership?: string;
+  area?: string;
+  focus?: string;
+  founded?: string;
+  isGuild: boolean;
+  scopes: ReputationScopeDefinition[];
+}
+
+export interface MissionRankRequirement {
+  factionId: string;
+  factionName: string;
+  scopeId: string;
+  scopeName: string;
+  minRankId: string;
+  minRankName: string;
+  minRankIndex: number;
+  maxRankId?: string;
+  maxRankName?: string;
+  maxRankIndex?: number;
+  comparison: 'gte' | 'eq' | 'range' | 'lte';
+}
+
+export interface MissionRepReward {
+  factionId: string;
+  factionName: string;
+  scopeId: string;
+  scopeName: string;
+  amount: number;
+}
+
+export interface MissionHaulingInfo {
+  minScu?: number;
+  maxScu?: number;
+  maxBoxScu?: number;
+  commodities?: string[];
+  cargoGrade?: string;
+  cargoRoute?: string;
+}
+
+export interface MissionBlueprintDrop {
+  blueprintId: string;
+  chance: number;
+  poolSize: number;
+  weight: number;
+  totalWeight: number;
+}
+
+export interface MissionDefinition {
+  id: string;
+  debugName: string;
+  sourceKind: 'career' | 'legacy';
+  title: string;
+  description?: string;
+  missionType: string;
+  lawful: boolean;
+  canBeShared: boolean;
+  buyIn?: number;
+  estimatedMinutes?: number;
+  deadlineMinutes?: number;
+  factionId?: string;
+  factionName?: string;
+  generatorGroup: string;
+  systems: string[];
+  regions?: string[];
+  rankRequirements: MissionRankRequirement[];
+  rewardUec?: number;
+  isCalculatedReward: boolean;
+  repRewards: MissionRepReward[];
+  hauling?: MissionHaulingInfo;
+  blueprintDrops: MissionBlueprintDrop[];
+}
+
+export type BlueprintCategory =
+  | 'Weapons'
+  | 'Armour'
+  | 'Ship Parts'
+  | 'Ship Guns'
+  | 'Ship Tools'
+  | 'Ammo'
+  | 'Utility'
+  | 'Other';
+
+export interface BlueprintQualityModifier {
+  propertyKey: string;
+  propertyName: string;
+  startQuality: number;
+  endQuality: number;
+  modifierAtStart: number;
+  modifierAtEnd: number;
+}
+
+export interface BlueprintIngredientSlot {
+  slotName: string;
+  materialName: string;
+  kind: 'resource' | 'item';
+  scu?: number;
+  quantity?: number;
+  minQuality: number;
+  modifiers: BlueprintQualityModifier[];
+}
+
+export interface BlueprintMissionSource {
+  missionId: string;
+  poolSize: number;
+  weight: number;
+  totalWeight: number;
+  chance: number;
+}
+
+export interface BlueprintStatItem {
+  label: string;
+  value: string;
+}
+
+export interface BlueprintDefinition {
+  id: string;
+  recordName: string;
+  name: string;
+  manufacturer?: string;
+  category: BlueprintCategory;
+  subType: string;
+  size?: number;
+  grade?: string;
+  itemClass?: string;
+  description?: string;
+  entityUuid?: string;
+  stats?: BlueprintStatItem[];
+  craftTimeSeconds: number;
+  recipe: BlueprintIngredientSlot[];
+  missionSources: BlueprintMissionSource[];
+}
+
+export interface OwnedBlueprintEntry {
+  ownedAt?: string;
+  source: 'log' | 'manual';
+}
+
+export interface UserProgressionState {
+  /** Keyed by `${factionId}::${scopeId}` -> rankId */
+  reputationRanks: Record<string, string>;
+  /** Keyed by blueprintId -> ownership metadata */
+  ownedBlueprints: Record<string, OwnedBlueprintEntry>;
+  /** Blueprint IDs pinned to the user's Hunting watchlist */
+  huntingBlueprints: string[];
+  lastLogScanAt?: string;
+}
+
+
 

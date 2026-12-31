@@ -18,6 +18,10 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  PROGRESSION_DCB_FILTERS,
+  extractProgressionData,
+} from './extract-progression.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -358,12 +362,42 @@ function runStarBreakerUnpack(starbreakerExe, p4kPath) {
     ['**/entities/scitem/cargo/**', 'Exporting cargo containers from Game2.dcb...'],
     ['**/ammoparams/vehicle/**', 'Exporting vehicle ammo params from Game2.dcb...'],
     ['**/crafting/blueprints/**', 'Exporting crafting blueprints from Game2.dcb...'],
+    ...PROGRESSION_DCB_FILTERS,
   ];
 
   for (const [filter, label] of dcbFilters) {
     runSb(
       ['dcb', 'extract', '--dcb', dcbPath, '-o', DCB_OUT_DIR, '--format', 'json', '--filter', filter],
       label,
+    );
+  }
+}
+
+function ensureProgressionDcbUnpacked() {
+  const dcbPath = path.join(RAW_DIR, 'Data', 'Game2.dcb');
+  if (!fs.existsSync(dcbPath)) return;
+  const requiredDirs = [
+    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'factions', 'factionreputation'),
+    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'reputation', 'scopes'),
+    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'contracts', 'contractgenerator'),
+    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'missionbroker'),
+    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'crafting', 'blueprintrewards'),
+    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'crafting', 'craftedproperties'),
+    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'entities', 'scitem', 'weapons'),
+    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'entities', 'scitem', 'characters'),
+    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'entities', 'scitem', 'carryables'),
+  ];
+  const missing = requiredDirs.some((d) => !fs.existsSync(d));
+  if (!missing) return;
+
+  const sbExe = ensureStarBreaker();
+  log('Unpacking newly added faction/mission/blueprint records from cached Game2.dcb...');
+  for (const [filter, label] of PROGRESSION_DCB_FILTERS) {
+    log(label);
+    execFileSync(
+      sbExe,
+      ['dcb', 'extract', '--dcb', dcbPath, '-o', DCB_OUT_DIR, '--format', 'json', '--filter', filter],
+      { stdio: 'inherit' },
     );
   }
 }
@@ -1606,6 +1640,7 @@ async function main() {
     runStarBreakerUnpack(sbExe, p4kPath);
   } else {
     log('Skipping Data.p4k unpack (--skip-unpack); reusing .sc-extract/ cache.');
+    ensureProgressionDcbUnpacked();
   }
 
   const iniPath = path.join(RAW_DIR, 'Data', 'Localization', 'english', 'global.ini');
@@ -1748,11 +1783,21 @@ async function main() {
     if (c.isCraftable) craftableComponentCount++;
   }
 
+  // Extract Factions, Missions, and Crafting Blueprints
+  const progression = extractProgressionData({
+    dcbDir: DCB_OUT_DIR,
+    locMap,
+    localize,
+    manufacturers,
+    componentsList,
+    log,
+  });
+
   // Write output JSON files to public/data/
   fs.mkdirSync(OUT_DATA_DIR, { recursive: true });
 
   const manifest = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     source: 'local-p4k',
     extractor: `StarBreaker ${STARBREAKER_VERSION}`,
     gameVersion: buildInfo.gameVersionCode,
@@ -1769,6 +1814,10 @@ async function main() {
       componentsWithUexPrices: pricedComponentCount,
       craftableComponents: craftableComponentCount,
       byCategory: categoryCounts,
+      factions: progression.factions.length,
+      missions: progression.missions.length,
+      blueprints: progression.blueprints.length,
+      blueprintsWithMissions: progression.blueprints.filter((b) => b.missionSources.length > 0).length,
     },
   };
 
@@ -1785,12 +1834,18 @@ async function main() {
   writeJson('compatibility.json', compatibilityList);
   writeJson('stock-profiles.json', stockProfiles);
   writeJson('components.json', componentsList);
+  writeJson('factions.json', progression.factions);
+  writeJson('missions.json', progression.missions);
+  writeJson('blueprints.json', progression.blueprints);
 
   const elapsedSec = ((Date.now() - startTime) / 1000).toFixed(1);
   log(`\nDone in ${elapsedSec}s!`);
   log(`  Game Version : ${manifest.gameVersion} (${manifest.buildVersion})`);
   log(`  Vehicles     : ${manifest.counts.vehicles} (${manifest.counts.vehiclesWithStock} with stock loadouts)`);
   log(`  Components   : ${manifest.counts.components} (${pricedComponentCount} with UEX shop prices, ${craftableComponentCount} craftable)`);
+  log(`  Factions     : ${manifest.counts.factions}`);
+  log(`  Missions     : ${manifest.counts.missions}`);
+  log(`  Blueprints   : ${manifest.counts.blueprints} (${manifest.counts.blueprintsWithMissions} linked to missions)`);
 }
 
 main().catch((err) => {

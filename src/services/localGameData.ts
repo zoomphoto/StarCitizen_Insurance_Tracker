@@ -1,6 +1,9 @@
 import type {
+  BlueprintDefinition,
   CatalogItem,
   ComponentCategory,
+  FactionDefinition,
+  MissionDefinition,
   ShipStockProfile,
   ShopLocation,
   VehicleCompatibilityEntry,
@@ -25,6 +28,10 @@ export interface LocalGameDataManifest {
     componentsWithUexPrices: number;
     craftableComponents: number;
     byCategory: Partial<Record<ComponentCategory, number>>;
+    factions?: number;
+    missions?: number;
+    blueprints?: number;
+    blueprintsWithMissions?: number;
   };
 }
 
@@ -97,6 +104,15 @@ let inflightStockProfiles: Promise<Record<string, ShipStockProfile> | null> | nu
 
 let cachedComponents: LocalCatalogItem[] | null = null;
 let inflightComponents: Promise<LocalCatalogItem[] | null> | null = null;
+
+let cachedFactions: FactionDefinition[] | null = null;
+let inflightFactions: Promise<FactionDefinition[] | null> | null = null;
+
+let cachedMissions: MissionDefinition[] | null = null;
+let inflightMissions: Promise<MissionDefinition[] | null> | null = null;
+
+let cachedBlueprints: BlueprintDefinition[] | null = null;
+let inflightBlueprints: Promise<BlueprintDefinition[] | null> | null = null;
 
 // Live UEX prices cache
 let memoryUexIndex: LiveUexPriceIndex | null = null;
@@ -280,12 +296,78 @@ export async function fetchLocalComponents(
   return task;
 }
 
+export async function fetchLocalFactions(
+  forceRefresh = false,
+): Promise<FactionDefinition[] | null> {
+  if (!forceRefresh && cachedFactions) return cachedFactions;
+  if (!forceRefresh && inflightFactions) return inflightFactions;
+
+  const task = (async () => {
+    const data = await fetchServerJson<FactionDefinition[]>('factions.json', forceRefresh);
+    if (Array.isArray(data) && data.length > 0) {
+      cachedFactions = data;
+      return data;
+    }
+    return null;
+  })().finally(() => {
+    inflightFactions = null;
+  });
+
+  inflightFactions = task;
+  return task;
+}
+
+export async function fetchLocalMissions(
+  forceRefresh = false,
+): Promise<MissionDefinition[] | null> {
+  if (!forceRefresh && cachedMissions) return cachedMissions;
+  if (!forceRefresh && inflightMissions) return inflightMissions;
+
+  const task = (async () => {
+    const data = await fetchServerJson<MissionDefinition[]>('missions.json', forceRefresh);
+    if (Array.isArray(data) && data.length > 0) {
+      cachedMissions = data;
+      return data;
+    }
+    return null;
+  })().finally(() => {
+    inflightMissions = null;
+  });
+
+  inflightMissions = task;
+  return task;
+}
+
+export async function fetchLocalBlueprints(
+  forceRefresh = false,
+): Promise<BlueprintDefinition[] | null> {
+  if (!forceRefresh && cachedBlueprints) return cachedBlueprints;
+  if (!forceRefresh && inflightBlueprints) return inflightBlueprints;
+
+  const task = (async () => {
+    const data = await fetchServerJson<BlueprintDefinition[]>('blueprints.json', forceRefresh);
+    if (Array.isArray(data) && data.length > 0) {
+      cachedBlueprints = data;
+      return data;
+    }
+    return null;
+  })().finally(() => {
+    inflightBlueprints = null;
+  });
+
+  inflightBlueprints = task;
+  return task;
+}
+
 export function clearLocalGameDataCache(): void {
   cachedManifest = null;
   cachedVehicles = null;
   cachedCompatibility = null;
   cachedStockProfiles = null;
   cachedComponents = null;
+  cachedFactions = null;
+  cachedMissions = null;
+  cachedBlueprints = null;
   clearUexPriceCache();
 }
 

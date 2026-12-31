@@ -1,7 +1,10 @@
 import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
+  Award,
   Ban,
+  BookOpen,
+  Briefcase,
   Camera,
   CheckCircle2,
   Cloud,
@@ -14,6 +17,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminPanel } from './components/AdminPanel';
 import { AuthModal, type CloudSyncState } from './components/AuthModal';
+import { BlueprintsView } from './components/BlueprintsView';
 import { DataDrawer } from './components/DataDrawer';
 import { FleetDockLockup } from './components/FleetDockBrand';
 import {
@@ -27,7 +31,9 @@ import {
 import { FleetOverview } from './components/FleetOverview';
 import { Footer } from './components/Footer';
 import { ImportShipModal } from './components/ImportShipModal';
+import { MissionsView } from './components/MissionsView';
 import { PartFinderView } from './components/PartFinderView';
+import { ReputationView } from './components/ReputationView';
 import {
   RsiHangarSyncModal,
   type RsiSyncApplyPayload,
@@ -47,7 +53,10 @@ import {
 } from './services/apiSyncManager';
 import {
   fetchLiveUexPrices,
+  fetchLocalBlueprints,
+  fetchLocalFactions,
   fetchLocalManifest,
+  fetchLocalMissions,
   getAppliedLocalBundleSig,
   getManifestSignature,
   setAppliedLocalBundleSig,
@@ -79,15 +88,18 @@ import {
 import { reconcileShoppingListForShip } from './services/shoppingReconciler';
 import { ensureShipSlugs } from './services/slugs';
 import {
+  loadProgressionState,
   loadRsiMeta,
   loadShips,
   loadShoppingList,
   loadStockCache,
+  saveProgressionState,
   saveRsiMeta,
   saveShips,
   saveShoppingList,
   saveStockCache,
 } from './services/storage';
+import { DEFAULT_PROGRESSION_STATE, makeScopeKey } from './services/progression';
 import {
   fetchVehicleStockByUuid,
   findAndFetchVehicleStock,
@@ -95,12 +107,16 @@ import {
   shipsMatchSameModel,
 } from './services/wikiApi';
 import type {
+  BlueprintDefinition,
   CloudUserProfile,
   ComponentCatalogByCategory,
   ComponentCategory,
+  FactionDefinition,
+  MissionDefinition,
   ShipStockProfile,
   ShoppingListItem,
   TrackedShip,
+  UserProgressionState,
 } from './types';
 
 const THEME_STORAGE_KEY = 'hangar_ledger_theme';
@@ -169,6 +185,17 @@ export default function App() {
   );
   const [shoppingList, setShoppingList] = useState<ShoppingListItem[]>(() => loadShoppingList());
   const [rsiMeta, setRsiMeta] = useState<CloudRsiMeta | undefined>(() => loadRsiMeta());
+  const [progression, setProgression] = useState<UserProgressionState>(() =>
+    loadProgressionState(),
+  );
+
+  // Progression game datasets (lazy-loaded from public/data/*.json on first visit to Reputation/Missions/Blueprints)
+  const [factions, setFactions] = useState<FactionDefinition[]>([]);
+  const [missions, setMissions] = useState<MissionDefinition[]>([]);
+  const [blueprints, setBlueprints] = useState<BlueprintDefinition[]>([]);
+  const [progressionDataLoaded, setProgressionDataLoaded] = useState(false);
+  const [progressionDataError, setProgressionDataError] = useState<string | null>(null);
+  const progressionFetchInflightRef = useRef(false);
 
   // Firebase Auth & Cloud Sync state
   const [authUser, setAuthUser] = useState<User | null>(null);
@@ -204,13 +231,58 @@ export default function App() {
   const stockCacheRef = useRef(stockCache);
   const shoppingListRef = useRef(shoppingList);
   const rsiMetaRef = useRef(rsiMeta);
+  const progressionRef = useRef(progression);
 
   useEffect(() => {
     shipsRef.current = ships;
     stockCacheRef.current = stockCache;
     shoppingListRef.current = shoppingList;
     rsiMetaRef.current = rsiMeta;
-  }, [ships, stockCache, shoppingList, rsiMeta]);
+    progressionRef.current = progression;
+  }, [ships, stockCache, shoppingList, rsiMeta, progression]);
+
+  // Persist progression locally whenever it changes
+  useEffect(() => {
+    saveProgressionState(progression);
+  }, [progression]);
+
+  // Lazy-load factions, missions, and blueprints when navigating to progression views
+  useEffect(() => {
+    const needsProgressionData =
+      route.page === 'reputation' || route.page === 'missions' || route.page === 'blueprints';
+    if (!needsProgressionData || progressionDataLoaded || progressionFetchInflightRef.current) return;
+
+    let cancelled = false;
+    progressionFetchInflightRef.current = true;
+    Promise.all([fetchLocalFactions(), fetchLocalMissions(), fetchLocalBlueprints()])
+      .then(([facs, miss, bps]) => {
+        if (cancelled) return;
+        if (!facs && !miss && !bps) {
+          setProgressionDataError(
+            'Progression game data files not found. Run `npm run extract:gamedata` to generate factions, missions, and blueprints from Data.p4k.',
+          );
+          return;
+        }
+        setFactions(facs || []);
+        setMissions(miss || []);
+        setBlueprints(bps || []);
+        setProgressionDataError(null);
+        setProgressionDataLoaded(true);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setProgressionDataError(
+          err instanceof Error ? err.message : 'Failed to load progression datasets.',
+        );
+      })
+      .finally(() => {
+        progressionFetchInflightRef.current = false;
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [route.page, progressionDataLoaded]);
 
   // RSI Hangar sync modal state (header button hidden for now; re-add button to trigger)
   const [rsiModalOpen, setRsiModalOpen] = useState(false);
@@ -304,13 +376,16 @@ export default function App() {
         lastSyncedStockCacheSigRef.current = stockCacheSignature(cloud.stockCache || {});
 
         if (cloud.hasCloudData) {
+          const activeProgression = cloud.progression ?? progressionRef.current;
           lastSyncedMetaJsonRef.current = JSON.stringify({
             shoppingList: cloud.shoppingList,
             rsiMeta: activeRsiMeta,
+            progression: activeProgression,
           });
           setShips(cloud.ships);
           setShoppingList(cloud.shoppingList);
           if (cloud.rsiMeta) setRsiMeta(cloud.rsiMeta);
+          if (cloud.progression) setProgression(cloud.progression);
           cloudReadyRef.current = true;
           setCloudSyncState('synced');
         } else {
@@ -330,6 +405,7 @@ export default function App() {
           lastSyncedMetaJsonRef.current = JSON.stringify({
             shoppingList: activeShopping,
             rsiMeta: activeRsiMeta,
+            progression: progressionRef.current,
           });
           setShips(activeShips);
           saveCloudStockCache(user.uid, mergedStock, activeShips)
@@ -422,15 +498,15 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [authUser, isAccountBlocked, ships, shoppingList, rsiMeta]);
 
-  // Persist shoppingList & rsiMeta changes to Firestore only when changed locally (debounced)
+  // Persist shoppingList, rsiMeta & progression changes to Firestore only when changed locally (debounced)
   useEffect(() => {
     if (!authUser || !cloudReadyRef.current || isAccountBlocked) return;
-    const serialized = JSON.stringify({ shoppingList, rsiMeta });
+    const serialized = JSON.stringify({ shoppingList, rsiMeta, progression });
     if (serialized === lastSyncedMetaJsonRef.current) return;
     const uid = authUser.uid;
     const timer = window.setTimeout(() => {
       setCloudSyncState('syncing');
-      saveCloudMeta(uid, shoppingList, rsiMeta)
+      saveCloudMeta(uid, shoppingList, rsiMeta, progression)
         .then(() => {
           lastSyncedMetaJsonRef.current = serialized;
           setCloudSyncState('synced');
@@ -442,7 +518,7 @@ export default function App() {
         });
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [authUser, isAccountBlocked, shoppingList, rsiMeta]);
+  }, [authUser, isAccountBlocked, shoppingList, rsiMeta, progression]);
 
   const persistShipsToCloud = useCallback(
     (targets: TrackedShip[]) => {
@@ -1423,6 +1499,88 @@ export default function App() {
     }
   };
 
+  const handleSetReputationRank = useCallback(
+    (factionId: string, scopeId: string, rankId: string) => {
+      const key = makeScopeKey(factionId, scopeId);
+      setProgression((prev) => ({
+        ...prev,
+        reputationRanks: { ...prev.reputationRanks, [key]: rankId },
+      }));
+    },
+    [],
+  );
+
+  const handleResetReputationRanks = useCallback(() => {
+    setProgression((prev) => ({
+      ...prev,
+      reputationRanks: { ...DEFAULT_PROGRESSION_STATE.reputationRanks },
+    }));
+    setToastMessage('Reset all faction reputation ranks to defaults.');
+  }, []);
+
+  const handleToggleOwnedBlueprint = useCallback((blueprintId: string) => {
+    setProgression((prev) => {
+      const next = { ...prev.ownedBlueprints };
+      if (next[blueprintId]) {
+        delete next[blueprintId];
+      } else {
+        next[blueprintId] = { ownedAt: new Date().toISOString(), source: 'manual' };
+      }
+      return { ...prev, ownedBlueprints: next };
+    });
+  }, []);
+
+  const handleApplyBlueprintLogMatches = useCallback(
+    (entries: Array<{ blueprintId: string; ownedAt?: string }>, scannedAt: string) => {
+      let addedCount = 0;
+      setProgression((prev) => {
+        const next = { ...prev.ownedBlueprints };
+        for (const entry of entries) {
+          if (!next[entry.blueprintId]) {
+            addedCount++;
+            next[entry.blueprintId] = {
+              ownedAt: entry.ownedAt || scannedAt,
+              source: 'log',
+            };
+          } else if (entry.ownedAt && !next[entry.blueprintId].ownedAt) {
+            next[entry.blueprintId] = { ...next[entry.blueprintId], ownedAt: entry.ownedAt };
+          }
+        }
+        return {
+          ...prev,
+          ownedBlueprints: next,
+          lastLogScanAt: scannedAt,
+        };
+      });
+      setToastMessage(
+        addedCount > 0
+          ? `Log scan complete: added ${addedCount} newly unlocked blueprint${addedCount === 1 ? '' : 's'}.`
+          : `Log scan complete: all ${entries.length} found blueprints were already tracked.`,
+      );
+    },
+    [],
+  );
+
+  const handleToggleHuntingBlueprint = useCallback((blueprintId: string) => {
+    setProgression((prev) => {
+      const exists = prev.huntingBlueprints.includes(blueprintId);
+      return {
+        ...prev,
+        huntingBlueprints: exists
+          ? prev.huntingBlueprints.filter((id) => id !== blueprintId)
+          : [blueprintId, ...prev.huntingBlueprints],
+      };
+    });
+  }, []);
+
+  const isFleetModule =
+    route.page === 'fleet' ||
+    route.page === 'ship' ||
+    route.page === 'shopping' ||
+    route.page === 'parts';
+
+  const ownedBlueprintCount = Object.keys(progression.ownedBlueprints).length;
+
   return (
     <div className="fd-grid-bg flex min-h-screen flex-col bg-fd-cream text-fd-charcoal transition-colors duration-200 dark:bg-fd-charcoal dark:text-fd-cream">
       {/* Industrial Horizontal Top Navigation */}
@@ -1434,8 +1592,8 @@ export default function App() {
           <div className="flex-1 bg-transparent" />
         </div>
 
-        <div className="mx-auto flex max-w-[1536px] items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
-          <div className="flex min-w-0 items-center gap-6 xl:gap-8">
+        <div className="mx-auto flex max-w-[1536px] items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-4 xl:gap-6">
             <a
               href={buildAppUrl({ page: 'fleet' })}
               onClick={(e) => {
@@ -1449,10 +1607,10 @@ export default function App() {
               <FleetDockLockup />
             </a>
 
-            {/* Primary View Switcher */}
+            {/* Primary Main Menu: Fleet | Reputation | Missions | Blueprints | Admin */}
             <nav
-              aria-label="Primary"
-              className="inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-slate-200 bg-fd-cream-subtle/80 p-1 dark:border-fd-steel dark:bg-fd-carbon"
+              aria-label="Main Menu"
+              className="inline-flex shrink-0 items-center gap-1 overflow-x-auto rounded-[4px] border border-slate-200 bg-fd-cream-subtle/80 p-1 dark:border-fd-steel dark:bg-fd-carbon"
             >
               <a
                 href={buildAppUrl({ page: 'fleet' })}
@@ -1462,77 +1620,108 @@ export default function App() {
                   navigate({ page: 'fleet' });
                 }}
                 className={`relative inline-flex items-center gap-2 whitespace-nowrap rounded-[3px] px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3.5 cursor-pointer ${
-                  route.page === 'fleet' || route.page === 'ship'
+                  isFleetModule
                     ? 'bg-fd-cream-card text-fd-charcoal shadow-2xs ring-1 ring-slate-200 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/25'
                     : 'text-slate-600 hover:bg-fd-cream-card/60 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-steel/50 dark:hover:text-fd-cream'
                 }`}
               >
                 <DockingFleetIcon
                   className={`h-4 w-4 shrink-0 ${
-                    route.page === 'fleet' || route.page === 'ship'
+                    isFleetModule
                       ? 'text-fd-vermilion'
                       : 'text-fd-olive-light dark:text-fd-khaki'
                   }`}
                 />
                 <span>Fleet</span>
-                {(route.page === 'fleet' || route.page === 'ship') && (
-                  <span className="absolute inset-x-2 -bottom-[5px] h-[2px] bg-fd-vermilion" />
-                )}
-              </a>
-
-              <a
-                href={buildAppUrl({ page: 'shopping' })}
-                onClick={(e) => {
-                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                  e.preventDefault();
-                  navigate({ page: 'shopping' });
-                }}
-                className={`relative inline-flex items-center gap-2 whitespace-nowrap rounded-[3px] px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3.5 cursor-pointer ${
-                  route.page === 'shopping'
-                    ? 'bg-fd-cream-card text-fd-charcoal shadow-2xs ring-1 ring-slate-200 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/25'
-                    : 'text-slate-600 hover:bg-fd-cream-card/60 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-steel/50 dark:hover:text-fd-cream'
-                }`}
-              >
-                <ManifestIcon
-                  className={`h-4 w-4 shrink-0 ${
-                    route.page === 'shopping'
-                      ? 'text-fd-vermilion'
-                      : 'text-fd-olive-light dark:text-fd-khaki'
-                  }`}
-                />
-                <span>Manifest</span>
-                {activeShoppingCount > 0 && (
-                  <span className="rounded-[2px] bg-fd-vermilion px-1.5 py-0.5 font-mono text-[11px] font-bold leading-none tabular-nums text-fd-cream">
+                {activeShoppingCount > 0 && !isFleetModule && (
+                  <span className="rounded-[2px] bg-fd-vermilion px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums text-fd-cream">
                     {activeShoppingCount}
                   </span>
                 )}
-                {route.page === 'shopping' && (
+                {isFleetModule && (
                   <span className="absolute inset-x-2 -bottom-[5px] h-[2px] bg-fd-vermilion" />
                 )}
               </a>
 
               <a
-                href={buildAppUrl({ page: 'parts' })}
+                href={buildAppUrl({ page: 'reputation' })}
                 onClick={(e) => {
                   if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
                   e.preventDefault();
-                  navigate({ page: 'parts' });
+                  navigate({ page: 'reputation' });
                 }}
                 className={`relative inline-flex items-center gap-2 whitespace-nowrap rounded-[3px] px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3.5 cursor-pointer ${
-                  route.page === 'parts'
+                  route.page === 'reputation'
                     ? 'bg-fd-cream-card text-fd-charcoal shadow-2xs ring-1 ring-slate-200 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/25'
                     : 'text-slate-600 hover:bg-fd-cream-card/60 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-steel/50 dark:hover:text-fd-cream'
                 }`}
               >
-                <ScannerSearchIcon
+                <Award
                   className={`h-4 w-4 shrink-0 ${
-                    route.page === 'parts'
+                    route.page === 'reputation'
                       ? 'text-fd-vermilion'
                       : 'text-fd-olive-light dark:text-fd-khaki'
                   }`}
                 />
-                <span>Part Finder</span>
-                {route.page === 'parts' && (
+                <span>Reputation</span>
+                {route.page === 'reputation' && (
+                  <span className="absolute inset-x-2 -bottom-[5px] h-[2px] bg-fd-vermilion" />
+                )}
+              </a>
+
+              <a
+                href={buildAppUrl({ page: 'missions' })}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  navigate({ page: 'missions' });
+                }}
+                className={`relative inline-flex items-center gap-2 whitespace-nowrap rounded-[3px] px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3.5 cursor-pointer ${
+                  route.page === 'missions'
+                    ? 'bg-fd-cream-card text-fd-charcoal shadow-2xs ring-1 ring-slate-200 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/25'
+                    : 'text-slate-600 hover:bg-fd-cream-card/60 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-steel/50 dark:hover:text-fd-cream'
+                }`}
+              >
+                <Briefcase
+                  className={`h-4 w-4 shrink-0 ${
+                    route.page === 'missions'
+                      ? 'text-fd-vermilion'
+                      : 'text-fd-olive-light dark:text-fd-khaki'
+                  }`}
+                />
+                <span>Missions</span>
+                {route.page === 'missions' && (
+                  <span className="absolute inset-x-2 -bottom-[5px] h-[2px] bg-fd-vermilion" />
+                )}
+              </a>
+
+              <a
+                href={buildAppUrl({ page: 'blueprints' })}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  navigate({ page: 'blueprints' });
+                }}
+                className={`relative inline-flex items-center gap-2 whitespace-nowrap rounded-[3px] px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3.5 cursor-pointer ${
+                  route.page === 'blueprints'
+                    ? 'bg-fd-cream-card text-fd-charcoal shadow-2xs ring-1 ring-slate-200 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/25'
+                    : 'text-slate-600 hover:bg-fd-cream-card/60 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-steel/50 dark:hover:text-fd-cream'
+                }`}
+              >
+                <BookOpen
+                  className={`h-4 w-4 shrink-0 ${
+                    route.page === 'blueprints'
+                      ? 'text-fd-vermilion'
+                      : 'text-fd-olive-light dark:text-fd-khaki'
+                  }`}
+                />
+                <span>Blueprints</span>
+                {ownedBlueprintCount > 0 && (
+                  <span className="rounded-[2px] bg-emerald-600/20 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums text-emerald-700 dark:text-emerald-300">
+                    {ownedBlueprintCount}
+                  </span>
+                )}
+                {route.page === 'blueprints' && (
                   <span className="absolute inset-x-2 -bottom-[5px] h-[2px] bg-fd-vermilion" />
                 )}
               </a>
@@ -1629,33 +1818,100 @@ export default function App() {
             >
               <SettingsIcon className="h-4 w-4" />
             </button>
-
-            <button
-              onClick={() => {
-                setRescanTarget(null);
-                setImportInitialTab('asop');
-                setImportModalOpen(true);
-              }}
-              className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-[4px] border border-fd-olive/60 bg-fd-olive/12 px-3 py-2 font-display text-xs font-semibold uppercase tracking-[0.06em] text-fd-olive transition hover:bg-fd-olive hover:text-fd-cream dark:border-fd-olive-light/50 dark:bg-fd-olive/35 dark:text-fd-cream dark:hover:bg-fd-olive cursor-pointer"
-              title="Import multiple ships from ASOP Fleet Manager screenshots"
-            >
-              <CargoLoadoutIcon className="h-4 w-4 shrink-0" />
-              <span className="hidden xl:inline">ASOP</span>
-            </button>
-
-            <button
-              onClick={() => {
-                setRescanTarget(null);
-                setImportInitialTab('screenshot');
-                setImportModalOpen(true);
-              }}
-              className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-[4px] bg-fd-vermilion px-3.5 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream shadow-xs transition hover:bg-fd-vermilion-hover cursor-pointer"
-            >
-              <Camera className="h-4 w-4 shrink-0" />
-              <span className="hidden sm:inline">Add Ship</span>
-            </button>
           </div>
         </div>
+
+        {/* Fleet Module Sub-Navigation Bar */}
+        {isFleetModule && (
+          <div className="border-t border-slate-200/80 bg-fd-cream-subtle/50 dark:border-fd-steel/70 dark:bg-fd-carbon/70">
+            <div className="mx-auto flex max-w-[1536px] flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-6 lg:px-8">
+              <div className="flex items-center gap-1.5">
+                <a
+                  href={buildAppUrl({ page: 'fleet' })}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    navigate({ page: 'fleet' });
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-[3px] px-2.5 py-1 font-display text-[11px] font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${
+                    route.page === 'fleet' || route.page === 'ship'
+                      ? 'bg-fd-cream-card text-fd-charcoal ring-1 ring-slate-300 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/30'
+                      : 'text-slate-600 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
+                  }`}
+                >
+                  <DockingFleetIcon className="h-3.5 w-3.5" />
+                  <span>Fleet Manager</span>
+                </a>
+
+                <a
+                  href={buildAppUrl({ page: 'shopping' })}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    navigate({ page: 'shopping' });
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-[3px] px-2.5 py-1 font-display text-[11px] font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${
+                    route.page === 'shopping'
+                      ? 'bg-fd-cream-card text-fd-charcoal ring-1 ring-slate-300 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/30'
+                      : 'text-slate-600 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
+                  }`}
+                >
+                  <ManifestIcon className="h-3.5 w-3.5" />
+                  <span>Manifest</span>
+                  {activeShoppingCount > 0 && (
+                    <span className="rounded-[2px] bg-fd-vermilion px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums text-fd-cream">
+                      {activeShoppingCount}
+                    </span>
+                  )}
+                </a>
+
+                <a
+                  href={buildAppUrl({ page: 'parts' })}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    navigate({ page: 'parts' });
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-[3px] px-2.5 py-1 font-display text-[11px] font-semibold uppercase tracking-[0.06em] transition cursor-pointer ${
+                    route.page === 'parts'
+                      ? 'bg-fd-cream-card text-fd-charcoal ring-1 ring-slate-300 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/30'
+                      : 'text-slate-600 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
+                  }`}
+                >
+                  <ScannerSearchIcon className="h-3.5 w-3.5" />
+                  <span>Part Finder</span>
+                </a>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    setRescanTarget(null);
+                    setImportInitialTab('asop');
+                    setImportModalOpen(true);
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[4px] border border-fd-olive/60 bg-fd-olive/12 px-2.5 py-1 font-display text-[11px] font-semibold uppercase tracking-[0.06em] text-fd-olive transition hover:bg-fd-olive hover:text-fd-cream dark:border-fd-olive-light/50 dark:bg-fd-olive/35 dark:text-fd-cream dark:hover:bg-fd-olive cursor-pointer"
+                  title="Import multiple ships from ASOP Fleet Manager screenshots"
+                >
+                  <CargoLoadoutIcon className="h-3.5 w-3.5 shrink-0" />
+                  <span>ASOP Import</span>
+                </button>
+
+                <button
+                  onClick={() => {
+                    setRescanTarget(null);
+                    setImportInitialTab('screenshot');
+                    setImportModalOpen(true);
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[4px] bg-fd-vermilion px-3 py-1 font-display text-[11px] font-bold uppercase tracking-[0.06em] text-fd-cream shadow-xs transition hover:bg-fd-vermilion-hover cursor-pointer"
+                >
+                  <Camera className="h-3.5 w-3.5 shrink-0" />
+                  <span>Add Ship</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </header>
 
       {/* Blocked Account Notice */}
@@ -1744,6 +2000,79 @@ export default function App() {
                 </button>
               </div>
             </div>
+          )
+        ) : route.page === 'reputation' ||
+          route.page === 'missions' ||
+          route.page === 'blueprints' ? (
+          !progressionDataLoaded && !progressionDataError ? (
+            <div className="flex flex-col items-center justify-center rounded-[6px] border border-slate-200 bg-fd-cream-card p-16 text-center dark:border-fd-steel dark:bg-fd-carbon">
+              <Loader2 className="h-7 w-7 animate-spin text-fd-vermilion" />
+              <div className="mt-3 font-display text-sm font-bold uppercase tracking-[0.08em] text-fd-charcoal dark:text-fd-cream">
+                Loading Star Citizen Game Data…
+              </div>
+              <p className="mt-1 text-xs text-slate-500 dark:text-fd-khaki">
+                Fetching factions, missions, and crafting blueprints from Data.p4k bundle.
+              </p>
+            </div>
+          ) : progressionDataError ? (
+            <div className="rounded-[6px] border border-fd-vermilion/40 bg-fd-cream-card p-10 text-center dark:bg-fd-carbon">
+              <h2 className="font-display text-lg font-bold uppercase tracking-[0.05em] text-fd-vermilion">
+                Game Data Unavailable
+              </h2>
+              <p className="mx-auto mt-2 max-w-lg text-sm text-slate-600 dark:text-fd-khaki">
+                {progressionDataError}
+              </p>
+            </div>
+          ) : route.page === 'reputation' ? (
+            <ReputationView
+              factions={factions}
+              missions={missions}
+              blueprints={blueprints}
+              userRanks={progression.reputationRanks}
+              onSetRank={handleSetReputationRank}
+              onResetAllRanks={handleResetReputationRanks}
+              onOpenFactionMissions={(factionId) =>
+                navigate({ page: 'missions', factionId })
+              }
+              onOpenFactionBlueprints={(factionId) =>
+                navigate({ page: 'blueprints', factionId })
+              }
+            />
+          ) : route.page === 'missions' ? (
+            <MissionsView
+              key={route.factionId || 'all'}
+              factions={factions}
+              missions={missions}
+              blueprints={blueprints}
+              userRanks={progression.reputationRanks}
+              ownedBlueprints={progression.ownedBlueprints}
+              initialFactionId={route.factionId}
+              onSetRank={handleSetReputationRank}
+              onSelectBlueprint={(blueprintId) =>
+                navigate({ page: 'blueprints', blueprintId })
+              }
+              onOpenReputation={() => navigate({ page: 'reputation' })}
+            />
+          ) : (
+            <BlueprintsView
+              key={`${route.factionId || ''}:${route.blueprintId || ''}`}
+              factions={factions}
+              missions={missions}
+              blueprints={blueprints}
+              userRanks={progression.reputationRanks}
+              ownedBlueprints={progression.ownedBlueprints}
+              huntingBlueprints={progression.huntingBlueprints}
+              lastLogScanAt={progression.lastLogScanAt}
+              initialFactionId={route.factionId}
+              initialBlueprintId={route.blueprintId}
+              onSetRank={handleSetReputationRank}
+              onToggleOwned={handleToggleOwnedBlueprint}
+              onApplyLogMatches={handleApplyBlueprintLogMatches}
+              onToggleHunting={handleToggleHuntingBlueprint}
+              onOpenMissionFaction={(factionId) =>
+                navigate({ page: 'missions', factionId })
+              }
+            />
           )
         ) : route.page === 'parts' ? (
           <PartFinderView

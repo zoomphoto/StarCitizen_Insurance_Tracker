@@ -19,6 +19,7 @@ import type {
   ShipStockProfile,
   ShoppingListItem,
   TrackedShip,
+  UserProgressionState,
 } from '../types';
 import { getFirebaseServices } from './firebase';
 import { ensureShipSlugs } from './slugs';
@@ -34,6 +35,7 @@ export interface CloudHangarData {
   ships: TrackedShip[];
   shoppingList: ShoppingListItem[];
   rsiMeta?: CloudRsiMeta;
+  progression?: UserProgressionState;
   stockCache: Record<string, ShipStockProfile>;
   hasCloudData: boolean;
 }
@@ -171,6 +173,26 @@ export async function loadCloudHangar(uid: string): Promise<CloudHangarData> {
     ? (metaData.shoppingList as ShoppingListItem[])
     : [];
   const rsiMeta = metaData?.rsiMeta as CloudRsiMeta | undefined;
+  const rawProg = metaData?.progression as Partial<UserProgressionState> | undefined;
+  const progression: UserProgressionState | undefined =
+    rawProg && typeof rawProg === 'object'
+      ? {
+          reputationRanks:
+            rawProg.reputationRanks && typeof rawProg.reputationRanks === 'object'
+              ? rawProg.reputationRanks
+              : {},
+          ownedBlueprints:
+            rawProg.ownedBlueprints && typeof rawProg.ownedBlueprints === 'object'
+              ? rawProg.ownedBlueprints
+              : {},
+          huntingBlueprints: Array.isArray(rawProg.huntingBlueprints)
+            ? rawProg.huntingBlueprints.filter((x): x is string => typeof x === 'string')
+            : [],
+          ...(typeof rawProg.lastLogScanAt === 'string'
+            ? { lastLogScanAt: rawProg.lastLogScanAt }
+            : {}),
+        }
+      : undefined;
 
   const stockCache: Record<string, ShipStockProfile> = {};
   if (stockSnap && stockSnap.exists()) {
@@ -192,6 +214,7 @@ export async function loadCloudHangar(uid: string): Promise<CloudHangarData> {
     ships: ensureShipSlugs(loadedShips),
     shoppingList,
     rsiMeta,
+    progression,
     stockCache,
     hasCloudData,
   };
@@ -275,12 +298,13 @@ export async function deleteShipsFromCloud(
 }
 
 /**
- * Saves the user's shopping list and RSI sync metadata into `users/{uid}/meta/state`.
+ * Saves the user's shopping list, RSI sync metadata, and progression state into `users/{uid}/meta/state`.
  */
 export async function saveCloudMeta(
   uid: string,
   shoppingList: ShoppingListItem[],
   rsiMeta?: CloudRsiMeta,
+  progression?: UserProgressionState,
 ): Promise<void> {
   const services = getFirebaseServices();
   if (!services) return;
@@ -291,6 +315,25 @@ export async function saveCloudMeta(
     stripUndefined({
       shoppingList,
       rsiMeta,
+      ...(progression ? { progression } : {}),
+      updatedAt: new Date().toISOString(),
+    }),
+    { merge: true },
+  );
+}
+
+export async function saveCloudProgression(
+  uid: string,
+  progression: UserProgressionState,
+): Promise<void> {
+  const services = getFirebaseServices();
+  if (!services) return;
+
+  const metaRef = doc(services.db, 'users', uid, 'meta', 'state');
+  await setDoc(
+    metaRef,
+    stripUndefined({
+      progression,
       updatedAt: new Date().toISOString(),
     }),
     { merge: true },

@@ -1,13 +1,13 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "source": "local-p4k",
   "extractor": "StarBreaker v0.4.0",
-  "gameVersion": "5.0.0-LIVE.13468618",
-  "buildVersion": "5.0.205.33738",
+  "gameVersion": "5.0.0-LIVE.13486822",
+  "buildVersion": "5.0.205.51942",
   "branch": "sc-alpha-5.0.0",
   "channel": "LIVE",
-  "buildDate": "Fri Dec 18 2026 05:20:24 PM CST",
-  "extractedAt": "2026-12-23T23:02:20.472Z",
+  "buildDate": "Tue Dec 22 2026 05:59:31 PM CST",
+  "extractedAt": "2026-12-31T00:09:49.501Z",
   "uexSyncedAt": "2026-12-23T23:01:31.556Z",
   "counts": {
     "vehicles": 261,
@@ -30,6 +30,10 @@
       "Shield Generator": 63,
       "Turret": 84,
       "Weapon": 165
-    }
+    },
+    "factions": 48,
+    "missions": 2493,
+    "blueprints": 1712,
+    "blueprintsWithMissions": 753
   }
 }

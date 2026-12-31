@@ -1,11 +1,18 @@
 import { SEED_SHIPS, SEED_STOCK_PROFILES } from '../data/seedData';
-import type { ShipStockProfile, ShoppingListItem, TrackedShip } from '../types';
+import type {
+  ShipStockProfile,
+  ShoppingListItem,
+  TrackedShip,
+  UserProgressionState,
+} from '../types';
+import { DEFAULT_PROGRESSION_STATE } from './progression';
 import { ensureShipSlugs } from './slugs';
 
 const SHIPS_STORAGE_KEY = 'hangar_ledger_ships_v1';
 const STOCK_CACHE_KEY = 'hangar_ledger_stock_cache_v1';
 const SHOPPING_LIST_KEY = 'hangar_ledger_shopping_v1';
 const RSI_META_KEY = 'hangar_ledger_rsi_meta_v1';
+const PROGRESSION_STORAGE_KEY = 'hangar_ledger_progression_v1';
 const FLEET_VIEW_PREFS_KEY = 'hangar_ledger_fleet_view_v1';
 const FLEET_SEARCH_SESSION_KEY = 'hangar_ledger_fleet_search_v1';
 
@@ -204,6 +211,40 @@ export function saveRsiMeta(meta: StoredRsiMeta | undefined): void {
     } else {
       localStorage.setItem(RSI_META_KEY, JSON.stringify(meta));
     }
+  } catch {
+    // Ignore quota error
+  }
+}
+
+export function loadProgressionState(): UserProgressionState {
+  try {
+    const raw = localStorage.getItem(PROGRESSION_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_PROGRESSION_STATE };
+    const parsed = JSON.parse(raw) as Partial<UserProgressionState>;
+    return {
+      reputationRanks:
+        parsed?.reputationRanks && typeof parsed.reputationRanks === 'object'
+          ? parsed.reputationRanks
+          : {},
+      ownedBlueprints:
+        parsed?.ownedBlueprints && typeof parsed.ownedBlueprints === 'object'
+          ? parsed.ownedBlueprints
+          : {},
+      huntingBlueprints: Array.isArray(parsed?.huntingBlueprints)
+        ? parsed.huntingBlueprints.filter((x): x is string => typeof x === 'string')
+        : [],
+      ...(typeof parsed?.lastLogScanAt === 'string'
+        ? { lastLogScanAt: parsed.lastLogScanAt }
+        : {}),
+    };
+  } catch {
+    return { ...DEFAULT_PROGRESSION_STATE };
+  }
+}
+
+export function saveProgressionState(state: UserProgressionState): void {
+  try {
+    localStorage.setItem(PROGRESSION_STORAGE_KEY, JSON.stringify(state));
   } catch {
     // Ignore quota error
   }
