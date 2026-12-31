@@ -131,8 +131,16 @@ let memoryUexIndex: LiveUexPriceIndex | null = null;
 let inflightUexFetch: Promise<LiveUexPriceIndex | null> | null = null;
 
 function resolveServerDataUrl(filename: string, cacheBust?: string): string {
-  const base = import.meta.env.BASE_URL || '/';
-  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  const rawBase = import.meta.env.BASE_URL || '/';
+  let normalizedBase: string;
+  if (rawBase.startsWith('/') || /^https?:\/\//i.test(rawBase)) {
+    normalizedBase = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+  } else if (typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io')) {
+    const firstSeg = window.location.pathname.split('/').filter(Boolean)[0];
+    normalizedBase = firstSeg ? `/${firstSeg}/` : '/';
+  } else {
+    normalizedBase = '/';
+  }
   const url = `${normalizedBase}data/${filename}`;
   return cacheBust ? `${url}?v=${encodeURIComponent(cacheBust)}` : url;
 }

@@ -205,7 +205,6 @@ export default function App() {
   const [blueprints, setBlueprints] = useState<BlueprintDefinition[]>([]);
   const [progressionDataLoaded, setProgressionDataLoaded] = useState(false);
   const [progressionDataError, setProgressionDataError] = useState<string | null>(null);
-  const progressionFetchInflightRef = useRef(false);
 
   // Firebase Auth & Cloud Sync state
   const [authUser, setAuthUser] = useState<User | null>(null);
@@ -256,14 +255,15 @@ export default function App() {
     saveProgressionState(progression);
   }, [progression]);
 
-  // Lazy-load factions, missions, and blueprints when navigating to progression views
+  const needsProgressionData =
+    route.page === 'reputation' || route.page === 'missions' || route.page === 'blueprints';
+
+  // Lazy-load factions, missions, and blueprints when navigating to progression views.
+  // Service-level inflight promises deduplicate concurrent calls (including React StrictMode remounts).
   useEffect(() => {
-    const needsProgressionData =
-      route.page === 'reputation' || route.page === 'missions' || route.page === 'blueprints';
-    if (!needsProgressionData || progressionDataLoaded || progressionFetchInflightRef.current) return;
+    if (!needsProgressionData || progressionDataLoaded) return;
 
     let cancelled = false;
-    progressionFetchInflightRef.current = true;
     Promise.all([fetchLocalFactions(), fetchLocalMissions(), fetchLocalBlueprints()])
       .then(([facs, miss, bps]) => {
         if (cancelled) return;
@@ -284,15 +284,12 @@ export default function App() {
         setProgressionDataError(
           err instanceof Error ? err.message : 'Failed to load progression datasets.',
         );
-      })
-      .finally(() => {
-        progressionFetchInflightRef.current = false;
       });
 
     return () => {
       cancelled = true;
     };
-  }, [route.page, progressionDataLoaded]);
+  }, [needsProgressionData, progressionDataLoaded]);
 
   const staleMissionsRefreshAttemptedRef = useRef(false);
 
