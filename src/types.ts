@@ -682,6 +682,8 @@ export interface UserProgressionState {
   ownedBlueprints: Record<string, OwnedBlueprintEntry>;
   /** Blueprint IDs pinned to the user's Hunting watchlist */
   huntingBlueprints: string[];
+  /** Mining material slugs pinned to the user's Mining watchlist */
+  starredMiningMaterials: string[];
   lastLogScanAt?: string;
 }
 

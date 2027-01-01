@@ -189,6 +189,9 @@ export async function loadCloudHangar(uid: string): Promise<CloudHangarData> {
           huntingBlueprints: Array.isArray(rawProg.huntingBlueprints)
             ? rawProg.huntingBlueprints.filter((x): x is string => typeof x === 'string')
             : [],
+          starredMiningMaterials: Array.isArray(rawProg.starredMiningMaterials)
+            ? rawProg.starredMiningMaterials.filter((x): x is string => typeof x === 'string')
+            : [],
           ...(typeof rawProg.lastLogScanAt === 'string'
             ? { lastLogScanAt: rawProg.lastLogScanAt }
             : {}),

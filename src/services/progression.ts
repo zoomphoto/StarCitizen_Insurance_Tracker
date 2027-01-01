@@ -510,4 +510,5 @@ export const DEFAULT_PROGRESSION_STATE: UserProgressionState = {
   reputationRanks: {},
   ownedBlueprints: {},
   huntingBlueprints: [],
+  starredMiningMaterials: [],
 };

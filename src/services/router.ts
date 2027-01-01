@@ -14,6 +14,7 @@ export type AppRoute =
       locationSlug?: string;
       system?: string;
       method?: MiningMethod;
+      starred?: boolean;
     }
   | { page: 'reputation'; factionSlug?: string }
   | { page: 'missions'; factionId?: string; missionSlug?: string; tab?: MissionDetailTab }
@@ -88,6 +89,7 @@ export function buildAppUrl(route: AppRoute): string {
     if (route.system) params.set('system', route.system);
     if (route.locationSlug) params.set('loc', route.locationSlug);
     if (route.method) params.set('method', route.method);
+    if (route.starred) params.set('starred', '1');
     const qs = params.toString() ? `?${params.toString()}` : '';
     const seg = route.materialSlug ? `/${encodeURIComponent(route.materialSlug)}` : '';
     return `${prefix}/mining${seg}${qs}`;
@@ -162,11 +164,13 @@ export function parseCurrentRoute(): AppRoute {
     const locationSlug = params.get('loc') || undefined;
     const rawMethod = params.get('method') as MiningMethod | null;
     const method = rawMethod && VALID_MINING_METHODS.has(rawMethod) ? rawMethod : undefined;
+    const starred = params.get('starred') === '1' || undefined;
     return {
       page: 'mining',
       ...(system ? { system } : {}),
       ...(locationSlug ? { locationSlug } : {}),
       ...(method ? { method } : {}),
+      ...(starred ? { starred } : {}),
     };
   }
 
@@ -176,12 +180,14 @@ export function parseCurrentRoute(): AppRoute {
     const locationSlug = params.get('loc') || undefined;
     const rawMethod = params.get('method') as MiningMethod | null;
     const method = rawMethod && VALID_MINING_METHODS.has(rawMethod) ? rawMethod : undefined;
+    const starred = params.get('starred') === '1' || undefined;
     return {
       page: 'mining',
       materialSlug: safeDecodeURIComponent(miningMatch[1]),
       ...(system ? { system } : {}),
       ...(locationSlug ? { locationSlug } : {}),
       ...(method ? { method } : {}),
+      ...(starred ? { starred } : {}),
     };
   }
 

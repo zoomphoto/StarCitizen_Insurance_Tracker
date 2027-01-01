@@ -243,6 +243,9 @@ export function loadProgressionState(): UserProgressionState {
       huntingBlueprints: Array.isArray(parsed?.huntingBlueprints)
         ? parsed.huntingBlueprints.filter((x): x is string => typeof x === 'string')
         : [],
+      starredMiningMaterials: Array.isArray(parsed?.starredMiningMaterials)
+        ? parsed.starredMiningMaterials.filter((x): x is string => typeof x === 'string')
+        : [],
       ...(typeof parsed?.lastLogScanAt === 'string'
         ? { lastLogScanAt: parsed.lastLogScanAt }
         : {}),

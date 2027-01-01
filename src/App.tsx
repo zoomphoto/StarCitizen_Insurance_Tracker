@@ -464,7 +464,8 @@ export default function App() {
           const hasLocalProgression =
             Object.keys(progressionRef.current.reputationRanks).length > 0 ||
             Object.keys(progressionRef.current.ownedBlueprints).length > 0 ||
-            progressionRef.current.huntingBlueprints.length > 0;
+            progressionRef.current.huntingBlueprints.length > 0 ||
+            progressionRef.current.starredMiningMaterials.length > 0;
           const activeProgression = cloud.progression ?? progressionRef.current;
           // If cloud has no progression yet but local has progression, leave lastSyncedMetaJsonRef
           // pointing to cloud's undefined progression so debounced sync uploads local progression safely.
@@ -1827,9 +1828,54 @@ export default function App() {
     });
   }, []);
 
+  const handleToggleStarredMiningMaterial = useCallback((materialSlug: string) => {
+    const clean = materialSlug.trim().toLowerCase();
+    if (!clean) return;
+    setProgression((prev) => {
+      const current = prev.starredMiningMaterials || [];
+      const exists = current.some((s) => s.toLowerCase() === clean);
+      return {
+        ...prev,
+        starredMiningMaterials: exists
+          ? current.filter((s) => s.toLowerCase() !== clean)
+          : [...current, clean],
+      };
+    });
+  }, []);
+
+  const handleSetStarredMiningMaterials = useCallback((slugs: string[], starred: boolean) => {
+    const normalized = slugs.map((s) => s.trim().toLowerCase()).filter(Boolean);
+    if (normalized.length === 0) return;
+    const targetSet = new Set(normalized);
+    setProgression((prev) => {
+      const current = prev.starredMiningMaterials || [];
+      if (starred) {
+        const existing = new Set(current.map((s) => s.toLowerCase()));
+        const additions = normalized.filter((s) => !existing.has(s));
+        if (additions.length === 0) return prev;
+        return {
+          ...prev,
+          starredMiningMaterials: [...current, ...additions],
+        };
+      }
+      return {
+        ...prev,
+        starredMiningMaterials: current.filter((s) => !targetSet.has(s.toLowerCase())),
+      };
+    });
+  }, []);
+
+  const handleClearStarredMiningMaterials = useCallback(() => {
+    setProgression((prev) => ({
+      ...prev,
+      starredMiningMaterials: [],
+    }));
+  }, []);
+
   const isFleetModule = route.page === 'fleet' || route.page === 'ship';
 
   const ownedBlueprintCount = Object.keys(progression.ownedBlueprints).length;
+  const starredMiningCount = (progression.starredMiningMaterials || []).length;
 
   return (
     <div className="fd-grid-bg flex min-h-screen flex-col bg-fd-cream text-fd-charcoal transition-colors duration-200 dark:bg-fd-charcoal dark:text-fd-cream">
@@ -1961,6 +2007,14 @@ export default function App() {
                   }`}
                 />
                 <span>Mining</span>
+                {starredMiningCount > 0 && (
+                  <span
+                    className="rounded-[2px] bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums text-amber-700 dark:text-amber-300"
+                    title={`${starredMiningCount} starred mining ${starredMiningCount === 1 ? 'material' : 'materials'}`}
+                  >
+                    ★ {starredMiningCount}
+                  </span>
+                )}
                 {route.page === 'mining' && (
                   <span className="absolute inset-x-2 -bottom-[5px] h-[2px] bg-fd-vermilion" />
                 )}
@@ -2594,6 +2648,9 @@ export default function App() {
                 navigate({ page: 'missions', factionId })
               }
               miningMaterialSlugs={miningMaterialSlugs}
+              starredMiningMaterials={progression.starredMiningMaterials}
+              onToggleStarredMiningMaterial={handleToggleStarredMiningMaterial}
+              onSetStarredMiningMaterials={handleSetStarredMiningMaterials}
               onOpenMiningMaterial={(materialSlug, fromBp) =>
                 navigate({ page: 'mining', materialSlug }, false, {
                   scrollTop: true,
@@ -2664,7 +2721,11 @@ export default function App() {
               selectedLocationSlug={route.locationSlug}
               selectedSystem={route.system}
               selectedMethod={route.method}
+              starredOnly={route.starred}
+              starredMaterials={progression.starredMiningMaterials}
               gameVersion={getCachedLocalManifest()?.gameVersion}
+              onToggleStarredMaterial={handleToggleStarredMiningMaterial}
+              onClearStarredMaterials={handleClearStarredMiningMaterials}
               onUpdateRoute={(next, replace = false) =>
                 navigate(
                   {
@@ -2673,6 +2734,7 @@ export default function App() {
                     ...(next.locationSlug ? { locationSlug: next.locationSlug } : {}),
                     ...(next.system ? { system: next.system } : {}),
                     ...(next.method ? { method: next.method } : {}),
+                    ...(next.starred ? { starred: true } : {}),
                   },
                   replace,
                   { scrollTop: false },

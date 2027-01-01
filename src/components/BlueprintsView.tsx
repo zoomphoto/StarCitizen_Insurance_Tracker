@@ -80,6 +80,9 @@ interface BlueprintsViewProps {
   onToggleHunting: (blueprintId: string) => void;
   onOpenMissionFaction: (factionId: string) => void;
   miningMaterialSlugs?: Set<string>;
+  starredMiningMaterials?: string[];
+  onToggleStarredMiningMaterial?: (materialSlug: string) => void;
+  onSetStarredMiningMaterials?: (materialSlugs: string[], starred: boolean) => void;
   onOpenMiningMaterial?: (materialSlug: string, fromBlueprint?: BlueprintDefinition) => void;
 }
 
@@ -136,6 +139,9 @@ export function BlueprintsView({
   onToggleHunting,
   onOpenMissionFaction,
   miningMaterialSlugs,
+  starredMiningMaterials = [],
+  onToggleStarredMiningMaterial,
+  onSetStarredMiningMaterials,
   onOpenMiningMaterial,
 }: BlueprintsViewProps) {
   const [initialPrefs] = useState(() => loadBlueprintsViewPrefs());
@@ -497,6 +503,29 @@ export function BlueprintsView({
     selectedBp?.recipe.some((s) => (s.qualityBands?.length || 0) > 0),
   );
 
+  const starredMiningSet = useMemo(
+    () => new Set(starredMiningMaterials.map((s) => s.toLowerCase())),
+    [starredMiningMaterials],
+  );
+
+  const selectedBpMineableSlugs = useMemo(() => {
+    if (!selectedBp || !miningMaterialSlugs) return [];
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const slot of selectedBp.recipe) {
+      const slug = resolveMiningMaterialSlug(slot.materialName, miningMaterialSlugs);
+      if (slug && !seen.has(slug)) {
+        seen.add(slug);
+        list.push(slug);
+      }
+    }
+    return list;
+  }, [selectedBp, miningMaterialSlugs]);
+
+  const allBpMineablesStarred =
+    selectedBpMineableSlugs.length > 0 &&
+    selectedBpMineableSlugs.every((s) => starredMiningSet.has(s.toLowerCase()));
+
   const stepScopeRank = (
     faction: FactionDefinition,
     scope: ReputationScopeDefinition,
@@ -845,9 +874,39 @@ export function BlueprintsView({
               {/* Recipe & Per-Material Quality Workbench */}
               <div className="rounded-[6px] border border-slate-200 bg-fd-cream-card p-4 dark:border-fd-steel dark:bg-fd-carbon">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5 dark:border-fd-steel">
-                  <h3 className="font-display text-sm font-bold uppercase tracking-[0.08em] text-fd-charcoal dark:text-fd-cream">
-                    Recipe &amp; Material Quality
-                  </h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-display text-sm font-bold uppercase tracking-[0.08em] text-fd-charcoal dark:text-fd-cream">
+                      Recipe &amp; Material Quality
+                    </h3>
+                    {selectedBpMineableSlugs.length > 1 && onSetStarredMiningMaterials && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSetStarredMiningMaterials(
+                            selectedBpMineableSlugs,
+                            !allBpMineablesStarred,
+                          )
+                        }
+                        title={
+                          allBpMineablesStarred
+                            ? 'Remove all mineable ingredients in this recipe from your Mining watchlist'
+                            : 'Star all mineable ingredients in this recipe on your Mining watchlist'
+                        }
+                        className={`inline-flex items-center gap-1 rounded-[3px] border px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.05em] transition cursor-pointer ${
+                          allBpMineablesStarred
+                            ? 'border-amber-500/60 bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:border-amber-400/55 dark:bg-amber-400/18 dark:text-amber-300'
+                            : 'border-slate-300 bg-fd-cream-subtle text-slate-600 hover:border-amber-500/60 hover:text-amber-700 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki dark:hover:text-amber-300'
+                        }`}
+                      >
+                        <Star
+                          className={`h-3 w-3 ${allBpMineablesStarred ? 'fill-amber-500 text-amber-500 dark:fill-amber-400 dark:text-amber-400' : ''}`}
+                        />
+                        {allBpMineablesStarred
+                          ? `All ${selectedBpMineableSlugs.length} Starred`
+                          : `Star All (${selectedBpMineableSlugs.length})`}
+                      </button>
+                    )}
+                  </div>
                   <div className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase text-slate-500 dark:text-fd-khaki">
                     <Clock className="h-3.5 w-3.5" />
                     {formatCraftTime(selectedBp.craftTimeSeconds)} · {selectedBp.recipe.length} SLOTS
@@ -918,6 +977,9 @@ export function BlueprintsView({
                       const miningSlug = miningMaterialSlugs
                         ? resolveMiningMaterialSlug(slot.materialName, miningMaterialSlugs)
                         : null;
+                      const isStarred = miningSlug
+                        ? starredMiningSet.has(miningSlug.toLowerCase())
+                        : false;
                       return (
                         <RecipeSlotCard
                           key={`${selectedBp.id}-${slot.slotName}-${slot.materialName}-${idx}`}
@@ -925,7 +987,13 @@ export function BlueprintsView({
                           quality={activeSlotQualities[idx] ?? 500}
                           sliderMode={sliderMode}
                           miningSlug={miningSlug}
+                          isStarred={isStarred}
                           onChangeQuality={(q) => handleSetSlotQuality(idx, q)}
+                          onToggleStar={
+                            miningSlug && onToggleStarredMiningMaterial
+                              ? () => onToggleStarredMiningMaterial(miningSlug)
+                              : undefined
+                          }
                           onOpenMiningMaterial={
                             miningSlug && onOpenMiningMaterial
                               ? () => onOpenMiningMaterial(miningSlug, selectedBp)
@@ -1346,7 +1414,9 @@ interface RecipeSlotCardProps {
   quality: number;
   sliderMode: SliderMode;
   miningSlug?: string | null;
+  isStarred?: boolean;
   onChangeQuality: (quality: number) => void;
+  onToggleStar?: () => void;
   onOpenMiningMaterial?: () => void;
 }
 
@@ -1355,7 +1425,9 @@ function RecipeSlotCard({
   quality,
   sliderMode,
   miningSlug,
+  isStarred = false,
   onChangeQuality,
+  onToggleStar,
   onOpenMiningMaterial,
 }: RecipeSlotCardProps) {
   const bands = useMemo(() => getEligibleBandsForSlot(slot), [slot]);
@@ -1383,34 +1455,63 @@ function RecipeSlotCard({
           </div>
           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-sm font-semibold text-fd-charcoal dark:text-fd-cream">
             {miningSlug ? (
-              <a
-                href={buildAppUrl({ page: 'mining', materialSlug: miningSlug })}
-                onClick={(e) => {
-                  if (
-                    !onOpenMiningMaterial ||
-                    e.metaKey ||
-                    e.ctrlKey ||
-                    e.shiftKey ||
-                    e.altKey ||
-                    e.button !== 0
-                  ) {
-                    return;
-                  }
-                  e.preventDefault();
-                  onOpenMiningMaterial();
-                }}
-                title={`View where to mine ${slot.materialName} in the Mining Guide`}
-                className="group inline-flex items-center gap-1.5 text-fd-charcoal transition hover:text-fd-vermilion dark:text-fd-cream dark:hover:text-orange-300"
-              >
-                <Pickaxe className="h-3.5 w-3.5 text-amber-600 transition group-hover:text-fd-vermilion dark:text-amber-400 dark:group-hover:text-orange-300" />
-                <span className="underline decoration-dotted decoration-slate-400/70 underline-offset-4 group-hover:decoration-fd-vermilion dark:decoration-fd-khaki/50 dark:group-hover:decoration-orange-300">
-                  {slot.materialName}
-                </span>
-                <span className="inline-flex items-center gap-0.5 rounded-[2px] border border-fd-olive/35 bg-fd-olive/10 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-[0.05em] text-fd-olive transition group-hover:border-fd-vermilion/60 group-hover:bg-fd-vermilion/15 group-hover:text-fd-vermilion dark:border-fd-olive-pale/35 dark:bg-fd-olive/25 dark:text-fd-cream dark:group-hover:border-orange-300/60 dark:group-hover:text-orange-300">
-                  Mine
-                  <ChevronRight className="h-2.5 w-2.5" />
-                </span>
-              </a>
+              <>
+                <a
+                  href={buildAppUrl({ page: 'mining', materialSlug: miningSlug })}
+                  onClick={(e) => {
+                    if (
+                      !onOpenMiningMaterial ||
+                      e.metaKey ||
+                      e.ctrlKey ||
+                      e.shiftKey ||
+                      e.altKey ||
+                      e.button !== 0
+                    ) {
+                      return;
+                    }
+                    e.preventDefault();
+                    onOpenMiningMaterial();
+                  }}
+                  title={`View where to mine ${slot.materialName} in the Mining Guide`}
+                  className="group inline-flex items-center gap-1.5 text-fd-charcoal transition hover:text-fd-vermilion dark:text-fd-cream dark:hover:text-orange-300"
+                >
+                  <Pickaxe className="h-3.5 w-3.5 text-amber-600 transition group-hover:text-fd-vermilion dark:text-amber-400 dark:group-hover:text-orange-300" />
+                  <span className="underline decoration-dotted decoration-slate-400/70 underline-offset-4 group-hover:decoration-fd-vermilion dark:decoration-fd-khaki/50 dark:group-hover:decoration-orange-300">
+                    {slot.materialName}
+                  </span>
+                  <span className="inline-flex items-center gap-0.5 rounded-[2px] border border-fd-olive/35 bg-fd-olive/10 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-[0.05em] text-fd-olive transition group-hover:border-fd-vermilion/60 group-hover:bg-fd-vermilion/15 group-hover:text-fd-vermilion dark:border-fd-olive-pale/35 dark:bg-fd-olive/25 dark:text-fd-cream dark:group-hover:border-orange-300/60 dark:group-hover:text-orange-300">
+                    Mine
+                    <ChevronRight className="h-2.5 w-2.5" />
+                  </span>
+                </a>
+                {onToggleStar && (
+                  <button
+                    type="button"
+                    onClick={onToggleStar}
+                    aria-pressed={isStarred}
+                    aria-label={
+                      isStarred
+                        ? `Unstar ${slot.materialName} from Mining watchlist`
+                        : `Star ${slot.materialName} on Mining watchlist`
+                    }
+                    title={
+                      isStarred
+                        ? `Starred for mining — click to remove ${slot.materialName}`
+                        : `Star ${slot.materialName} to track on the Mining page`
+                    }
+                    className={`inline-flex items-center gap-1 rounded-[3px] border px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase transition cursor-pointer ${
+                      isStarred
+                        ? 'border-amber-500/60 bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:border-amber-400/55 dark:bg-amber-400/18 dark:text-amber-300'
+                        : 'border-slate-300/80 bg-fd-cream-card/70 text-slate-400 hover:border-amber-500/60 hover:text-amber-600 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki/70 dark:hover:text-amber-300'
+                    }`}
+                  >
+                    <Star
+                      className={`h-3 w-3 ${isStarred ? 'fill-amber-500 text-amber-500 dark:fill-amber-400 dark:text-amber-400' : ''}`}
+                    />
+                    {isStarred && <span>Starred</span>}
+                  </button>
+                )}
+              </>
             ) : (
               <span className="inline-flex items-center gap-1.5">
                 <Pickaxe className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />

@@ -11,6 +11,7 @@ import {
   Radio,
   Search,
   Sparkles,
+  Star,
   Wrench,
   X,
 } from 'lucide-react';
@@ -33,13 +34,18 @@ interface MiningViewProps {
   selectedLocationSlug?: string;
   selectedSystem?: string;
   selectedMethod?: MiningMethod;
+  starredOnly?: boolean;
+  starredMaterials: string[];
   gameVersion?: string;
+  onToggleStarredMaterial: (materialSlug: string) => void;
+  onClearStarredMaterials: () => void;
   onUpdateRoute: (
     next: {
       materialSlug?: string;
       locationSlug?: string;
       system?: string;
       method?: MiningMethod;
+      starred?: boolean;
     },
     replace?: boolean,
   ) => void;
@@ -163,6 +169,7 @@ function makeMiningUrl(opts: {
   locationSlug?: string;
   system?: string;
   method?: MiningMethod;
+  starred?: boolean;
 }): string {
   const route: AppRoute = {
     page: 'mining',
@@ -170,6 +177,7 @@ function makeMiningUrl(opts: {
     ...(opts.locationSlug ? { locationSlug: opts.locationSlug } : {}),
     ...(opts.system ? { system: opts.system } : {}),
     ...(opts.method ? { method: opts.method } : {}),
+    ...(opts.starred ? { starred: true } : {}),
   };
   return buildAppUrl(route);
 }
@@ -180,7 +188,11 @@ export function MiningView({
   selectedLocationSlug,
   selectedSystem,
   selectedMethod,
+  starredOnly = false,
+  starredMaterials,
   gameVersion,
+  onToggleStarredMaterial,
+  onClearStarredMaterials,
   onUpdateRoute,
 }: MiningViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -220,12 +232,27 @@ export function MiningView({
     return locationBySlug.get(selectedLocationSlug.toLowerCase()) || null;
   }, [selectedLocationSlug, locationBySlug]);
 
-  // If user opens bare `/mining` with neither a material nor a location selected,
-  // sync a default mineable material (Torite or first ore) cleanly to the URL (`replace: true`).
+  const starredSet = useMemo(
+    () => new Set(starredMaterials.map((s) => s.toLowerCase())),
+    [starredMaterials],
+  );
+
+  const starredMaterialObjects = useMemo(() => {
+    const out: MiningMaterialSummary[] = [];
+    for (const slug of starredMaterials) {
+      const mat = materialBySlug.get(slug.toLowerCase());
+      if (mat) out.push(mat);
+    }
+    return out;
+  }, [starredMaterials, materialBySlug]);
+
+  // If user opens bare `/mining` (without starred overview, material, or location),
+  // sync a default mineable material cleanly to the URL (`replace: true`).
   useEffect(() => {
     if (dataset.materials.length === 0) return;
-    if (selectedMaterialSlug || selectedLocationSlug) return;
+    if (selectedMaterialSlug || selectedLocationSlug || starredOnly) return;
     const preferred =
+      starredMaterialObjects[0] ||
       dataset.materials.find((m) => m.slug === 'quantainium') ||
       dataset.materials.find((m) => m.category === 'ore') ||
       dataset.materials[0];
@@ -243,6 +270,8 @@ export function MiningView({
     dataset.materials,
     selectedMaterialSlug,
     selectedLocationSlug,
+    starredOnly,
+    starredMaterialObjects,
     activeSystem,
     selectedMethod,
     onUpdateRoute,
@@ -326,13 +355,14 @@ export function MiningView({
     return map;
   }, [dataset.locations, activeSystem, selectedLocation, selectedMethod, includeSecondary]);
 
-  // Filter sidebar materials by search query, category filter, and active system/location/method
+  // Filter sidebar materials by starred-only, search query, category filter, and active system/location/method
   const filteredMaterials = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const hasSpatialOrMethodFilter =
       activeSystem !== 'All' || Boolean(selectedLocation) || Boolean(selectedMethod);
 
     return dataset.materials.filter((m) => {
+      if (starredOnly && !starredSet.has(m.slug.toLowerCase())) return false;
       if (categoryFilter !== 'all' && m.category !== categoryFilter) return false;
       if (q) {
         const hay = `${m.name} ${m.displayName} ${m.category} ${m.systems.join(' ')}`.toLowerCase();
@@ -346,6 +376,8 @@ export function MiningView({
     });
   }, [
     dataset.materials,
+    starredOnly,
+    starredSet,
     categoryFilter,
     searchQuery,
     activeSystem,
@@ -562,11 +594,141 @@ export function MiningView({
     activeSystem !== 'All' ||
     Boolean(selectedLocation) ||
     Boolean(selectedMethod) ||
+    starredOnly ||
     categoryFilter !== 'all' ||
     Boolean(searchQuery.trim());
 
+  // Multi-material ranked locations for all Starred Materials (used at `/mining?starred=1`)
+  const starredLocationMatches = useMemo(() => {
+    if (starredMaterialObjects.length === 0) return [];
+    const results: Array<{
+      location: MiningLocation;
+      matchedSlugs: Set<string>;
+      hits: Array<{
+        material: MiningMaterialSummary;
+        deposit: MiningDeposit;
+        groupLabel: string;
+        isPrimary: boolean;
+        minQuality: number;
+        maxQuality: number;
+      }>;
+      combinedPrimaryPct: number;
+    }> = [];
+
+    for (const loc of dataset.locations) {
+      if (activeSystem !== 'All' && loc.system !== activeSystem) continue;
+      if (selectedLocation && loc.slug !== selectedLocation.slug) continue;
+
+      const matchedSlugs = new Set<string>();
+      const hits: Array<{
+        material: MiningMaterialSummary;
+        deposit: MiningDeposit;
+        groupLabel: string;
+        isPrimary: boolean;
+        minQuality: number;
+        maxQuality: number;
+      }> = [];
+      const seenDepositMat = new Set<string>();
+
+      for (const group of loc.groups) {
+        if (selectedMethod && group.method !== selectedMethod) continue;
+        for (const dep of group.deposits) {
+          // Check primary match
+          if (starredSet.has(dep.primaryMaterialSlug.toLowerCase())) {
+            const mat = materialBySlug.get(dep.primaryMaterialSlug.toLowerCase());
+            const key = `${dep.id}::${dep.primaryMaterialSlug}`;
+            if (mat && !seenDepositMat.has(key)) {
+              seenDepositMat.add(key);
+              matchedSlugs.add(mat.slug);
+              const parts = dep.composition.filter((p) => p.materialSlug === mat.slug);
+              const minQ = parts.reduce(
+                (acc, p) => (p.minQuality != null ? Math.min(acc, p.minQuality) : acc),
+                Infinity,
+              );
+              const maxQ = parts.reduce(
+                (acc, p) => (p.maxQuality != null ? Math.max(acc, p.maxQuality) : acc),
+                0,
+              );
+              hits.push({
+                material: mat,
+                deposit: dep,
+                groupLabel: group.groupLabel,
+                isPrimary: true,
+                minQuality: Number.isFinite(minQ) ? minQ : 0,
+                maxQuality: maxQ,
+              });
+            }
+          }
+          // Check secondary matches if enabled
+          if (includeSecondary) {
+            for (const part of dep.composition) {
+              if (part.materialSlug === dep.primaryMaterialSlug) continue;
+              if (!starredSet.has(part.materialSlug.toLowerCase())) continue;
+              const mat = materialBySlug.get(part.materialSlug.toLowerCase());
+              const key = `${dep.id}::${part.materialSlug}`;
+              if (mat && !seenDepositMat.has(key)) {
+                seenDepositMat.add(key);
+                matchedSlugs.add(mat.slug);
+                hits.push({
+                  material: mat,
+                  deposit: dep,
+                  groupLabel: group.groupLabel,
+                  isPrimary: false,
+                  minQuality: part.minQuality ?? 0,
+                  maxQuality: part.maxQuality ?? 0,
+                });
+              }
+            }
+          }
+        }
+      }
+
+      if (matchedSlugs.size > 0) {
+        hits.sort(
+          (a, b) =>
+            (a.isPrimary === b.isPrimary ? 0 : a.isPrimary ? -1 : 1) ||
+            b.deposit.groupProbabilityPct - a.deposit.groupProbabilityPct,
+        );
+        // Combined primary probability across distinct primary deposits
+        const seenPrimaryDep = new Set<string>();
+        let combinedPrimaryPct = 0;
+        for (const h of hits) {
+          if (h.isPrimary && !seenPrimaryDep.has(h.deposit.id)) {
+            seenPrimaryDep.add(h.deposit.id);
+            combinedPrimaryPct += h.deposit.groupProbabilityPct;
+          }
+        }
+        results.push({
+          location: loc,
+          matchedSlugs,
+          hits,
+          combinedPrimaryPct: Math.min(100, Math.round(combinedPrimaryPct * 10) / 10),
+        });
+      }
+    }
+
+    results.sort(
+      (a, b) =>
+        b.matchedSlugs.size - a.matchedSlugs.size ||
+        b.combinedPrimaryPct - a.combinedPrimaryPct ||
+        a.location.name.localeCompare(b.location.name),
+    );
+    return results;
+  }, [
+    starredMaterialObjects.length,
+    dataset.locations,
+    activeSystem,
+    selectedLocation,
+    selectedMethod,
+    starredSet,
+    materialBySlug,
+    includeSecondary,
+  ]);
+
   // Full Location Breakdown mode when a location is selected without a material
   const isLocationBreakdownMode = Boolean(selectedLocation && !selectedMaterial);
+  // Starred Multi-Material Overview when `?starred=1` is active with neither a single material nor location selected
+  const isStarredOverviewMode = Boolean(starredOnly && !selectedMaterial && !selectedLocation);
 
   return (
     <div className="space-y-5">
@@ -597,28 +759,228 @@ export function MiningView({
             </p>
           </div>
 
-          {hasActiveFilters && (
-            <button
-              onClick={() => {
-                setSearchQuery('');
-                setCategoryFilter('all');
-                onUpdateRoute(
-                  {
-                    materialSlug: selectedMaterial?.slug,
-                    locationSlug: undefined,
-                    system: undefined,
-                    method: undefined,
-                  },
-                  false,
-                );
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={makeMiningUrl({
+                materialSlug: starredOnly ? selectedMaterial?.slug : undefined,
+                locationSlug: selectedLocation?.slug,
+                system: activeSystem !== 'All' ? activeSystem : undefined,
+                method: selectedMethod,
+                starred: !starredOnly ? true : undefined,
+              })}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                if (!starredOnly) {
+                  // Enter starred-only mode; if multiple starred and no location locked, show Best Locations overview
+                  const nextMat =
+                    selectedMaterial && starredSet.has(selectedMaterial.slug.toLowerCase())
+                      ? selectedMaterial.slug
+                      : starredMaterialObjects.length === 1
+                        ? starredMaterialObjects[0].slug
+                        : undefined;
+                  onUpdateRoute(
+                    {
+                      materialSlug: nextMat,
+                      locationSlug: selectedLocation?.slug,
+                      system: activeSystem !== 'All' ? activeSystem : undefined,
+                      method: selectedMethod,
+                      starred: true,
+                    },
+                    false,
+                  );
+                } else {
+                  onUpdateRoute(
+                    {
+                      materialSlug:
+                        selectedMaterial?.slug ||
+                        starredMaterialObjects[0]?.slug ||
+                        dataset.materials[0]?.slug,
+                      locationSlug: selectedLocation?.slug,
+                      system: activeSystem !== 'All' ? activeSystem : undefined,
+                      method: selectedMethod,
+                      starred: undefined,
+                    },
+                    false,
+                  );
+                }
               }}
-              className="inline-flex items-center gap-1.5 rounded-[4px] border border-slate-200 bg-fd-cream-subtle px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.05em] text-slate-700 transition hover:border-fd-vermilion hover:text-fd-vermilion dark:border-fd-steel dark:bg-fd-steel/60 dark:text-fd-cream dark:hover:border-fd-vermilion cursor-pointer"
+              className={`inline-flex items-center gap-1.5 rounded-[4px] border px-3 py-1.5 font-display text-xs font-bold uppercase tracking-[0.05em] transition cursor-pointer ${
+                starredOnly
+                  ? 'border-amber-500 bg-amber-500 text-fd-charcoal shadow-2xs dark:border-amber-400 dark:bg-amber-400 dark:text-fd-charcoal'
+                  : 'border-amber-500/45 bg-amber-500/10 text-amber-800 hover:border-amber-500 hover:bg-amber-500/20 dark:border-amber-400/45 dark:bg-amber-400/15 dark:text-amber-300'
+              }`}
+              title="Filter to only your starred mining materials"
             >
-              <X className="h-3.5 w-3.5" />
-              Reset Filters
-            </button>
-          )}
+              <Star
+                className={`h-3.5 w-3.5 ${
+                  starredOnly
+                    ? 'fill-fd-charcoal text-fd-charcoal'
+                    : starredMaterialObjects.length > 0
+                      ? 'fill-amber-500 text-amber-500 dark:fill-amber-400 dark:text-amber-400'
+                      : ''
+                }`}
+              />
+              <span>Starred Only</span>
+              <span
+                className={`rounded-[2px] px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums ${
+                  starredOnly
+                    ? 'bg-fd-charcoal/15 text-fd-charcoal'
+                    : 'bg-amber-500/20 text-amber-800 dark:bg-amber-400/25 dark:text-amber-200'
+                }`}
+              >
+                {starredMaterialObjects.length}
+              </span>
+            </a>
+
+            {hasActiveFilters && (
+              <button
+                onClick={() => {
+                  setSearchQuery('');
+                  setCategoryFilter('all');
+                  onUpdateRoute(
+                    {
+                      materialSlug: selectedMaterial?.slug,
+                      locationSlug: undefined,
+                      system: undefined,
+                      method: undefined,
+                      starred: undefined,
+                    },
+                    false,
+                  );
+                }}
+                className="inline-flex items-center gap-1.5 rounded-[4px] border border-slate-200 bg-fd-cream-subtle px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.05em] text-slate-700 transition hover:border-fd-vermilion hover:text-fd-vermilion dark:border-fd-steel dark:bg-fd-steel/60 dark:text-fd-cream dark:hover:border-fd-vermilion cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+                Reset Filters
+              </button>
+            )}
+          </div>
         </div>
+
+        {/* Active Starred Mining Watchlist Strip */}
+        {starredMaterialObjects.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-[4px] border border-amber-500/35 bg-amber-500/8 px-3.5 py-2.5 dark:border-amber-400/35 dark:bg-amber-400/10">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.07em] text-amber-800 dark:text-amber-300">
+                <Star className="h-3.5 w-3.5 fill-amber-500 text-amber-500 dark:fill-amber-400 dark:text-amber-400" />
+                Mining Watchlist:
+              </span>
+              {starredMaterialObjects.map((mat) => {
+                const isSelected = selectedMaterial?.slug === mat.slug;
+                const href = makeMiningUrl({
+                  materialSlug: mat.slug,
+                  locationSlug: selectedLocation?.slug,
+                  system: activeSystem !== 'All' ? activeSystem : undefined,
+                  method: selectedMethod,
+                  starred: starredOnly || undefined,
+                });
+                return (
+                  <span
+                    key={mat.slug}
+                    className={`inline-flex items-center overflow-hidden rounded-[3px] border text-xs font-semibold transition ${
+                      isSelected
+                        ? 'border-fd-vermilion bg-fd-vermilion text-fd-cream'
+                        : 'border-amber-500/40 bg-fd-cream-card text-fd-charcoal dark:border-amber-400/35 dark:bg-fd-charcoal dark:text-fd-cream'
+                    }`}
+                  >
+                    <a
+                      href={href}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                          return;
+                        }
+                        e.preventDefault();
+                        onUpdateRoute(
+                          {
+                            materialSlug: mat.slug,
+                            locationSlug: selectedLocation?.slug,
+                            system: activeSystem !== 'All' ? activeSystem : undefined,
+                            method: selectedMethod,
+                            starred: starredOnly || undefined,
+                          },
+                          false,
+                        );
+                      }}
+                      className="px-2 py-0.5 hover:underline"
+                    >
+                      {mat.name}
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => onToggleStarredMaterial(mat.slug)}
+                      title={`Remove ${mat.name} from Mining watchlist`}
+                      aria-label={`Remove ${mat.name} from Mining watchlist`}
+                      className={`px-1 py-0.5 transition cursor-pointer ${
+                        isSelected
+                          ? 'hover:bg-black/15'
+                          : 'text-slate-400 hover:bg-fd-vermilion/15 hover:text-fd-vermilion dark:text-fd-khaki'
+                      }`}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {starredMaterialObjects.length > 1 && (
+                <a
+                  href={makeMiningUrl({
+                    materialSlug: undefined,
+                    locationSlug: undefined,
+                    system: activeSystem !== 'All' ? activeSystem : undefined,
+                    method: selectedMethod,
+                    starred: true,
+                  })}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    onUpdateRoute(
+                      {
+                        materialSlug: undefined,
+                        locationSlug: undefined,
+                        system: activeSystem !== 'All' ? activeSystem : undefined,
+                        method: selectedMethod,
+                        starred: true,
+                      },
+                      false,
+                    );
+                  }}
+                  className={`rounded-[3px] border px-2 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.05em] transition cursor-pointer ${
+                    isStarredOverviewMode
+                      ? 'border-fd-vermilion bg-fd-vermilion text-fd-cream'
+                      : 'border-amber-600/45 bg-fd-cream-card text-amber-800 hover:border-fd-vermilion hover:text-fd-vermilion dark:border-amber-400/40 dark:bg-fd-charcoal dark:text-amber-300'
+                  }`}
+                >
+                  Best Locations for All {starredMaterialObjects.length}
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  onClearStarredMaterials();
+                  if (starredOnly) {
+                    onUpdateRoute(
+                      {
+                        materialSlug: selectedMaterial?.slug || dataset.materials[0]?.slug,
+                        locationSlug: selectedLocation?.slug,
+                        system: activeSystem !== 'All' ? activeSystem : undefined,
+                        method: selectedMethod,
+                        starred: undefined,
+                      },
+                      false,
+                    );
+                  }
+                }}
+                className="font-mono text-[10px] font-bold uppercase text-slate-500 hover:text-fd-vermilion dark:text-fd-khaki dark:hover:text-orange-300 cursor-pointer"
+              >
+                Clear Stars
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* System, Location, and Method Filters */}
         <div className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-200/80 pt-4 lg:grid-cols-12 dark:border-fd-steel/70">
@@ -642,6 +1004,7 @@ export function MiningView({
                   locationSlug: keepLoc,
                   system: nextSystem,
                   method: selectedMethod,
+                  starred: starredOnly || undefined,
                 });
                 return (
                   <a
@@ -656,6 +1019,7 @@ export function MiningView({
                           locationSlug: keepLoc,
                           system: nextSystem,
                           method: selectedMethod,
+                          starred: starredOnly || undefined,
                         },
                         false,
                       );
@@ -723,15 +1087,16 @@ export function MiningView({
                 onChange={(e) => {
                   const slug = e.target.value || undefined;
                   const picked = slug ? locationBySlug.get(slug.toLowerCase()) : undefined;
-                  onUpdateRoute(
-                    {
-                      materialSlug: selectedMaterial?.slug,
-                      locationSlug: slug,
-                      system: picked ? picked.system : activeSystem !== 'All' ? activeSystem : undefined,
-                      method: selectedMethod,
-                    },
-                    false,
-                  );
+                    onUpdateRoute(
+                      {
+                        materialSlug: selectedMaterial?.slug,
+                        locationSlug: slug,
+                        system: picked ? picked.system : activeSystem !== 'All' ? activeSystem : undefined,
+                        method: selectedMethod,
+                        starred: starredOnly || undefined,
+                      },
+                      false,
+                    );
                 }}
                 className="w-full rounded-[4px] border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-fd-charcoal outline-none transition focus:border-fd-vermilion dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream"
               >
@@ -793,6 +1158,7 @@ export function MiningView({
                   locationSlug: selectedLocation?.slug,
                   system: activeSystem !== 'All' ? activeSystem : undefined,
                   method: nextMethod,
+                  starred: starredOnly || undefined,
                 });
                 return (
                   <a
@@ -807,6 +1173,7 @@ export function MiningView({
                           locationSlug: selectedLocation?.slug,
                           system: activeSystem !== 'All' ? activeSystem : undefined,
                           method: nextMethod,
+                          starred: starredOnly || undefined,
                         },
                         false,
                       );
@@ -853,8 +1220,37 @@ export function MiningView({
                 )}
               </div>
 
-              {/* Category quick tabs */}
+              {/* Category quick tabs + Starred filter */}
               <div className="mt-2.5 flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateRoute(
+                      {
+                        materialSlug: !starredOnly ? selectedMaterial?.slug : selectedMaterial?.slug,
+                        locationSlug: selectedLocation?.slug,
+                        system: activeSystem !== 'All' ? activeSystem : undefined,
+                        method: selectedMethod,
+                        starred: !starredOnly ? true : undefined,
+                      },
+                      false,
+                    )
+                  }
+                  className={`inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.04em] transition cursor-pointer ${
+                    starredOnly
+                      ? 'bg-amber-500 text-fd-charcoal dark:bg-amber-400'
+                      : 'bg-amber-500/12 text-amber-800 hover:bg-amber-500/20 dark:bg-amber-400/15 dark:text-amber-300'
+                  }`}
+                >
+                  <Star
+                    className={`h-2.5 w-2.5 ${
+                      starredOnly
+                        ? 'fill-fd-charcoal text-fd-charcoal'
+                        : 'fill-amber-500 text-amber-500 dark:fill-amber-400 dark:text-amber-400'
+                    }`}
+                  />
+                  <span>({starredMaterialObjects.length})</span>
+                </button>
                 {(
                   [
                     ['all', 'All'],
@@ -883,16 +1279,26 @@ export function MiningView({
             <div className="flex-1 overflow-y-auto p-2">
               {groupedSidebarMaterials.length === 0 ? (
                 <div className="p-6 text-center text-xs text-slate-500 dark:text-fd-khaki">
-                  <p className="font-medium">No materials match the active filters.</p>
+                  <p className="font-medium">
+                    {starredOnly && starredMaterialObjects.length === 0
+                      ? 'No materials starred yet. Click the ★ icon on any material here or on a Blueprint recipe.'
+                      : 'No materials match the active filters.'}
+                  </p>
                   <button
                     onClick={() => {
                       setSearchQuery('');
                       setCategoryFilter('all');
-                      onUpdateRoute({ materialSlug: selectedMaterial?.slug }, false);
+                      onUpdateRoute(
+                        {
+                          materialSlug: selectedMaterial?.slug,
+                          starred: undefined,
+                        },
+                        false,
+                      );
                     }}
                     className="mt-2 font-mono text-[11px] font-bold uppercase text-fd-vermilion hover:underline cursor-pointer"
                   >
-                    Clear filters
+                    {starredOnly ? 'Show All Materials' : 'Clear filters'}
                   </button>
                 </div>
               ) : (
@@ -906,6 +1312,7 @@ export function MiningView({
                       <div className="space-y-0.5">
                         {group.items.map((mat) => {
                           const isSelected = selectedMaterial?.slug === mat.slug;
+                          const isStarred = starredSet.has(mat.slug.toLowerCase());
                           const stat = filteredStatsByMaterial.get(mat.slug);
                           const bestProb = stat
                             ? stat.maxPrimaryProb > 0
@@ -918,83 +1325,114 @@ export function MiningView({
                             locationSlug: selectedLocation?.slug,
                             system: activeSystem !== 'All' ? activeSystem : undefined,
                             method: selectedMethod,
+                            starred: starredOnly || undefined,
                           });
 
                           return (
-                            <a
+                            <div
                               key={mat.slug}
-                              href={href}
-                              onClick={(e) => {
-                                if (
-                                  e.metaKey ||
-                                  e.ctrlKey ||
-                                  e.shiftKey ||
-                                  e.altKey ||
-                                  e.button !== 0
-                                ) {
-                                  return;
-                                }
-                                e.preventDefault();
-                                onUpdateRoute(
-                                  {
-                                    materialSlug: mat.slug,
-                                    locationSlug: selectedLocation?.slug,
-                                    system: activeSystem !== 'All' ? activeSystem : undefined,
-                                    method: selectedMethod,
-                                  },
-                                  false,
-                                );
-                              }}
-                              className={`flex items-center justify-between gap-2 rounded-[4px] border px-2.5 py-2 transition cursor-pointer ${
+                              className={`flex items-center gap-1 rounded-[4px] border pr-2 transition ${
                                 isSelected
                                   ? 'border-fd-vermilion/60 bg-fd-vermilion/10 text-fd-charcoal dark:border-fd-vermilion/60 dark:bg-fd-vermilion/18 dark:text-fd-cream'
                                   : 'border-transparent text-slate-700 hover:bg-fd-cream-subtle dark:text-fd-cream/90 dark:hover:bg-fd-steel/50'
                               }`}
                             >
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="truncate font-display text-sm font-semibold">
-                                    {mat.name}
-                                  </span>
-                                  {mat.difficulty && (
-                                    <span
-                                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                                        mat.difficulty === 'Easy'
-                                          ? 'bg-emerald-500'
-                                          : mat.difficulty === 'Medium'
-                                            ? 'bg-amber-500'
-                                            : mat.difficulty === 'Hard'
-                                              ? 'bg-fd-vermilion'
-                                              : 'bg-rose-500'
-                                      }`}
-                                      title={`Difficulty: ${mat.difficulty}`}
-                                    />
-                                  )}
-                                </div>
-                                <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px] text-slate-500 dark:text-fd-khaki">
-                                  <span className="tabular-nums">
-                                    {locCount} {locCount === 1 ? 'loc' : 'locs'}
-                                  </span>
-                                  <span>·</span>
-                                  <span className="truncate">{mat.systems.join(', ')}</span>
-                                </div>
-                              </div>
-
-                              <div className="shrink-0 text-right">
-                                <div
-                                  className={`font-mono text-xs font-bold tabular-nums ${
-                                    isSelected
-                                      ? 'text-fd-vermilion dark:text-orange-300'
-                                      : 'text-fd-olive dark:text-fd-olive-pale'
+                              <button
+                                type="button"
+                                onClick={() => onToggleStarredMaterial(mat.slug)}
+                                aria-pressed={isStarred}
+                                aria-label={
+                                  isStarred
+                                    ? `Unstar ${mat.name}`
+                                    : `Star ${mat.name}`
+                                }
+                                title={
+                                  isStarred
+                                    ? `Remove ${mat.name} from Mining watchlist`
+                                    : `Star ${mat.name} on Mining watchlist`
+                                }
+                                className="shrink-0 p-2 pl-2 text-slate-400 transition hover:text-amber-500 dark:text-fd-khaki/60 dark:hover:text-amber-400 cursor-pointer"
+                              >
+                                <Star
+                                  className={`h-3.5 w-3.5 ${
+                                    isStarred
+                                      ? 'fill-amber-500 text-amber-500 dark:fill-amber-400 dark:text-amber-400'
+                                      : ''
                                   }`}
-                                >
-                                  {formatPct(bestProb)}
+                                />
+                              </button>
+
+                              <a
+                                href={href}
+                                onClick={(e) => {
+                                  if (
+                                    e.metaKey ||
+                                    e.ctrlKey ||
+                                    e.shiftKey ||
+                                    e.altKey ||
+                                    e.button !== 0
+                                  ) {
+                                    return;
+                                  }
+                                  e.preventDefault();
+                                  onUpdateRoute(
+                                    {
+                                      materialSlug: mat.slug,
+                                      locationSlug: selectedLocation?.slug,
+                                      system: activeSystem !== 'All' ? activeSystem : undefined,
+                                      method: selectedMethod,
+                                      starred: starredOnly || undefined,
+                                    },
+                                    false,
+                                  );
+                                }}
+                                className="flex min-w-0 flex-1 items-center justify-between gap-2 py-2 cursor-pointer"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="truncate font-display text-sm font-semibold">
+                                      {mat.name}
+                                    </span>
+                                    {mat.difficulty && (
+                                      <span
+                                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                          mat.difficulty === 'Easy'
+                                            ? 'bg-emerald-500'
+                                            : mat.difficulty === 'Medium'
+                                              ? 'bg-amber-500'
+                                              : mat.difficulty === 'Hard'
+                                                ? 'bg-fd-vermilion'
+                                                : 'bg-rose-500'
+                                        }`}
+                                        title={`Difficulty: ${mat.difficulty}`}
+                                      />
+                                    )}
+                                  </div>
+                                  <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px] text-slate-500 dark:text-fd-khaki">
+                                    <span className="tabular-nums">
+                                      {locCount} {locCount === 1 ? 'loc' : 'locs'}
+                                    </span>
+                                    <span>·</span>
+                                    <span className="truncate">{mat.systems.join(', ')}</span>
+                                  </div>
                                 </div>
-                                <div className="font-mono text-[9px] uppercase text-slate-400 dark:text-fd-khaki/70">
-                                  max
+
+                                <div className="shrink-0 text-right">
+                                  <div
+                                    className={`font-mono text-xs font-bold tabular-nums ${
+                                      isSelected
+                                        ? 'text-fd-vermilion dark:text-orange-300'
+                                        : 'text-fd-olive dark:text-fd-olive-pale'
+                                    }`}
+                                  >
+                                    {formatPct(bestProb)}
+                                  </div>
+                                  <div className="font-mono text-[9px] uppercase text-slate-400 dark:text-fd-khaki/70">
+                                    max
+                                  </div>
                                 </div>
-                              </div>
-                            </a>
+                              </a>
+                            </div>
                           );
                         })}
                       </div>
@@ -1006,12 +1444,237 @@ export function MiningView({
           </div>
         </aside>
 
-        {/* Right Panel: Material Spawns OR Full Location Breakdown */}
+        {/* Right Panel: Starred Multi-Material Finder OR Location Breakdown OR Single Material */}
         <section className="space-y-4 lg:col-span-8 xl:col-span-9">
-          {isLocationBreakdownMode && selectedLocation ? (
+          {isStarredOverviewMode ? (
+            <div className="space-y-4">
+              <div className="rounded-[6px] border border-amber-500/40 bg-fd-cream-card p-5 shadow-2xs dark:border-amber-400/35 dark:bg-fd-carbon">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Star className="h-5 w-5 fill-amber-500 text-amber-500 dark:fill-amber-400 dark:text-amber-400" />
+                      <h2 className="font-display text-xl font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
+                        Best Locations for Starred Materials
+                      </h2>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-600 dark:text-fd-khaki">
+                      Ranked by how many of your {starredMaterialObjects.length} starred{' '}
+                      {starredMaterialObjects.length === 1 ? 'material' : 'materials'} spawn at the
+                      same spot, then by combined spawn probability.
+                    </p>
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-fd-khaki cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={includeSecondary}
+                      onChange={(e) => setIncludeSecondary(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-fd-vermilion cursor-pointer"
+                    />
+                    <span>Include secondary / companion ores</span>
+                  </label>
+                </div>
+              </div>
+
+              {starredMaterialObjects.length === 0 ? (
+                <div className="rounded-[6px] border border-slate-200 bg-fd-cream-card p-12 text-center dark:border-fd-steel dark:bg-fd-carbon">
+                  <Star className="mx-auto h-8 w-8 text-amber-500/70" />
+                  <h3 className="mt-3 font-display text-lg font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
+                    Your Mining Watchlist Is Empty
+                  </h3>
+                  <p className="mx-auto mt-1.5 max-w-md text-sm text-slate-500 dark:text-fd-khaki">
+                    Star any ore, gem, or harvestable on this page or directly on a Blueprint recipe
+                    to track just the materials you are currently mining.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateRoute(
+                        {
+                          materialSlug: dataset.materials[0]?.slug,
+                          starred: undefined,
+                        },
+                        false,
+                      )
+                    }
+                    className="mt-4 inline-flex items-center gap-1.5 rounded-[4px] bg-fd-vermilion px-4 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream hover:bg-fd-vermilion-hover cursor-pointer"
+                  >
+                    Browse All Materials
+                  </button>
+                </div>
+              ) : starredLocationMatches.length === 0 ? (
+                <div className="rounded-[6px] border border-slate-200 bg-fd-cream-card p-10 text-center text-sm text-slate-500 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki">
+                  No locations match your starred materials under the current System / Method
+                  filters.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {starredLocationMatches.map((entry) => {
+                    const locHref = makeMiningUrl({
+                      locationSlug: entry.location.slug,
+                      system: entry.location.system,
+                      method: selectedMethod,
+                      starred: true,
+                    });
+                    return (
+                      <div
+                        key={entry.location.slug}
+                        className="rounded-[6px] border border-slate-200 bg-fd-cream-card p-4 shadow-2xs dark:border-fd-steel dark:bg-fd-carbon"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <a
+                                href={locHref}
+                                onClick={(e) => {
+                                  if (
+                                    e.metaKey ||
+                                    e.ctrlKey ||
+                                    e.shiftKey ||
+                                    e.altKey ||
+                                    e.button !== 0
+                                  ) {
+                                    return;
+                                  }
+                                  e.preventDefault();
+                                  onUpdateRoute(
+                                    {
+                                      materialSlug: undefined,
+                                      locationSlug: entry.location.slug,
+                                      system: entry.location.system,
+                                      method: selectedMethod,
+                                      starred: true,
+                                    },
+                                    false,
+                                  );
+                                }}
+                                className="font-display text-lg font-bold text-fd-charcoal hover:text-fd-vermilion dark:text-fd-cream dark:hover:text-orange-300"
+                              >
+                                {entry.location.name}
+                              </a>
+                              <SystemBadge system={entry.location.system} />
+                              <span className="rounded-[2px] border border-slate-200 bg-fd-cream-subtle px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-slate-600 dark:border-fd-steel dark:bg-fd-steel/60 dark:text-fd-khaki">
+                                {entry.location.locationType}
+                                {entry.location.parentName ? ` · ${entry.location.parentName}` : ''}
+                              </span>
+                            </div>
+
+                            {entry.location.qtLandmarks && entry.location.qtLandmarks.length > 0 && (
+                              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500 dark:text-fd-khaki">
+                                  <MapPin className="h-3 w-3 text-fd-vermilion" />
+                                  QT Points:
+                                </span>
+                                {entry.location.qtLandmarks.map((qt) => (
+                                  <span
+                                    key={qt}
+                                    className="rounded-[2px] border border-slate-200/90 bg-fd-cream-subtle/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-700 dark:border-fd-steel dark:bg-fd-charcoal/80 dark:text-fd-cream/90"
+                                  >
+                                    {qt}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="shrink-0 text-right">
+                            <div className="inline-flex items-center gap-1.5 rounded-[3px] border border-amber-500/45 bg-amber-500/12 px-2.5 py-1 font-mono text-xs font-bold text-amber-800 dark:border-amber-400/45 dark:bg-amber-400/18 dark:text-amber-300">
+                              <Star className="h-3.5 w-3.5 fill-amber-500 text-amber-500 dark:fill-amber-400 dark:text-amber-400" />
+                              {entry.matchedSlugs.size} / {starredMaterialObjects.length} Starred
+                            </div>
+                            {entry.combinedPrimaryPct > 0 && (
+                              <div className="mt-1 font-mono text-[11px] font-bold tabular-nums text-fd-vermilion dark:text-orange-300">
+                                {formatPct(entry.combinedPrimaryPct)} combined primary
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="mt-3 space-y-1.5 border-t border-slate-200/70 pt-3 dark:border-fd-steel/60">
+                          {entry.hits.map((h, idx) => {
+                            const matHref = makeMiningUrl({
+                              materialSlug: h.material.slug,
+                              system: entry.location.system,
+                              method: selectedMethod,
+                              starred: true,
+                            });
+                            return (
+                              <div
+                                key={`${h.deposit.id}-${h.material.slug}-${idx}`}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-[3px] bg-fd-cream-subtle/60 px-2.5 py-1.5 font-mono text-xs dark:bg-fd-charcoal/70"
+                              >
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <a
+                                    href={matHref}
+                                    onClick={(e) => {
+                                      if (
+                                        e.metaKey ||
+                                        e.ctrlKey ||
+                                        e.shiftKey ||
+                                        e.altKey ||
+                                        e.button !== 0
+                                      ) {
+                                        return;
+                                      }
+                                      e.preventDefault();
+                                      onUpdateRoute(
+                                        {
+                                          materialSlug: h.material.slug,
+                                          locationSlug: undefined,
+                                          system: entry.location.system,
+                                          method: selectedMethod,
+                                          starred: true,
+                                        },
+                                        false,
+                                      );
+                                    }}
+                                    className="font-display text-sm font-bold text-fd-charcoal hover:text-fd-vermilion dark:text-fd-cream dark:hover:text-orange-300"
+                                  >
+                                    {h.material.name}
+                                  </a>
+                                  <span
+                                    className={`inline-flex items-center rounded-[2px] border px-1.5 py-0.5 text-[10px] font-bold uppercase leading-none ${METHOD_META[h.deposit.method].badgeClass}`}
+                                  >
+                                    {METHOD_META[h.deposit.method].shortLabel}
+                                  </span>
+                                  {h.deposit.rsSignature != null && (
+                                    <span className="inline-flex items-center gap-1 rounded-[2px] border border-sky-600/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-sky-800 dark:border-sky-400/35 dark:bg-sky-400/15 dark:text-sky-300">
+                                      <Radio className="h-2.5 w-2.5" />
+                                      {h.deposit.rsSignature.toLocaleString()}
+                                    </span>
+                                  )}
+                                  {!h.isPrimary && (
+                                    <span className="text-[10px] text-amber-700 dark:text-amber-300">
+                                      secondary in {h.deposit.name}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-2.5 tabular-nums">
+                                  {h.minQuality > 0 && h.maxQuality > 0 && (
+                                    <span className="rounded-[2px] border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:border-amber-400/45 dark:bg-amber-400/15 dark:text-amber-300">
+                                      Q:{h.minQuality}–{h.maxQuality}
+                                    </span>
+                                  )}
+                                  <span className="font-bold text-fd-vermilion dark:text-orange-300">
+                                    {formatPct(h.deposit.groupProbabilityPct)}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : isLocationBreakdownMode && selectedLocation ? (
             <LocationBreakdownPanel
               location={selectedLocation}
               activeMethod={selectedMethod}
+              starredSet={starredSet}
+              onToggleStar={onToggleStarredMaterial}
               expandedDepositIds={expandedDepositIds}
               onToggleExpand={toggleDepositExpand}
               onSelectMaterial={(materialSlug) =>
@@ -1021,6 +1684,7 @@ export function MiningView({
                     locationSlug: undefined,
                     system: selectedLocation.system,
                     method: selectedMethod,
+                    starred: starredOnly || undefined,
                   },
                   false,
                 )
@@ -1028,10 +1692,11 @@ export function MiningView({
               onClearLocation={() =>
                 onUpdateRoute(
                   {
-                    materialSlug: dataset.materials[0]?.slug,
+                    materialSlug: starredOnly ? undefined : dataset.materials[0]?.slug,
                     locationSlug: undefined,
                     system: activeSystem !== 'All' ? activeSystem : undefined,
                     method: selectedMethod,
+                    starred: starredOnly || undefined,
                   },
                   false,
                 )
@@ -1054,6 +1719,34 @@ export function MiningView({
                         </span>
                       )}
                       <DifficultyBadge difficulty={selectedMaterial.difficulty} />
+                      <button
+                        type="button"
+                        onClick={() => onToggleStarredMaterial(selectedMaterial.slug)}
+                        aria-pressed={starredSet.has(selectedMaterial.slug.toLowerCase())}
+                        title={
+                          starredSet.has(selectedMaterial.slug.toLowerCase())
+                            ? `Remove ${selectedMaterial.name} from Mining watchlist`
+                            : `Star ${selectedMaterial.name} to track on your Mining watchlist`
+                        }
+                        className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2.5 py-1 font-mono text-[11px] font-bold uppercase tracking-[0.05em] transition cursor-pointer ${
+                          starredSet.has(selectedMaterial.slug.toLowerCase())
+                            ? 'border-amber-500/60 bg-amber-500/15 text-amber-800 hover:bg-amber-500/25 dark:border-amber-400/60 dark:bg-amber-400/20 dark:text-amber-300'
+                            : 'border-slate-300 bg-fd-cream-subtle text-slate-600 hover:border-amber-500/60 hover:text-amber-700 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki dark:hover:text-amber-300'
+                        }`}
+                      >
+                        <Star
+                          className={`h-3.5 w-3.5 ${
+                            starredSet.has(selectedMaterial.slug.toLowerCase())
+                              ? 'fill-amber-500 text-amber-500 dark:fill-amber-400 dark:text-amber-400'
+                              : ''
+                          }`}
+                        />
+                        <span>
+                          {starredSet.has(selectedMaterial.slug.toLowerCase())
+                            ? 'Starred'
+                            : 'Star'}
+                        </span>
+                      </button>
                     </div>
 
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -1538,6 +2231,8 @@ export function MiningView({
 function LocationBreakdownPanel({
   location,
   activeMethod,
+  starredSet,
+  onToggleStar,
   expandedDepositIds,
   onToggleExpand,
   onSelectMaterial,
@@ -1545,6 +2240,8 @@ function LocationBreakdownPanel({
 }: {
   location: MiningLocation;
   activeMethod?: MiningMethod;
+  starredSet: Set<string>;
+  onToggleStar: (materialSlug: string) => void;
   expandedDepositIds: Set<string>;
   onToggleExpand: (id: string) => void;
   onSelectMaterial: (materialSlug: string) => void;
@@ -1648,8 +2345,14 @@ function LocationBreakdownPanel({
                     method: activeMethod,
                   });
 
+                  const isDepositStarred = starredSet.has(dep.primaryMaterialSlug.toLowerCase());
                   return (
-                    <div key={dep.id} className="px-4 py-3">
+                    <div
+                      key={dep.id}
+                      className={`px-4 py-3 ${
+                        isDepositStarred ? 'bg-amber-500/6 dark:bg-amber-400/8' : ''
+                      }`}
+                    >
                       <div className="flex flex-wrap items-center gap-3">
                         <div className="flex min-w-[200px] flex-1 items-center gap-2">
                           {hasComp ? (
@@ -1667,6 +2370,26 @@ function LocationBreakdownPanel({
                           ) : (
                             <span className="w-5" />
                           )}
+
+                          <button
+                            type="button"
+                            onClick={() => onToggleStar(dep.primaryMaterialSlug)}
+                            aria-pressed={isDepositStarred}
+                            title={
+                              isDepositStarred
+                                ? `Remove ${dep.name} from Mining watchlist`
+                                : `Star ${dep.name} on Mining watchlist`
+                            }
+                            className="shrink-0 rounded p-0.5 text-slate-400 transition hover:text-amber-500 dark:text-fd-khaki/60 dark:hover:text-amber-400 cursor-pointer"
+                          >
+                            <Star
+                              className={`h-3.5 w-3.5 ${
+                                isDepositStarred
+                                  ? 'fill-amber-500 text-amber-500 dark:fill-amber-400 dark:text-amber-400'
+                                  : ''
+                              }`}
+                            />
+                          </button>
 
                           <a
                             href={matHref}
