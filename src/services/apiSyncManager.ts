@@ -2,6 +2,7 @@ import type {
   BlueprintDefinition,
   ComponentCatalogByCategory,
   FactionDefinition,
+  MiningDataset,
   MissionDefinition,
   ShipStockProfile,
   TrackedShip,
@@ -16,11 +17,14 @@ import {
   clearLocalGameDataCache,
   fetchLiveUexPrices,
   fetchLocalManifest,
+  fetchLocalMiningData,
   fetchLocalProgressionBundle,
   getCachedLocalManifest,
+  getMiningCatalogCacheMeta,
   getProgressionCatalogCacheMeta,
   getUexPriceCacheMeta,
   type LocalGameDataManifest,
+  type MiningCatalogCacheMeta,
   type ProgressionCatalogCacheMeta,
   type UexPriceCacheMeta,
 } from './localGameData';
@@ -50,6 +54,7 @@ export interface ApiCacheSnapshot {
   compatibility: VehicleCompatibilityCacheMeta;
   components: ComponentCatalogCacheMeta;
   progression: ProgressionCatalogCacheMeta;
+  mining: MiningCatalogCacheMeta;
   stockBaselines: {
     count: number;
     oldestFetchedAt: number | null;
@@ -86,6 +91,7 @@ export function getApiCacheSnapshot(
     compatibility: getVehicleCompatibilityCacheMeta(),
     components: getComponentCatalogCacheMeta(),
     progression: getProgressionCatalogCacheMeta(),
+    mining: getMiningCatalogCacheMeta(),
     stockBaselines: {
       count: profiles.length,
       oldestFetchedAt: oldest,
@@ -260,6 +266,9 @@ export interface FullApiSyncResult {
     missions: MissionDefinition[];
     blueprints: BlueprintDefinition[];
   };
+  miningLocationsCount: number;
+  miningMaterialsCount: number;
+  miningData: MiningDataset | null;
   updatedStockProfiles: Record<string, ShipStockProfile>;
   replacedStockUuids: string[];
   matchedShipUuids: Record<string, MatchedShipUuidInfo>;
@@ -336,15 +345,19 @@ export async function syncAllApiDatasets(options: {
     });
   });
 
-  // Step 4: Factions / Reputation, Missions & Crafting Blueprints (read-only catalogs)
+  // Step 4: Factions / Reputation, Missions, Crafting Blueprints & Mining Guide (read-only catalogs)
   onProgress?.({
     stepIndex: 4,
     totalSteps,
-    label: 'Syncing Reputation, Missions & Blueprints',
-    detail: 'Loading latest factions, contracts, and crafting blueprints (preserves all user progress)…',
+    label: 'Syncing Progression, Blueprints & Mining',
+    detail:
+      'Loading latest factions, contracts, blueprints, and mining spawn tables (preserves all user progress)…',
     percent: 56,
   });
-  const progBundle = await fetchLocalProgressionBundle(true);
+  const [progBundle, miningData] = await Promise.all([
+    fetchLocalProgressionBundle(true),
+    fetchLocalMiningData(true),
+  ]);
 
   // Step 5: Live Store Prices & Terminals (UEX Corp API v2)
   onProgress?.({
@@ -404,6 +417,9 @@ export async function syncAllApiDatasets(options: {
       missions: progBundle.missions,
       blueprints: progBundle.blueprints,
     },
+    miningLocationsCount: miningData?.locations.length || 0,
+    miningMaterialsCount: miningData?.materials.length || 0,
+    miningData,
     updatedStockProfiles: stockRes.updatedProfiles,
     replacedStockUuids: stockRes.replacedUuids,
     matchedShipUuids: stockRes.matchedShipUuids,

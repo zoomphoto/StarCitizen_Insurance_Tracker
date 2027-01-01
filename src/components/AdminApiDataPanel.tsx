@@ -14,7 +14,9 @@ import {
   Info,
   Layers,
   Loader2,
+  MapPin,
   Package,
+  Pickaxe,
   Radio,
   RefreshCw,
   Rocket,
@@ -48,9 +50,11 @@ import {
   refreshComponentCategory,
 } from '../services/componentCatalog';
 import {
+  clearMiningCatalogCache,
   clearProgressionCatalogCache,
   fetchLiveUexPrices,
   fetchLocalManifest,
+  fetchLocalMiningData,
   fetchLocalProgressionBundle,
   shouldUseLocalGameData,
   type LocalGameDataManifest,
@@ -73,6 +77,7 @@ import type {
   ComponentCategory,
   FactionDefinition,
   GlobalApiSyncConfig,
+  MiningDataset,
   MissionDefinition,
   ShipStockProfile,
   TrackedShip,
@@ -96,6 +101,7 @@ interface AdminApiDataPanelProps {
       blueprints: BlueprintDefinition[];
     } | null,
   ) => void;
+  onUpdateMiningCatalog?: (data: MiningDataset | null) => void;
   onNotify: (message: string) => void;
   onLiveVersionDetected?: (info: {
     liveDefaultVersion?: string;
@@ -137,6 +143,7 @@ export function AdminApiDataPanel({
   onUpdateStockCache,
   onUpdateComponentCatalog,
   onUpdateProgressionCatalog,
+  onUpdateMiningCatalog,
   onNotify,
   onLiveVersionDetected,
 }: AdminApiDataPanelProps) {
@@ -305,6 +312,17 @@ export function AdminApiDataPanel({
         );
       }
     }
+    if (localManifest?.counts?.miningLocations) {
+      if (snapshot.mining.locationsCount === 0) {
+        reasons.push('Mining & Resource Guide (not yet synced)');
+      } else if (
+        snapshot.mining.extractedAt &&
+        localManifest.extractedAt &&
+        snapshot.mining.extractedAt !== localManifest.extractedAt
+      ) {
+        reasons.push(`Mining & Resources (${snapshot.mining.gameVersion || 'older bundle'})`);
+      }
+    }
     const staleBaselineCount = Object.values(stockCache).filter(
       (p) => !p.gameVersion || p.gameVersion !== effectiveTargetVersion,
     ).length;
@@ -360,6 +378,7 @@ export function AdminApiDataPanel({
 
       onUpdateComponentCatalog(result.componentCatalog);
       onUpdateProgressionCatalog?.(result.progressionData);
+      onUpdateMiningCatalog?.(result.miningData);
       onUpdateStockCache(
         result.updatedStockProfiles,
         result.matchedShipUuids,
@@ -401,9 +420,13 @@ export function AdminApiDataPanel({
         : '';
       const progressionSuffix =
         result.blueprintsCount > 0 || result.factionsCount > 0
-          ? `, ${result.factionsCount} factions, ${result.missionsCount.toLocaleString()} missions, and ${result.blueprintsCount.toLocaleString()} blueprints`
+          ? `, ${result.factionsCount} factions, ${result.missionsCount.toLocaleString()} missions, ${result.blueprintsCount.toLocaleString()} blueprints`
           : '';
-      const summary = `Synced ${result.vehiclesCount} ships, ${result.compatCount} port maps, ${result.componentsCount} components${progressionSuffix}, and ${result.stockSucceeded} stock baselines${
+      const miningSuffix =
+        result.miningLocationsCount > 0
+          ? `, ${result.miningLocationsCount} mining locations (${result.miningMaterialsCount} resources)`
+          : '';
+      const summary = `Synced ${result.vehiclesCount} ships, ${result.compatCount} port maps, ${result.componentsCount} components${progressionSuffix}${miningSuffix}, and ${result.stockSucceeded} stock baselines${
         activeVer ? ` (${activeVer})` : ''
       }${prunedSuffix}${failSuffix}${pushSuffix}. All user hangars, ranks & owned blueprints preserved.`;
       setBatchStatusMsg(summary);
@@ -740,13 +763,64 @@ export function AdminApiDataPanel({
     );
   };
 
+  const handleRefreshMiningData = async () => {
+    setBusyKey('mining');
+    setBatchStatusMsg(null);
+    const prevLocs = snapshot.mining.locationsCount;
+    const prevMats = snapshot.mining.materialsCount;
+    try {
+      const fresh = await fetchLocalMiningData(true);
+      const manifest = await fetchLocalManifest(false).catch(() => null);
+      if (manifest) setLocalManifest(manifest);
+      if (!fresh) {
+        onNotify(
+          'Mining data file (/data/mining.json) not found. Run `npm run extract:gamedata` to generate it from Data.p4k.',
+        );
+        return;
+      }
+      onUpdateMiningCatalog?.(fresh);
+      refreshSnapshot();
+      await recordAdminDataUpdate(manifest?.extractedAt);
+
+      const deltas: string[] = [];
+      if (prevLocs > 0 && fresh.locations.length !== prevLocs) {
+        const d = fresh.locations.length - prevLocs;
+        deltas.push(`${d > 0 ? '+' : ''}${d} locations`);
+      }
+      if (prevMats > 0 && fresh.materials.length !== prevMats) {
+        const d = fresh.materials.length - prevMats;
+        deltas.push(`${d > 0 ? '+' : ''}${d} resources`);
+      }
+      const deltaSuffix = deltas.length > 0 ? ` (${deltas.join(', ')})` : '';
+      const msg = `Synced Mining & Resource Guide: ${fresh.locations.length} locations and ${fresh.materials.length} resources${deltaSuffix}${
+        manifest?.gameVersion ? ` [${manifest.gameVersion}]` : ''
+      }.`;
+      setBatchStatusMsg(msg);
+      onNotify(msg);
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Failed to refresh Mining & Resource Guide data.',
+      );
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleClearMiningCache = () => {
+    clearMiningCatalogCache();
+    onUpdateMiningCatalog?.(null);
+    refreshSnapshot();
+    onNotify('Cleared local Mining & Resource Guide cache.');
+  };
+
   const handleClearAllLocalCaches = () => {
     clearAllLocalApiCaches();
     onUpdateComponentCatalog(getCachedComponentCatalog());
     onUpdateProgressionCatalog?.(null);
+    onUpdateMiningCatalog?.(null);
     refreshSnapshot();
     setBatchStatusMsg(
-      'Cleared all local ships, ports, component, progression catalog, and detail caches. All user hangars, ranks & owned blueprints remain intact.',
+      'Cleared all local ships, ports, component, progression, mining, and detail caches. All user hangars, ranks & owned blueprints remain intact.',
     );
     onNotify('Cleared all local game data caches (user data preserved).');
   };
@@ -910,6 +984,9 @@ export function AdminApiDataPanel({
                   {localManifest.counts.blueprints != null && (
                     <> · {localManifest.counts.blueprints.toLocaleString()} blueprints</>
                   )}
+                  {localManifest.counts.miningLocations != null && (
+                    <> · {localManifest.counts.miningLocations} mining locs</>
+                  )}
                   {' · '}Extracted {formatTimeAgo(localManifest.extractedAt)}
                 </>
               ) : liveDefaultVersion?.releasedAt ? (
@@ -1004,7 +1081,8 @@ export function AdminApiDataPanel({
             Running <code className="font-mono">npm run extract:gamedata</code> against a new{' '}
             <code className="font-mono">Data.p4k</code> extracts everything into{' '}
             <code className="font-mono">/data/*.json</code> — ships, hardpoints, stock loadouts,
-            components, <strong>factions/reputation, missions, and crafting blueprints</strong>.
+            components,{' '}
+            <strong>factions/reputation, missions, crafting blueprints, and mining spawn tables</strong>.
             Clients detect the updated <code className="font-mono">manifest.json</code>{' '}
             automatically on load (or immediately via <strong>Sync All &amp; Push</strong>).
             Refreshing catalogs is strictly additive and <strong>never overwrites</strong> any
@@ -1460,6 +1538,114 @@ export function AdminApiDataPanel({
               blueprints, factions, and missions to the catalog and never overwrites anyone’s
               progress.
             </span>
+          </div>
+        </div>
+      </div>
+
+      {/* 3c. Mining & Resource Guide (Data.p4k Spawn Probabilities & Signatures) */}
+      <div className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card shadow-xs dark:border-fd-steel dark:bg-fd-carbon">
+        <div className="flex flex-col gap-3 border-b border-slate-200 p-5 sm:flex-row sm:items-center sm:justify-between dark:border-fd-steel">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[4px] bg-fd-vermilion/12 text-fd-vermilion dark:bg-fd-vermilion/25">
+              <Pickaxe className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-display text-base font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
+                  Mining &amp; Resource Guide
+                </h3>
+                {(snapshot.mining.gameVersion || localManifest?.gameVersion) && (
+                  <span className="rounded-[2px] bg-fd-olive/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-fd-olive dark:bg-fd-olive/35 dark:text-fd-cream">
+                    {snapshot.mining.gameVersion || localManifest?.gameVersion}
+                  </span>
+                )}
+                {snapshot.mining.extractedAt &&
+                  localManifest?.extractedAt &&
+                  snapshot.mining.extractedAt !== localManifest.extractedAt && (
+                    <span className="rounded-[2px] bg-amber-100 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                      Update Available
+                    </span>
+                  )}
+              </div>
+              <p className="mt-0.5 text-xs text-fd-khaki-dark dark:text-fd-khaki">
+                Server <code className="font-mono">/data/mining.json</code> — spawn probabilities,
+                RS signatures, clusters, rock compositions, quality bands &amp; QT landmarks
+                extracted from <code className="font-mono">Data.p4k</code>.
+                {snapshot.mining.fetchedAt
+                  ? ` Last synced ${formatTimeAgo(snapshot.mining.fetchedAt)}.`
+                  : localManifest?.extractedAt
+                    ? ` Server bundle extracted ${formatTimeAgo(localManifest.extractedAt)}.`
+                    : ''}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={isAnyBusy}
+              onClick={() => void handleRefreshMiningData()}
+              className="inline-flex items-center gap-1.5 rounded-[4px] bg-fd-olive px-3.5 py-2 font-display text-xs font-bold uppercase tracking-[0.05em] text-fd-cream transition hover:bg-fd-olive-soft disabled:opacity-50 cursor-pointer"
+            >
+              {busyKey === 'mining' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              Refresh Mining Data
+            </button>
+            <button
+              type="button"
+              disabled={isAnyBusy || snapshot.mining.locationsCount === 0}
+              onClick={handleClearMiningCache}
+              className="inline-flex items-center gap-1.5 rounded-[4px] border border-slate-200 px-3 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-slate-600 hover:border-rose-300 hover:text-rose-600 disabled:opacity-40 dark:border-fd-steel dark:text-fd-khaki dark:hover:text-rose-400 cursor-pointer"
+              title="Clear local Mining & Resource Guide cache"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Clear Cache
+            </button>
+          </div>
+        </div>
+
+        <div className="p-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="rounded-[4px] border border-slate-200 bg-fd-cream/80 p-3.5 dark:border-fd-steel dark:bg-fd-charcoal/70">
+              <div className="flex items-center justify-between">
+                <span className="font-display text-[11px] font-bold uppercase tracking-[0.05em] text-fd-khaki-dark dark:text-fd-khaki">
+                  Mining Locations &amp; Sites
+                </span>
+                <MapPin className="h-4 w-4 text-fd-vermilion" />
+              </div>
+              <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-fd-charcoal dark:text-fd-cream">
+                {(
+                  snapshot.mining.locationsCount ||
+                  localManifest?.counts?.miningLocations ||
+                  0
+                ).toLocaleString()}
+              </div>
+              <div className="mt-0.5 font-mono text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
+                Planets, moons, belts, Lagrange clusters, Breaker Stations &amp; caves
+              </div>
+            </div>
+
+            <div className="rounded-[4px] border border-slate-200 bg-fd-cream/80 p-3.5 dark:border-fd-steel dark:bg-fd-charcoal/70">
+              <div className="flex items-center justify-between">
+                <span className="font-display text-[11px] font-bold uppercase tracking-[0.05em] text-fd-khaki-dark dark:text-fd-khaki">
+                  Resources &amp; Materials
+                </span>
+                <Pickaxe className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+              </div>
+              <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-fd-charcoal dark:text-fd-cream">
+                {(
+                  snapshot.mining.materialsCount ||
+                  localManifest?.counts?.miningMaterials ||
+                  0
+                ).toLocaleString()}
+              </div>
+              <div className="mt-0.5 font-mono text-[11px] text-fd-khaki-dark dark:text-fd-khaki">
+                Ship ores, ROC/FPS gems, plants &amp; salvage targets
+              </div>
+            </div>
           </div>
         </div>
       </div>

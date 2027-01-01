@@ -774,6 +774,8 @@ export default function App() {
         setAppliedLocalBundleSig(sig);
         setComponentCatalog({});
         setProgressionDataLoaded(false);
+        setMiningData(null);
+        setMiningDataError(null);
         attemptedAutoStockRef.current.clear();
 
         const targets = [
@@ -833,6 +835,8 @@ export default function App() {
         setAppliedCacheEpoch(res.config.cacheEpoch);
         setComponentCatalog({});
         setProgressionDataLoaded(false);
+        setMiningData(null);
+        setMiningDataError(null);
         attemptedAutoStockRef.current.clear();
 
         const targets = [
@@ -2290,6 +2294,10 @@ export default function App() {
                 } else {
                   setProgressionDataLoaded(false);
                 }
+              }}
+              onUpdateMiningCatalog={(data) => {
+                setMiningData(data);
+                setMiningDataError(null);
               }}
               onNotify={(msg) => setToastMessage(msg)}
             />

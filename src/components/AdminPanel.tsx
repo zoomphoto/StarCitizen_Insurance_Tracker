@@ -54,6 +54,7 @@ import type {
   BlueprintDefinition,
   ComponentCatalogByCategory,
   FactionDefinition,
+  MiningDataset,
   MissionDefinition,
   ShipStockProfile,
   TrackedShip,
@@ -80,6 +81,7 @@ interface AdminPanelProps {
       blueprints: BlueprintDefinition[];
     } | null,
   ) => void;
+  onUpdateMiningCatalog?: (data: MiningDataset | null) => void;
   onNotify: (message: string) => void;
 }
 
@@ -120,6 +122,7 @@ export function AdminPanel({
   onUpdateStockCache,
   onUpdateComponentCatalog,
   onUpdateProgressionCatalog,
+  onUpdateMiningCatalog,
   onNotify,
 }: AdminPanelProps) {
   const [localTab, setLocalTab] = useState<AdminTab>(routeActiveTab || 'users');
@@ -563,6 +566,7 @@ export function AdminPanel({
           onUpdateStockCache={onUpdateStockCache}
           onUpdateComponentCatalog={onUpdateComponentCatalog}
           onUpdateProgressionCatalog={onUpdateProgressionCatalog}
+          onUpdateMiningCatalog={onUpdateMiningCatalog}
           onNotify={onNotify}
           onLiveVersionDetected={(info) => {
             setApiLiveVersion(info.liveDefaultVersion);

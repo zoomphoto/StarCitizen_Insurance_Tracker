@@ -78,11 +78,21 @@ export interface ProgressionCatalogCacheMeta {
   loadedInMemory: boolean;
 }
 
+export interface MiningCatalogCacheMeta {
+  locationsCount: number;
+  materialsCount: number;
+  fetchedAt: number | null;
+  gameVersion?: string;
+  extractedAt?: string;
+  loadedInMemory: boolean;
+}
+
 const UEX_API_BASE = 'https://api.uexcorp.uk/2.0';
 const UEX_STORAGE_KEY = 'hangar_ledger_uex_prices_v1';
 const UEX_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const APPLIED_LOCAL_BUNDLE_KEY = 'hangar_ledger_local_bundle_sig_v1';
 const PROGRESSION_CATALOG_META_KEY = 'hangar_ledger_progression_catalog_meta_v1';
+const MINING_CATALOG_META_KEY = 'hangar_ledger_mining_catalog_meta_v1';
 
 // In-memory caches for server-hosted JSON datasets
 let cachedManifest: LocalGameDataManifest | null = null;
@@ -408,9 +418,74 @@ export function clearProgressionCatalogCache(): void {
   cachedFactions = null;
   cachedMissions = null;
   cachedBlueprints = null;
-  cachedMiningData = null;
   try {
     localStorage.removeItem(PROGRESSION_CATALOG_META_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+interface PersistedMiningCatalogMeta {
+  locationsCount: number;
+  materialsCount: number;
+  fetchedAt: number;
+  gameVersion?: string;
+  extractedAt?: string;
+}
+
+function readPersistedMiningCatalogMeta(): PersistedMiningCatalogMeta | null {
+  try {
+    const raw = localStorage.getItem(MINING_CATALOG_META_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedMiningCatalogMeta>;
+    if (!parsed || typeof parsed.fetchedAt !== 'number') return null;
+    return {
+      locationsCount: typeof parsed.locationsCount === 'number' ? parsed.locationsCount : 0,
+      materialsCount: typeof parsed.materialsCount === 'number' ? parsed.materialsCount : 0,
+      fetchedAt: parsed.fetchedAt,
+      gameVersion: typeof parsed.gameVersion === 'string' ? parsed.gameVersion : undefined,
+      extractedAt: typeof parsed.extractedAt === 'string' ? parsed.extractedAt : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function persistMiningCatalogMeta(partial: Partial<PersistedMiningCatalogMeta>): void {
+  try {
+    const prev = readPersistedMiningCatalogMeta();
+    const manifest = cachedManifest;
+    const next: PersistedMiningCatalogMeta = {
+      locationsCount:
+        partial.locationsCount ?? cachedMiningData?.locations.length ?? prev?.locationsCount ?? 0,
+      materialsCount:
+        partial.materialsCount ?? cachedMiningData?.materials.length ?? prev?.materialsCount ?? 0,
+      fetchedAt: partial.fetchedAt ?? Date.now(),
+      gameVersion: partial.gameVersion ?? manifest?.gameVersion ?? prev?.gameVersion,
+      extractedAt: partial.extractedAt ?? manifest?.extractedAt ?? prev?.extractedAt,
+    };
+    localStorage.setItem(MINING_CATALOG_META_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function getMiningCatalogCacheMeta(): MiningCatalogCacheMeta {
+  const persisted = readPersistedMiningCatalogMeta();
+  return {
+    locationsCount: cachedMiningData?.locations.length ?? persisted?.locationsCount ?? 0,
+    materialsCount: cachedMiningData?.materials.length ?? persisted?.materialsCount ?? 0,
+    fetchedAt: persisted?.fetchedAt ?? null,
+    gameVersion: persisted?.gameVersion,
+    extractedAt: persisted?.extractedAt,
+    loadedInMemory: Boolean(cachedMiningData),
+  };
+}
+
+export function clearMiningCatalogCache(): void {
+  cachedMiningData = null;
+  try {
+    localStorage.removeItem(MINING_CATALOG_META_KEY);
   } catch {
     // ignore
   }
@@ -497,9 +572,17 @@ export async function fetchLocalMiningData(
   if (!forceRefresh && inflightMiningData) return inflightMiningData;
 
   const task = (async () => {
+    const manifest = forceRefresh ? await fetchLocalManifest(true) : cachedManifest;
     const data = await fetchServerJson<MiningDataset>('mining.json', forceRefresh, true);
     if (data && Array.isArray(data.locations) && Array.isArray(data.materials)) {
       cachedMiningData = data;
+      persistMiningCatalogMeta({
+        locationsCount: data.locations.length,
+        materialsCount: data.materials.length,
+        fetchedAt: Date.now(),
+        gameVersion: manifest?.gameVersion ?? cachedManifest?.gameVersion,
+        extractedAt: manifest?.extractedAt ?? cachedManifest?.extractedAt,
+      });
       return data;
     }
     return null;
@@ -568,6 +651,7 @@ export function clearLocalGameDataCache(): void {
   cachedStockProfiles = null;
   cachedComponents = null;
   clearProgressionCatalogCache();
+  clearMiningCatalogCache();
   clearUexPriceCache();
 }
 
