@@ -301,18 +301,20 @@ export default function App() {
     };
   }, [needsProgressionData, progressionDataLoaded]);
 
-  // Lazy-load mining & harvestable resource dataset when navigating to Mining tab.
+  // Lazy-load mining & harvestable resource dataset when navigating to Mining or Blueprints tab.
   useEffect(() => {
-    if (route.page !== 'mining' || miningData) return;
+    if ((route.page !== 'mining' && route.page !== 'blueprints') || miningData) return;
 
     let cancelled = false;
     fetchLocalMiningData()
       .then((data) => {
         if (cancelled) return;
         if (!data) {
-          setMiningDataError(
-            'Mining game data file not found. Run `npm run extract:gamedata` to generate mining.json from Data.p4k.',
-          );
+          if (route.page === 'mining') {
+            setMiningDataError(
+              'Mining game data file not found. Run `npm run extract:gamedata` to generate mining.json from Data.p4k.',
+            );
+          }
           return;
         }
         setMiningData(data);
@@ -320,15 +322,22 @@ export default function App() {
       })
       .catch((err) => {
         if (cancelled) return;
-        setMiningDataError(
-          err instanceof Error ? err.message : 'Failed to load mining dataset.',
-        );
+        if (route.page === 'mining') {
+          setMiningDataError(
+            err instanceof Error ? err.message : 'Failed to load mining dataset.',
+          );
+        }
       });
 
     return () => {
       cancelled = true;
     };
   }, [route.page, miningData]);
+
+  const miningMaterialSlugs = useMemo(
+    () => (miningData ? new Set(miningData.materials.map((m) => m.slug)) : undefined),
+    [miningData],
+  );
 
   const staleMissionsRefreshAttemptedRef = useRef(false);
 
@@ -2575,6 +2584,17 @@ export default function App() {
               onToggleHunting={handleToggleHuntingBlueprint}
               onOpenMissionFaction={(factionId) =>
                 navigate({ page: 'missions', factionId })
+              }
+              miningMaterialSlugs={miningMaterialSlugs}
+              onOpenMiningMaterial={(materialSlug, fromBp) =>
+                navigate({ page: 'mining', materialSlug }, false, {
+                  scrollTop: true,
+                  historyState: {
+                    inApp: true,
+                    fromLabel: fromBp?.name || 'Blueprints',
+                    fromPage: 'blueprints',
+                  },
+                })
               }
             />
           )

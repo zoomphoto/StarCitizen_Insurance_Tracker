@@ -206,3 +206,31 @@ export function buildPartSlugMaps(
 
   return { slugByKey, bySlug };
 }
+
+const MINING_MATERIAL_ALIASES: Record<string, string> = {
+  quantanium: 'quantainium',
+  'pressurized-ice': 'ice',
+  aluminium: 'aluminum',
+};
+
+/**
+ * Resolves a crafting blueprint material name (e.g. "Quantanium", "Pressurized Ice",
+ * "Saldynium (Ore)", "Torite") to its corresponding Mining Guide slug if mineable.
+ */
+export function resolveMiningMaterialSlug(
+  materialName: string,
+  validMiningSlugs?: Set<string>,
+): string | null {
+  if (!materialName) return null;
+  const cleaned = materialName
+    .replace(/\s*\((Ore|Raw|R)\)\s*$/i, '')
+    .replace(/^Raw\s+/i, '')
+    .trim();
+  const rawSlug = toUrlSlug(cleaned, '');
+  if (!rawSlug) return null;
+  const candidate = MINING_MATERIAL_ALIASES[rawSlug] || rawSlug;
+  if (validMiningSlugs && validMiningSlugs.size > 0) {
+    return validMiningSlugs.has(candidate) ? candidate : null;
+  }
+  return candidate;
+}

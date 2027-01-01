@@ -38,6 +38,7 @@ import {
   type SliderMode,
 } from '../services/progression';
 import { buildAppUrl } from '../services/router';
+import { resolveMiningMaterialSlug } from '../services/slugs';
 import { loadBlueprintsViewPrefs, saveBlueprintsViewPrefs } from '../services/storage';
 import type {
   BlueprintCategory,
@@ -78,6 +79,8 @@ interface BlueprintsViewProps {
   onClearAllOwnedBlueprints: () => void;
   onToggleHunting: (blueprintId: string) => void;
   onOpenMissionFaction: (factionId: string) => void;
+  miningMaterialSlugs?: Set<string>;
+  onOpenMiningMaterial?: (materialSlug: string, fromBlueprint?: BlueprintDefinition) => void;
 }
 
 const CATEGORY_TABS: Array<{ id: 'All' | BlueprintCategory; label: string }> = [
@@ -132,6 +135,8 @@ export function BlueprintsView({
   onClearAllOwnedBlueprints,
   onToggleHunting,
   onOpenMissionFaction,
+  miningMaterialSlugs,
+  onOpenMiningMaterial,
 }: BlueprintsViewProps) {
   const [initialPrefs] = useState(() => loadBlueprintsViewPrefs());
   const [search, setSearch] = useState(initialPrefs.search);
@@ -909,15 +914,26 @@ export function BlueprintsView({
                 {/* Per-Slot Independent Material Cards */}
                 {selectedBp.recipe.length > 0 ? (
                   <div className="mt-3 space-y-3">
-                    {selectedBp.recipe.map((slot, idx) => (
-                      <RecipeSlotCard
-                        key={`${selectedBp.id}-${slot.slotName}-${slot.materialName}-${idx}`}
-                        slot={slot}
-                        quality={activeSlotQualities[idx] ?? 500}
-                        sliderMode={sliderMode}
-                        onChangeQuality={(q) => handleSetSlotQuality(idx, q)}
-                      />
-                    ))}
+                    {selectedBp.recipe.map((slot, idx) => {
+                      const miningSlug = miningMaterialSlugs
+                        ? resolveMiningMaterialSlug(slot.materialName, miningMaterialSlugs)
+                        : null;
+                      return (
+                        <RecipeSlotCard
+                          key={`${selectedBp.id}-${slot.slotName}-${slot.materialName}-${idx}`}
+                          slot={slot}
+                          quality={activeSlotQualities[idx] ?? 500}
+                          sliderMode={sliderMode}
+                          miningSlug={miningSlug}
+                          onChangeQuality={(q) => handleSetSlotQuality(idx, q)}
+                          onOpenMiningMaterial={
+                            miningSlug && onOpenMiningMaterial
+                              ? () => onOpenMiningMaterial(miningSlug, selectedBp)
+                              : undefined
+                          }
+                        />
+                      );
+                    })}
                   </div>
                 ) : (
                   <p className="mt-3 text-xs text-slate-500 dark:text-fd-khaki">
@@ -1329,14 +1345,18 @@ interface RecipeSlotCardProps {
   slot: BlueprintIngredientSlot;
   quality: number;
   sliderMode: SliderMode;
+  miningSlug?: string | null;
   onChangeQuality: (quality: number) => void;
+  onOpenMiningMaterial?: () => void;
 }
 
 function RecipeSlotCard({
   slot,
   quality,
   sliderMode,
+  miningSlug,
   onChangeQuality,
+  onOpenMiningMaterial,
 }: RecipeSlotCardProps) {
   const bands = useMemo(() => getEligibleBandsForSlot(slot), [slot]);
   const useSnap = sliderMode === 'snap' && bands.length > 0;
@@ -1361,9 +1381,42 @@ function RecipeSlotCard({
           <div className="font-display text-xs font-bold uppercase tracking-[0.06em] text-sky-700 dark:text-sky-400">
             {slot.slotName}
           </div>
-          <div className="mt-0.5 inline-flex items-center gap-1.5 text-sm font-semibold text-fd-charcoal dark:text-fd-cream">
-            <Pickaxe className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-            <span>{slot.materialName}</span>
+          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-sm font-semibold text-fd-charcoal dark:text-fd-cream">
+            {miningSlug ? (
+              <a
+                href={buildAppUrl({ page: 'mining', materialSlug: miningSlug })}
+                onClick={(e) => {
+                  if (
+                    !onOpenMiningMaterial ||
+                    e.metaKey ||
+                    e.ctrlKey ||
+                    e.shiftKey ||
+                    e.altKey ||
+                    e.button !== 0
+                  ) {
+                    return;
+                  }
+                  e.preventDefault();
+                  onOpenMiningMaterial();
+                }}
+                title={`View where to mine ${slot.materialName} in the Mining Guide`}
+                className="group inline-flex items-center gap-1.5 text-fd-charcoal transition hover:text-fd-vermilion dark:text-fd-cream dark:hover:text-orange-300"
+              >
+                <Pickaxe className="h-3.5 w-3.5 text-amber-600 transition group-hover:text-fd-vermilion dark:text-amber-400 dark:group-hover:text-orange-300" />
+                <span className="underline decoration-dotted decoration-slate-400/70 underline-offset-4 group-hover:decoration-fd-vermilion dark:decoration-fd-khaki/50 dark:group-hover:decoration-orange-300">
+                  {slot.materialName}
+                </span>
+                <span className="inline-flex items-center gap-0.5 rounded-[2px] border border-fd-olive/35 bg-fd-olive/10 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-[0.05em] text-fd-olive transition group-hover:border-fd-vermilion/60 group-hover:bg-fd-vermilion/15 group-hover:text-fd-vermilion dark:border-fd-olive-pale/35 dark:bg-fd-olive/25 dark:text-fd-cream dark:group-hover:border-orange-300/60 dark:group-hover:text-orange-300">
+                  Mine
+                  <ChevronRight className="h-2.5 w-2.5" />
+                </span>
+              </a>
+            ) : (
+              <span className="inline-flex items-center gap-1.5">
+                <Pickaxe className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                <span>{slot.materialName}</span>
+              </span>
+            )}
           </div>
         </div>
 
