@@ -19,22 +19,57 @@ npm install
 npm run dev
 ```
 
-## Updating Game Data from Your Local `Data.p4k`
+## Updating Game Data After a Star Citizen Patch (Dev Box)
 
-When CIG releases a new Star Citizen LIVE or PTU patch, regenerate the server-hosted JSON files in `public/data/` directly from your local game install (automatically downloads StarBreaker CLI into `.sc-extract/` and merges live UEX Corp API v2 shop prices):
+All FleetDock game datasets — ships, stock loadouts, hardpoint compatibility, components + live UEX prices, factions, missions, **Unlock Path rep grind plans**, crafting blueprints, and mining/harvestable guides — are generated dynamically from `public/data/*.json`. When CIG releases a new LIVE, HOTFIX, or PTU patch, run the one-command patch updater from this Windows dev box:
 
 ```powershell
-# Full extraction from C:\Program Files\Roberts Space Industries\StarCitizen\LIVE\Data.p4k
-npm run extract:gamedata
+# 1. Full LIVE patch update (unpacks Data.p4k, merges live UEX prices, prints patch diff, runs lint + build):
+.\update-patch.ps1
+# or via npm:
+npm run patch:update
 
-# Optional: extract from PTU/Hotfix instead
-node scripts/extract-gamedata.mjs --sc-dir "C:\Program Files\Roberts Space Industries\StarCitizen\PTU"
+# 2. Extract from PTU or HOTFIX instead of LIVE:
+.\update-patch.ps1 -Channel PTU
+.\update-patch.ps1 -Channel HOTFIX
 
-# Refresh only UEX shop prices without re-unpacking Data.p4k (~4s)
-node scripts/extract-gamedata.mjs --skip-unpack
+# 3. Custom Star Citizen install path (folder or direct Data.p4k path):
+.\update-patch.ps1 -ScDir "D:\Games\StarCitizen\LIVE"
+
+# 4. Full patch update + immediate Firebase Hosting deploy:
+.\update-patch.ps1 -DeployFirebase
+# or via npm:
+npm run patch:update:deploy
+
+# 5. Full patch update + commit & push to GitHub:
+.\update-patch.ps1 -Publish
+# (auto-generates commit message from build_manifest.id, or pass -Message "...")
+
+# 6. Fast UEX shop-price & transform refresh without re-unpacking Data.p4k (~4s):
+.\update-patch.ps1 -SkipUnpack
+
+# 7. Offline extraction (skip UEX API fetch) or skip lint/build check:
+.\update-patch.ps1 -NoUex
+.\update-patch.ps1 -SkipBuild
 ```
 
-Then deploy with `npm run deploy:firebase` (or `npm run deploy` for GitHub Pages) to ship the updated `dist/data/*.json` files to the server — clients automatically detect the new `manifest.json` and refresh stale caches on their next visit.
+### What `update-patch.ps1` Regenerates
+
+On a full run, the pipeline clears stale `.sc-extract/raw` & `.sc-extract/dcb` caches, auto-downloads StarBreaker CLI into `.sc-extract/bin/` if missing, unpacks the new `Data.p4k`, merges live **UEX Corp API v2** prices, and rewrites all 9 files in `public/data/`:
+
+| File | Contents |
+|---|---|
+| `public/data/manifest.json` | Patch version (`build_manifest.id`), extraction timestamp, UEX sync timestamp, and dataset counts (clients auto-invalidate stale caches when this changes) |
+| `public/data/vehicles.json` | Playable ships & ground vehicles |
+| `public/data/stock-profiles.json` | Stock loadouts, nested turrets, and attached sub-vessels |
+| `public/data/compatibility.json` | Per-ship hardpoint slot types & sizes |
+| `public/data/components.json` | All ship component categories, stats, craftability, and UEX shop prices |
+| `public/data/factions.json` | Factions, guilds, reputation scopes, and ordered rank thresholds |
+| `public/data/missions.json` | Contracts, career boards, rep rewards, rank gates, hauling SCU, and blueprint pools (powers Missions & the Unlock Path rep grinder automatically) |
+| `public/data/blueprints.json` | Crafting recipes, quality bands/modifiers, and linked mission sources |
+| `public/data/mining.json` | Stanton, Pyro & Nyx mining/harvestable locations, probabilities, and quality ranges |
+
+After verifying the printed Patch Delta Summary, ship the updated `public/data/*.json` files with `.\deploy-firebase.ps1` (Firebase Hosting) and/or `.\publish.ps1 "Update game data for <version>"` (GitHub). Connected browsers automatically detect the updated `manifest.json` signature and refresh their local caches on next visit.
 
 ## RSI Hangar Connect (Companion Chrome Extension)
 

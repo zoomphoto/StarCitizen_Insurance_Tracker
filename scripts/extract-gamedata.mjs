@@ -324,7 +324,8 @@ function readBuildManifest(scDir) {
 }
 
 function runStarBreakerUnpack(starbreakerExe, p4kPath) {
-  // Clean previous patch's unpacked DCB records so removed/renamed records don't linger across LIVE updates
+  // Clean previous patch's unpacked RAW & DCB records so removed/renamed XMLs or DCB records don't linger across patches
+  fs.rmSync(RAW_DIR, { recursive: true, force: true });
   fs.rmSync(DCB_OUT_DIR, { recursive: true, force: true });
   fs.mkdirSync(RAW_DIR, { recursive: true });
   fs.mkdirSync(DCB_OUT_DIR, { recursive: true });

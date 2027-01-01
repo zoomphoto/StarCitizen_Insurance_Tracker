@@ -17,7 +17,8 @@ export type RepPlannerHubId =
   | 'stanton_hurston'
   | 'stanton_crusader'
   | 'stanton_arccorp'
-  | 'stanton_microtech';
+  | 'stanton_microtech'
+  | (string & {});
 
 export interface RepPlannerOptions {
   crewSize: number;
@@ -110,7 +111,7 @@ export interface UnlockPlanStage {
 }
 
 export interface HubSummaryOption {
-  id: Exclude<RepPlannerHubId, 'best_single' | 'all'>;
+  id: string;
   label: string;
   system: string;
   region?: string;
@@ -142,13 +143,13 @@ export interface UnlockPathPlan {
 }
 
 interface HubDefinition {
-  id: Exclude<RepPlannerHubId, 'best_single' | 'all'>;
+  id: string;
   label: string;
   system: string;
   region?: string;
 }
 
-const SINGLE_HUBS: HubDefinition[] = [
+const DEFAULT_SINGLE_HUBS: HubDefinition[] = [
   { id: 'nyx', label: 'Nyx', system: 'Nyx' },
   { id: 'pyro', label: 'Pyro', system: 'Pyro' },
   { id: 'stanton_hurston', label: 'Stanton · Hurston', system: 'Stanton', region: 'Hurston' },
@@ -161,6 +162,29 @@ const SINGLE_HUBS: HubDefinition[] = [
     region: 'microTech',
   },
 ];
+
+/**
+ * Combines known single-location hubs with any newly added star systems discovered
+ * in future Star Citizen patch data (e.g. Castra, Terra) so patch updates work automatically.
+ */
+function resolveSingleHubs(allMissions: MissionDefinition[]): HubDefinition[] {
+  const knownSystems = new Set(DEFAULT_SINGLE_HUBS.map((h) => h.system.toLowerCase()));
+  const extraHubs: HubDefinition[] = [];
+  for (const m of allMissions) {
+    for (const sys of m.systems || []) {
+      const trimmed = sys.trim();
+      const key = trimmed.toLowerCase();
+      if (!trimmed || knownSystems.has(key)) continue;
+      knownSystems.add(key);
+      extraHubs.push({
+        id: key.replace(/[^a-z0-9]+/g, '_'),
+        label: trimmed,
+        system: trimmed,
+      });
+    }
+  }
+  return extraHubs.length > 0 ? [...DEFAULT_SINGLE_HUBS, ...extraHubs] : DEFAULT_SINGLE_HUBS;
+}
 
 const DEFAULT_FALLBACK_MINUTES = 22;
 const MAX_SIMULATION_RUNS = 350;
@@ -1046,6 +1070,7 @@ export function buildUnlockPathPlan(
 
   // Infer operating star systems for each career board and guild from allMissions
   const { boardSystems, guildSystems } = buildInferredSystemsMaps(allMissions);
+  const singleHubs = resolveSingleHubs(allMissions);
 
   // Evaluate each single location hub that has at least 1 relevant mission
   const unmetGoalScopeKeys = new Set(
@@ -1053,7 +1078,7 @@ export function buildUnlockPathPlan(
   );
 
   const hubResults: Array<{ hub: HubDefinition; sim: SimulationResult }> = [];
-  for (const hub of SINGLE_HUBS) {
+  for (const hub of singleHubs) {
     const hubPool = basePool.filter((m) => missionMatchesHub(m, hub, boardSystems, guildSystems));
     const hasRelevant = hubPool.some((m) =>
       m.repRewards.some(
@@ -1144,7 +1169,7 @@ export function buildUnlockPathPlan(
         primaryBoards: matched.sim.primaryBoards,
       };
     } else {
-      const hubDef = SINGLE_HUBS.find((h) => h.id === options.hubId);
+      const hubDef = singleHubs.find((h) => h.id === options.hubId);
       const hubPool = hubDef
         ? basePool.filter((m) => missionMatchesHub(m, hubDef, boardSystems, guildSystems))
         : basePool;
