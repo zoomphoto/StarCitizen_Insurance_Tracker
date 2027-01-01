@@ -216,6 +216,7 @@ export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => getInitialTheme());
   const [route, setRoute] = useState<AppRoute>(() => parseCurrentRoute());
   const [pilotRoster, setPilotRoster] = useState<PilotRosterState>(() => {
+    if (isFirebaseConfigured) return createDefaultPilotRoster('');
     const initialRoute = parseCurrentRoute();
     const stored = loadPilotRoster();
     if (initialRoute.pilot && stored.pilots.some((p) => p.id === initialRoute.pilot)) {
@@ -230,10 +231,12 @@ export default function App() {
   );
   const [isSwitchingPilot, setIsSwitchingPilot] = useState(false);
   const [altBlueprints, setAltBlueprints] = useState<AltPilotBlueprintSummary[]>(() =>
-    loadAltPilotBlueprintsLocal(pilotRoster.pilots, activePilotId),
+    isFirebaseConfigured ? [] : loadAltPilotBlueprintsLocal(pilotRoster.pilots, activePilotId),
   );
 
-  const [ships, setShips] = useState<TrackedShip[]>(() => loadShips(activePilotId));
+  const [ships, setShips] = useState<TrackedShip[]>(() =>
+    isFirebaseConfigured ? [] : loadShips(activePilotId),
+  );
   const [stockCache, setStockCache] = useState<Record<string, ShipStockProfile>>(() =>
     loadStockCache(),
   );
@@ -241,13 +244,13 @@ export default function App() {
     getCachedComponentCatalog(),
   );
   const [shoppingList, setShoppingList] = useState<ShoppingListItem[]>(() =>
-    loadShoppingList(activePilotId),
+    isFirebaseConfigured ? [] : loadShoppingList(activePilotId),
   );
   const [rsiMeta, setRsiMeta] = useState<CloudRsiMeta | undefined>(() =>
-    loadRsiMeta(activePilotId),
+    isFirebaseConfigured ? undefined : loadRsiMeta(activePilotId),
   );
   const [progression, setProgression] = useState<UserProgressionState>(() =>
-    loadProgressionState(activePilotId),
+    isFirebaseConfigured ? { ...DEFAULT_PROGRESSION_STATE } : loadProgressionState(activePilotId),
   );
 
   // Progression game datasets (lazy-loaded from public/data/*.json on first visit to Reputation/Missions/Blueprints)
@@ -270,7 +273,7 @@ export default function App() {
   const [adminRulesNeedDeploy, setAdminRulesNeedDeploy] = useState(false);
   const [isAccountBlocked, setIsAccountBlocked] = useState(false);
   const [blockedReason, setBlockedReason] = useState<string | null>(null);
-  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const authModalOpen = Boolean(route.authModal);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [syncingStockShipIds, setSyncingStockShipIds] = useState<Set<string>>(() => new Set());
   const hydratedUidRef = useRef<string | null>(null);
@@ -314,14 +317,16 @@ export default function App() {
 
   // Persist pilot roster locally whenever it changes
   useEffect(() => {
+    if (isFirebaseConfigured && (!authUser || !cloudReadyRef.current)) return;
     savePilotRoster(pilotRoster);
-  }, [pilotRoster]);
+  }, [pilotRoster, authUser, cloudSyncState]);
 
   // Persist progression locally whenever it changes (guarded by loadedPilotIdRef so pilot switches never bleed)
   useEffect(() => {
+    if (isFirebaseConfigured && (!authUser || !cloudReadyRef.current)) return;
     if (loadedPilotIdRef.current !== activePilotId) return;
     saveProgressionState(progression, activePilotId);
-  }, [progression, activePilotId]);
+  }, [progression, activePilotId, authUser, cloudSyncState]);
 
   const needsProgressionData =
     route.page === 'reputation' || route.page === 'missions' || route.page === 'blueprints';
@@ -329,7 +334,9 @@ export default function App() {
   // Lazy-load factions, missions, and blueprints when navigating to progression views.
   // Service-level inflight promises deduplicate concurrent calls (including React StrictMode remounts).
   useEffect(() => {
-    if (!needsProgressionData || progressionDataLoaded) return;
+    if ((isFirebaseConfigured && !authUser) || !needsProgressionData || progressionDataLoaded) {
+      return;
+    }
 
     let cancelled = false;
     Promise.all([fetchLocalFactions(), fetchLocalMissions(), fetchLocalBlueprints()])
@@ -357,11 +364,17 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [needsProgressionData, progressionDataLoaded]);
+  }, [authUser, needsProgressionData, progressionDataLoaded]);
 
   // Lazy-load mining & harvestable resource dataset when navigating to Mining or Blueprints tab.
   useEffect(() => {
-    if ((route.page !== 'mining' && route.page !== 'blueprints') || miningData) return;
+    if (
+      (isFirebaseConfigured && !authUser) ||
+      (route.page !== 'mining' && route.page !== 'blueprints') ||
+      miningData
+    ) {
+      return;
+    }
 
     let cancelled = false;
     fetchLocalMiningData()
@@ -390,7 +403,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [route.page, miningData]);
+  }, [authUser, route.page, miningData]);
 
   const miningMaterialSlugs = useMemo(
     () => (miningData ? new Set(miningData.materials.map((m) => m.slug)) : undefined),
@@ -427,8 +440,14 @@ export default function App() {
     };
   }, [progressionDataLoaded, missions]);
 
-  // RSI Hangar sync modal state (header button hidden for now; re-add button to trigger)
+  // Modal state
   const [rsiModalOpen, setRsiModalOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importInitialTab, setImportInitialTab] = useState<'screenshot' | 'asop' | 'wiki'>(
+    'screenshot',
+  );
+  const [rescanTarget, setRescanTarget] = useState<TrackedShip | null>(null);
+  const [dataDrawerOpen, setDataDrawerOpen] = useState(false);
 
   // Subscribe to Firebase Auth & hydrate cloud hangar automatically when signed in
   useEffect(() => {
@@ -452,6 +471,17 @@ export default function App() {
         setBlockedReason(null);
         setCloudSyncState('local');
         setCloudError(null);
+        setImportModalOpen(false);
+        setRsiModalOpen(false);
+        setDataDrawerOpen(false);
+
+        if (routeRef.current.authModal || routeRef.current.pilotsModal) {
+          const { authModal: _a, pilotsModal: _p, ...cleanRoute } = routeRef.current;
+          void _a;
+          void _p;
+          pushAppRoute(cleanRoute as AppRoute, true);
+          setRoute(cleanRoute as AppRoute);
+        }
 
         // Fix cross-account local state bleed: when actively signing out of a cloud account,
         // clear previous user's pilot data from memory and localStorage.
@@ -461,6 +491,10 @@ export default function App() {
           loadedPilotIdRef.current = PRIMARY_PILOT_ID;
           activePilotIdRef.current = PRIMARY_PILOT_ID;
           pilotRosterRef.current = freshRoster;
+          shipsRef.current = [];
+          shoppingListRef.current = [];
+          rsiMetaRef.current = undefined;
+          progressionRef.current = { ...DEFAULT_PROGRESSION_STATE };
           setPilotRoster(freshRoster);
           setShips([]);
           setShoppingList([]);
@@ -496,10 +530,10 @@ export default function App() {
         });
 
       const hydrateUser = async () => {
-        // Prevent cross-account local bleed if a different Firebase UID previously used this browser
+        // Prevent cross-account or pre-auth local bleed into any signed-in Firebase account
         const lastUid = getLastCloudUid();
-        const isSwitchingFirebaseAccount = Boolean(lastUid && lastUid !== user.uid);
-        if (isSwitchingFirebaseAccount) {
+        const isSwitchingOrFreshBrowser = !lastUid || lastUid !== user.uid;
+        if (isSwitchingOrFreshBrowser) {
           clearAllUserLocalDataOnSignOut(pilotRosterRef.current.pilots);
           const cleanRoster = createDefaultPilotRoster('');
           loadedPilotIdRef.current = PRIMARY_PILOT_ID;
@@ -544,18 +578,15 @@ export default function App() {
           return;
         }
 
-        // Load multi-pilot roster from cloud (falling back cleanly to local or default primary pilot)
+        // Load multi-pilot roster from cloud (falling back cleanly to default primary pilot)
         const cloudRoster = await loadCloudPilotRoster(
           user.uid,
-          profile?.rsiHandle || rsiMetaRef.current?.handle || '',
+          profile?.rsiHandle || '',
         ).catch(() => null);
         if (hydratedUidRef.current !== user.uid) return;
 
         let resolvedRoster: PilotRosterState =
-          cloudRoster ??
-          (isSwitchingFirebaseAccount
-            ? createDefaultPilotRoster(profile?.rsiHandle || '')
-            : pilotRosterRef.current);
+          cloudRoster ?? createDefaultPilotRoster(profile?.rsiHandle || '');
 
         // Honor ?pilot=<id> query parameter on load when that pilot exists in the roster
         const urlPilot = routeRef.current.pilot;
@@ -591,11 +622,7 @@ export default function App() {
         pilotRosterRef.current = resolvedRoster;
         setPilotRoster(resolvedRoster);
 
-        // If local had a multi-pilot roster or handle before first sign-in and cloud had none, persist it
-        if (
-          !cloudRoster &&
-          (resolvedRoster.pilots.length > 1 || Boolean(resolvedRoster.pilots[0]?.handle))
-        ) {
+        if (!cloudRoster && Boolean(resolvedRoster.pilots[0]?.handle)) {
           saveCloudPilotRoster(user.uid, resolvedRoster).catch(() => {
             // Non-fatal if older Firestore rules are still deployed
           });
@@ -603,7 +630,7 @@ export default function App() {
 
         let activeShips = cloud.ships;
         let activeShopping = cloud.shoppingList;
-        let activeRsiMeta = cloud.rsiMeta ?? (isSwitchingFirebaseAccount ? undefined : rsiMetaRef.current);
+        let activeRsiMeta = cloud.rsiMeta;
 
         const mergedStock = mergeStockCaches(stockCacheRef.current, cloud.stockCache || {});
         stockCacheRef.current = mergedStock;
@@ -612,20 +639,12 @@ export default function App() {
         lastSyncedStockCacheSigRef.current = stockCacheSignature(cloud.stockCache || {});
 
         if (cloud.hasCloudData) {
-          const hasLocalProgression =
-            !isSwitchingFirebaseAccount &&
-            (Object.keys(progressionRef.current.reputationRanks).length > 0 ||
-              Object.keys(progressionRef.current.ownedBlueprints).length > 0 ||
-              progressionRef.current.huntingBlueprints.length > 0 ||
-              progressionRef.current.starredMiningMaterials.length > 0);
-          const activeProgression =
-            cloud.progression ??
-            (isSwitchingFirebaseAccount ? { ...DEFAULT_PROGRESSION_STATE } : progressionRef.current);
+          const activeProgression = cloud.progression ?? { ...DEFAULT_PROGRESSION_STATE };
           lastSyncedMetaJsonRef.current = JSON.stringify({
             pilotId: targetPilotId,
             shoppingList: cloud.shoppingList,
             rsiMeta: activeRsiMeta,
-            progression: cloud.progression ?? (hasLocalProgression ? undefined : activeProgression),
+            progression: activeProgression,
           });
           setShips(cloud.ships);
           setShoppingList(cloud.shoppingList);
@@ -633,45 +652,17 @@ export default function App() {
           setProgression(activeProgression);
           cloudReadyRef.current = true;
           setCloudSyncState('synced');
-        } else if (targetPilotId === PRIMARY_PILOT_ID && !isSwitchingFirebaseAccount) {
-          // Brand-new Firebase account: seed primary pilot from current local hangar + upload screenshots
-          setCloudSyncState('syncing');
-          const syncedShips = await syncFullHangarToCloud(
-            user.uid,
-            shipsRef.current,
-            shoppingListRef.current,
-            rsiMetaRef.current,
-            false,
-            progressionRef.current,
-            PRIMARY_PILOT_ID,
-          );
-          if (hydratedUidRef.current !== user.uid) return;
-          activeShips = ensureShipSlugs(syncedShips);
-          activeShopping = shoppingListRef.current;
-          activeRsiMeta = rsiMetaRef.current;
-          lastSyncedMetaJsonRef.current = JSON.stringify({
-            pilotId: PRIMARY_PILOT_ID,
-            shoppingList: activeShopping,
-            rsiMeta: activeRsiMeta,
-            progression: progressionRef.current,
-          });
-          setShips(activeShips);
-          saveCloudStockCache(user.uid, mergedStock, activeShips)
-            .then(() => {
-              lastSyncedStockCacheSigRef.current = stockCacheSignature(mergedStock);
-            })
-            .catch(() => {
-              // Non-fatal
-            });
-          cloudReadyRef.current = true;
-          setCloudSyncState('synced');
-          setToastMessage('Connected to Firebase! Uploaded your fleet and screenshots to the cloud.');
         } else {
-          // Clean empty alt pilot (or freshly switched brand-new account)
+          // Brand-new Firebase account or clean empty alt pilot: always start with 0 ships
           const emptyProg = { ...DEFAULT_PROGRESSION_STATE };
           activeShips = [];
           activeShopping = [];
           activeRsiMeta = undefined;
+          if (targetPilotId === PRIMARY_PILOT_ID) {
+            setCloudSyncState('syncing');
+            await saveCloudMeta(user.uid, [], undefined, emptyProg, PRIMARY_PILOT_ID);
+            if (hydratedUidRef.current !== user.uid) return;
+          }
           lastSyncedMetaJsonRef.current = JSON.stringify({
             pilotId: targetPilotId,
             shoppingList: [],
@@ -684,6 +675,9 @@ export default function App() {
           setProgression(emptyProg);
           cloudReadyRef.current = true;
           setCloudSyncState('synced');
+          if (targetPilotId === PRIMARY_PILOT_ID) {
+            setToastMessage('Welcome to FleetDock! Your cloud hangar is ready.');
+          }
         }
 
         // Load lightweight cross-alt blueprint ownership summaries in parallel
@@ -1088,7 +1082,7 @@ export default function App() {
 
   // Auto-hydrate missing Wiki stock baselines for fleet ships so opening the site never leaves ships stuck on "(No Wiki stock)"
   useEffect(() => {
-    if (!authInitialized || isCloudLoading) return;
+    if (!authInitialized || (isFirebaseConfigured && !authUser) || isCloudLoading) return;
     if (autoStockInflightRef.current) return;
 
     const missing = ships.filter((ship) => {
@@ -1139,7 +1133,7 @@ export default function App() {
           });
         }
       });
-  }, [authInitialized, isCloudLoading, ships, stockCache]);
+  }, [authInitialized, authUser, isCloudLoading, ships, stockCache]);
 
   const ensureCatalogCategories = useCallback((categories: ComponentCategory[]) => {
     if (categories.length === 0) return;
@@ -1175,13 +1169,6 @@ export default function App() {
       ensureCatalogCategories(Array.from(categories));
     }
   }, [ships, stockCache, ensureCatalogCategories]);
-
-  const [importModalOpen, setImportModalOpen] = useState(false);
-  const [importInitialTab, setImportInitialTab] = useState<'screenshot' | 'asop' | 'wiki'>(
-    'screenshot',
-  );
-  const [rescanTarget, setRescanTarget] = useState<TrackedShip | null>(null);
-  const [dataDrawerOpen, setDataDrawerOpen] = useState(false);
 
   const navigate = useCallback(
     (
@@ -1320,14 +1307,11 @@ export default function App() {
         setCloudSyncState('loading');
         try {
           const cloud = await loadCloudHangar(authUser.uid, targetPilotId);
-          nextShips = cloud.hasCloudData ? cloud.ships : loadShips(targetPilotId);
-          nextShopping = cloud.hasCloudData ? cloud.shoppingList : loadShoppingList(targetPilotId);
-          nextRsiMeta = cloud.hasCloudData ? cloud.rsiMeta : loadRsiMeta(targetPilotId);
+          nextShips = cloud.hasCloudData ? cloud.ships : [];
+          nextShopping = cloud.hasCloudData ? cloud.shoppingList : [];
+          nextRsiMeta = cloud.hasCloudData ? cloud.rsiMeta : undefined;
           nextProgression =
-            cloud.progression ??
-            (cloud.hasCloudData
-              ? { ...DEFAULT_PROGRESSION_STATE }
-              : loadProgressionState(targetPilotId));
+            cloud.progression ?? { ...DEFAULT_PROGRESSION_STATE };
           setCloudSyncState('synced');
           setCloudError(null);
         } catch (err) {
@@ -1544,6 +1528,27 @@ export default function App() {
     navigate(rest as AppRoute, true, { scrollTop: false });
   }, [navigate]);
 
+  const handleOpenAuthModal = useCallback(() => {
+    navigate(
+      { ...routeRef.current, authModal: true },
+      false,
+      { scrollTop: false, historyState: { inApp: true, fromPage: routeRef.current.page } },
+    );
+  }, [navigate]);
+
+  const handleCloseAuthModal = useCallback(() => {
+    const { authModal: _omit, ...rest } = routeRef.current;
+    void _omit;
+    navigate(rest as AppRoute, true, { scrollTop: false });
+  }, [navigate]);
+
+  // Redirect away from /login once signed in (or when Firebase auth is not configured)
+  useEffect(() => {
+    if (route.page === 'login' && (!isFirebaseConfigured || authUser)) {
+      navigate({ page: 'fleet' }, true);
+    }
+  }, [route.page, authUser, navigate]);
+
   // Sync browser Back / Forward buttons (including ?pilot=<id> switches)
   useEffect(() => {
     const onPopState = () => {
@@ -1576,23 +1581,26 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
+    if (isFirebaseConfigured && (!authUser || !cloudReadyRef.current)) return;
     if (loadedPilotIdRef.current !== activePilotId) return;
     saveShips(ships, activePilotId);
-  }, [ships, activePilotId]);
+  }, [ships, activePilotId, authUser, cloudSyncState]);
 
   useEffect(() => {
     saveStockCache(stockCache);
   }, [stockCache]);
 
   useEffect(() => {
+    if (isFirebaseConfigured && (!authUser || !cloudReadyRef.current)) return;
     if (loadedPilotIdRef.current !== activePilotId) return;
     saveShoppingList(shoppingList, activePilotId);
-  }, [shoppingList, activePilotId]);
+  }, [shoppingList, activePilotId, authUser, cloudSyncState]);
 
   useEffect(() => {
+    if (isFirebaseConfigured && (!authUser || !cloudReadyRef.current)) return;
     if (loadedPilotIdRef.current !== activePilotId) return;
     saveRsiMeta(rsiMeta, activePilotId);
-  }, [rsiMeta, activePilotId]);
+  }, [rsiMeta, activePilotId, authUser, cloudSyncState]);
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -2445,6 +2453,45 @@ export default function App() {
   const ownedBlueprintCount = Object.keys(progression.ownedBlueprints).length;
   const starredMiningCount = (progression.starredMiningMaterials || []).length;
 
+  // Require login when Firebase Auth is configured (no guest accounts)
+  if (isFirebaseConfigured && !authInitialized) {
+    return (
+      <div className="fd-grid-bg flex min-h-screen flex-col bg-fd-cream text-fd-charcoal transition-colors duration-200 dark:bg-fd-charcoal dark:text-fd-cream">
+        <div className="flex h-[2px] w-full">
+          <div className="w-24 bg-fd-vermilion" />
+          <div className="w-16 bg-fd-olive" />
+          <div className="flex-1 bg-transparent" />
+        </div>
+        <div className="flex flex-1 flex-col items-center justify-center gap-5 px-4">
+          <FleetDockLockup />
+          <div className="inline-flex items-center gap-2.5 rounded-[4px] border border-slate-200 bg-fd-cream-card px-4 py-2.5 font-display text-xs font-semibold uppercase tracking-[0.08em] text-fd-charcoal shadow-xs dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream">
+            <Loader2 className="h-4 w-4 animate-spin text-fd-vermilion" />
+            <span>Checking Pilot Session…</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (isFirebaseConfigured && !authUser) {
+    return (
+      <AuthModal
+        required
+        user={null}
+        cloudSyncState={cloudSyncState}
+        cloudError={cloudError}
+        shipCount={0}
+        screenshotCount={0}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onOpenDataDrawer={() => {}}
+        onForcePullFromCloud={async () => {}}
+        onForcePushToCloud={async () => {}}
+        onClose={() => {}}
+      />
+    );
+  }
+
   return (
     <div className="fd-grid-bg flex min-h-screen flex-col bg-fd-cream text-fd-charcoal transition-colors duration-200 dark:bg-fd-charcoal dark:text-fd-cream">
       {/* Industrial Horizontal Top Navigation */}
@@ -2742,7 +2789,7 @@ export default function App() {
             />
 
             <button
-              onClick={() => setAuthModalOpen(true)}
+              onClick={handleOpenAuthModal}
               className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-[4px] border border-slate-200 bg-fd-cream-card px-3 py-2 text-xs font-medium text-slate-700 transition hover:border-fd-olive hover:bg-fd-cream-subtle dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream dark:hover:border-fd-khaki/50 dark:hover:bg-fd-steel cursor-pointer"
               title={
                 authUser
@@ -2868,7 +2915,7 @@ export default function App() {
               </span>
             </div>
             <button
-              onClick={() => setAuthModalOpen(true)}
+              onClick={handleOpenAuthModal}
               className="rounded-[4px] border border-fd-vermilion/40 bg-fd-cream-card px-3 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-vermilion hover:bg-fd-vermilion hover:text-fd-cream dark:bg-fd-carbon dark:text-fd-cream cursor-pointer"
             >
               Account Details
@@ -2944,7 +2991,7 @@ export default function App() {
               <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                 {!authUser && (
                   <button
-                    onClick={() => setAuthModalOpen(true)}
+                    onClick={handleOpenAuthModal}
                     className="inline-flex items-center gap-2 rounded-[4px] bg-fd-vermilion px-5 py-2.5 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream hover:bg-fd-vermilion-hover cursor-pointer"
                   >
                     Sign In
@@ -3363,6 +3410,16 @@ export default function App() {
               onRemoveShoppingPlan={handleRemoveShoppingPlan}
               onOpenShoppingList={() => navigate({ page: 'shopping' })}
             />
+          ) : isCloudLoading ? (
+            <div className="flex flex-col items-center justify-center rounded-[6px] border border-slate-200 bg-fd-cream-card p-16 text-center dark:border-fd-steel dark:bg-fd-carbon">
+              <Loader2 className="h-7 w-7 animate-spin text-fd-vermilion" />
+              <div className="mt-3 font-display text-sm font-bold uppercase tracking-[0.08em] text-fd-charcoal dark:text-fd-cream">
+                Loading Cloud Hangar…
+              </div>
+              <p className="mt-1 text-xs text-slate-500 dark:text-fd-khaki">
+                Syncing your fleet and loadout data from Firebase.
+              </p>
+            </div>
           ) : (
             <div className="rounded-[6px] border border-slate-200 bg-fd-cream-card p-12 text-center shadow-xs dark:border-fd-steel dark:bg-fd-carbon">
               <h2 className="font-display text-2xl font-bold uppercase tracking-[0.04em] text-fd-charcoal dark:text-fd-cream">
@@ -3381,6 +3438,16 @@ export default function App() {
               </button>
             </div>
           )
+        ) : isCloudLoading && ships.length === 0 ? (
+          <div className="flex flex-col items-center justify-center rounded-[6px] border border-slate-200 bg-fd-cream-card p-16 text-center dark:border-fd-steel dark:bg-fd-carbon">
+            <Loader2 className="h-7 w-7 animate-spin text-fd-vermilion" />
+            <div className="mt-3 font-display text-sm font-bold uppercase tracking-[0.08em] text-fd-charcoal dark:text-fd-cream">
+              Loading Cloud Hangar…
+            </div>
+            <p className="mt-1 text-xs text-slate-500 dark:text-fd-khaki">
+              Syncing your fleet and loadout data from Firebase.
+            </p>
+          </div>
         ) : (
           <FleetOverview
             ships={ships}
@@ -3451,13 +3518,13 @@ export default function App() {
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           onOpenDataDrawer={() => {
-            setAuthModalOpen(false);
+            handleCloseAuthModal();
             setDataDrawerOpen(true);
           }}
           onForcePullFromCloud={handleForcePullFromCloud}
           onForcePushToCloud={handleForcePushToCloud}
           onOpenAdmin={() => navigate({ page: 'admin' })}
-          onClose={() => setAuthModalOpen(false)}
+          onClose={handleCloseAuthModal}
         />
       )}
 

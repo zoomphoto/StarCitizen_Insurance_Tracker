@@ -18,7 +18,6 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import {
-  firebaseProjectId,
   formatFirebaseAuthError,
   isFirebaseConfigured,
   resetPasswordEmail,
@@ -28,6 +27,7 @@ import {
   signUpWithEmail,
 } from '../services/firebase';
 import { sanitizeAvatarUrl } from '../services/security';
+import { FleetDockLockup } from './FleetDockBrand';
 
 export type CloudSyncState = 'local' | 'loading' | 'syncing' | 'synced' | 'error';
 
@@ -38,6 +38,7 @@ interface AuthModalProps {
   isAdmin?: boolean;
   blockedReason?: string | null;
   isBlocked?: boolean;
+  required?: boolean;
   shipCount: number;
   screenshotCount: number;
   theme: 'light' | 'dark';
@@ -58,6 +59,7 @@ export function AuthModal({
   isAdmin = false,
   blockedReason = null,
   isBlocked = false,
+  required = false,
   shipCount,
   screenshotCount,
   theme,
@@ -81,7 +83,7 @@ export function AuthModal({
     setInfoMsg(null);
     try {
       await signInWithGoogle();
-      onClose();
+      if (!required) onClose();
     } catch (err) {
       setErrorMsg(formatFirebaseAuthError(err));
     } finally {
@@ -104,7 +106,7 @@ export function AuthModal({
       } else {
         await signInWithEmail(email, password);
       }
-      onClose();
+      if (!required) onClose();
     } catch (err) {
       setErrorMsg(formatFirebaseAuthError(err));
     } finally {
@@ -157,39 +159,51 @@ export function AuthModal({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-fd-charcoal/75 p-4 backdrop-blur-xs">
-      <div className="flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card shadow-2xl dark:border-fd-steel dark:bg-fd-carbon">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-fd-steel">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-[4px] border border-fd-olive/40 bg-fd-olive/15 text-fd-olive dark:border-fd-olive-light/40 dark:bg-fd-olive/30 dark:text-fd-cream">
-              {isFirebaseConfigured ? (
-                <Cloud className="h-5 w-5" />
-              ) : (
-                <CloudOff className="h-5 w-5" />
-              )}
-            </div>
-            <div>
-              <h2 className="font-display text-base font-bold uppercase tracking-[0.05em] text-fd-charcoal dark:text-fd-cream">
-                {user ? 'Cloud Hangar Account' : 'Sign In to Cloud Sync'}
-              </h2>
-              <p className="font-mono text-xs text-fd-khaki-dark dark:text-fd-khaki">
-                {isFirebaseConfigured
-                  ? `Firebase · ${firebaseProjectId}`
-                  : 'Firebase environment not configured yet'}
-              </p>
-            </div>
+  const isStandaloneGate = required && !user;
+
+  const card = (
+    <div
+      className={`flex ${isStandaloneGate ? 'w-full max-w-md' : 'max-h-[90vh] w-full max-w-md'} flex-col overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card shadow-2xl dark:border-fd-steel dark:bg-fd-carbon`}
+    >
+      {/* Header */}
+      <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-fd-steel">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-[4px] border border-fd-olive/40 bg-fd-olive/15 text-fd-olive dark:border-fd-olive-light/40 dark:bg-fd-olive/30 dark:text-fd-cream">
+            {isFirebaseConfigured ? (
+              <Cloud className="h-5 w-5" />
+            ) : (
+              <CloudOff className="h-5 w-5" />
+            )}
           </div>
+          <div>
+            <h2 className="font-display text-base font-bold uppercase tracking-[0.05em] text-fd-charcoal dark:text-fd-cream">
+              {user
+                ? 'Cloud Hangar Account'
+                : isStandaloneGate
+                  ? 'Sign In to FleetDock'
+                  : 'Sign In to Cloud Sync'}
+            </h2>
+            <p className="font-mono text-xs text-fd-khaki-dark dark:text-fd-khaki">
+              {isFirebaseConfigured
+                ? isStandaloneGate
+                  ? 'Pilot login required'
+                  : 'Cloud Sync'
+                : 'Firebase environment not configured yet'}
+            </p>
+          </div>
+        </div>
+        {!isStandaloneGate && (
           <button
             onClick={onClose}
+            aria-label="Close account dialog"
             className="rounded-[4px] p-2 text-fd-khaki hover:bg-fd-cream-subtle hover:text-fd-charcoal dark:hover:bg-fd-steel dark:hover:text-fd-cream cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
-        </div>
+        )}
+      </div>
 
-        <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+      <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
           {errorMsg && (
             <div className="flex items-start gap-2.5 rounded-[4px] border border-fd-vermilion/50 border-l-4 border-l-fd-vermilion bg-fd-vermilion/10 px-4 py-3 text-sm text-fd-vermilion dark:text-fd-cream">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-fd-vermilion" />
@@ -383,8 +397,9 @@ export function AuthModal({
           ) : (
             <div className="space-y-5">
               <p className="text-sm text-slate-600 dark:text-fd-cream/85">
-                Sign in once to automatically back up your ships, RSI pledge tags, manifest,
-                and loadout screenshots to your Firebase account across devices.
+                {isStandaloneGate
+                  ? 'Sign in or create an account to access your FleetDock hangar, manifest, blueprint progression, and cloud-synced ship loadouts.'
+                  : 'Sign in once to automatically back up your ships, RSI pledge tags, manifest, and loadout screenshots to your Firebase account across devices.'}
               </p>
 
               {/* Google Sign-In */}
@@ -520,9 +535,9 @@ export function AuthModal({
           {/* App Preferences: Theme & Backup/Cache */}
           <div className="border-t border-slate-200 pt-4 dark:border-fd-steel">
             <div className="mb-2.5 font-display text-[11px] font-bold uppercase tracking-[0.06em] text-fd-khaki-dark dark:text-fd-khaki">
-              Appearance &amp; Local Data
+              {isStandaloneGate ? 'Appearance' : 'Appearance & Local Data'}
             </div>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className={isStandaloneGate ? 'grid grid-cols-1' : 'grid grid-cols-2 gap-2.5'}>
               <button
                 type="button"
                 onClick={onToggleTheme}
@@ -540,18 +555,43 @@ export function AuthModal({
                   </>
                 )}
               </button>
-              <button
-                type="button"
-                onClick={onOpenDataDrawer}
-                className="inline-flex items-center justify-center gap-2 rounded-[4px] border border-slate-200 bg-fd-cream px-3 py-2.5 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-charcoal transition hover:border-fd-olive dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
-              >
-                <Database className="h-3.5 w-3.5" />
-                Backup &amp; Cache
-              </button>
+              {!isStandaloneGate && (
+                <button
+                  type="button"
+                  onClick={onOpenDataDrawer}
+                  className="inline-flex items-center justify-center gap-2 rounded-[4px] border border-slate-200 bg-fd-cream px-3 py-2.5 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-charcoal transition hover:border-fd-olive dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
+                >
+                  <Database className="h-3.5 w-3.5" />
+                  Backup &amp; Cache
+                </button>
+              )}
             </div>
           </div>
         </div>
       </div>
+  );
+
+  if (isStandaloneGate) {
+    return (
+      <div className="fd-grid-bg flex min-h-screen flex-col bg-fd-cream text-fd-charcoal transition-colors duration-200 dark:bg-fd-charcoal dark:text-fd-cream">
+        <div className="flex h-[2px] w-full">
+          <div className="w-24 bg-fd-vermilion" />
+          <div className="w-16 bg-fd-olive" />
+          <div className="flex-1 bg-transparent" />
+        </div>
+        <div className="flex flex-1 flex-col items-center justify-center px-4 py-10">
+          <div className="mb-6">
+            <FleetDockLockup />
+          </div>
+          {card}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-fd-charcoal/75 p-4 backdrop-blur-xs">
+      {card}
     </div>
   );
 }

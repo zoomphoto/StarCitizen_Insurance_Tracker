@@ -1,4 +1,4 @@
-import type { ComponentCategory, ShipStockProfile, TrackedShip } from '../types';
+import type { ComponentCategory, ShipStockProfile } from '../types';
 
 export const SEED_STOCK_PROFILES: Record<string, ShipStockProfile> = {
   'f68ee841-88d1-46f3-a1e2-5dc71d9d5d97': {
@@ -60,77 +60,6 @@ export const SEED_STOCK_PROFILES: Record<string, ShipStockProfile> = {
     ],
   },
 };
-
-export const SEED_SHIPS: TrackedShip[] = [
-  {
-    id: 'seed-misc-prospector',
-    slug: 'prospector',
-    shipUuid: 'f68ee841-88d1-46f3-a1e2-5dc71d9d5d97',
-    name: 'MISC Prospector',
-    manufacturer: 'Musashi Industrial and Starflight Concern',
-    role: 'Light Mining',
-    totalItems: 22,
-    replacementFee: 9133,
-    cooldownTimer: '00:00:00',
-    savedAt: '2026-11-27T18:52:00.000Z',
-    updatedAt: '2026-11-27T18:52:00.000Z',
-    notes: 'Imported from Loadout Estimate screenshot.',
-    items: [
-      { id: 'p-1', name: 'MISC Enhanced', quantity: 4, category: 'Container', rawType: 'Container' },
-      { id: 'p-2', name: 'Snowfall', quantity: 1, category: 'Cooler', rawType: 'Cooler' },
-      { id: 'p-3', name: 'Explorer', quantity: 1, category: 'Jump Module', rawType: 'Jump Module' },
-      { id: 'p-4', name: 'Rieger-C3 Module', quantity: 1, category: 'Mining Module', rawType: 'Mining Modules' },
-      { id: 'p-5', name: 'Focus III Module', quantity: 1, category: 'Mining Module', rawType: 'Mining Modules' },
-      { id: 'p-6', name: 'Fuse', quantity: 2, category: 'Misc', rawType: 'Misc.' },
-      { id: 'p-7', name: 'Prospector Nebula', quantity: 1, category: 'Livery', rawType: 'Liveries' },
-      { id: 'p-8', name: 'Trommel', quantity: 1, category: 'Power Plant', rawType: 'Power Plant' },
-      { id: 'p-9', name: 'Goliath', quantity: 1, category: 'Quantum Drive', rawType: 'Quantum Drives' },
-      { id: 'p-10', name: 'Surveyor-Lite', quantity: 1, category: 'Radar', rawType: 'Radar' },
-      { id: 'p-11', name: 'AllStop', quantity: 3, category: 'Shield Generator', rawType: 'Shield Generator' },
-      { id: 'p-12', name: 'VariPuck S1 Gimbal', quantity: 2, category: 'Turret', rawType: 'Turret' },
-      { id: 'p-13', name: 'M3A Cannon', quantity: 2, category: 'Weapon', rawType: 'Gun' },
-      { id: 'p-14', name: 'Helix I Mining Laser', quantity: 1, category: 'Mining Laser', rawType: 'Mining Laser Heads' },
-    ],
-  },
-  {
-    id: 'seed-drake-ironclad-assault',
-    slug: 'ironclad-assault',
-    shipUuid: '4481572d-66c8-4f7a-90c3-0150052fde10',
-    name: 'Drake Ironclad Assault',
-    manufacturer: 'Drake Interplanetary',
-    role: 'Heavy Dropship',
-    totalItems: 60,
-    replacementFee: 152813,
-    cooldownTimer: '00:00:00',
-    savedAt: '2026-11-27T18:52:00.000Z',
-    updatedAt: '2026-11-27T18:52:00.000Z',
-    notes: 'Imported from Loadout Estimate screenshot (includes Command Module components).',
-    items: [
-      { id: 'i-1', name: 'ThermalCore', quantity: 3, category: 'Cooler', rawType: 'Cooler' },
-      { id: 'i-2', name: 'Thermax', quantity: 1, category: 'Cooler', rawType: 'Cooler' },
-      { id: 'i-3', name: '<= PLACEHOLDER', quantity: 1, category: 'Docking Collar', rawType: 'Docking Collar' },
-      { id: 'i-4', name: '<= PLACEHOLDER', quantity: 1, category: 'Docking Collar', rawType: 'Docking Collar' },
-      { id: 'i-5', name: 'Explorer', quantity: 1, category: 'Jump Module', rawType: 'Jump Module' },
-      { id: 'i-6', name: 'Exodus', quantity: 1, category: 'Jump Module', rawType: 'Jump Module' },
-      { id: 'i-7', name: 'Fuse', quantity: 13, category: 'Misc', rawType: 'Misc.' },
-      { id: 'i-8', name: 'Drake Command', quantity: 1, category: 'Vehicle', rawType: 'Vehicle' },
-      { id: 'i-9', name: 'Ginzel', quantity: 2, category: 'Power Plant', rawType: 'Power Plant' },
-      { id: 'i-10', name: 'Fortitude', quantity: 1, category: 'Power Plant', rawType: 'Power Plant' },
-      { id: 'i-11', name: 'Goliath', quantity: 1, category: 'Quantum Drive', rawType: 'Quantum Drives' },
-      { id: 'i-12', name: 'Erebos', quantity: 1, category: 'Quantum Drive', rawType: 'Quantum Drives' },
-      { id: 'i-13', name: 'Observer-Lite', quantity: 1, category: 'Radar', rawType: 'Radar' },
-      { id: 'i-14', name: 'Surveyor-Max', quantity: 1, category: 'Radar', rawType: 'Radar' },
-      { id: 'i-15', name: 'Palisade', quantity: 1, category: 'Shield Generator', rawType: 'Shield Generator' },
-      { id: 'i-16', name: 'Stronghold', quantity: 4, category: 'Shield Generator', rawType: 'Shield Generator' },
-      { id: 'i-17', name: 'SW16BR3', quantity: 10, category: 'Weapon', rawType: 'Gun' },
-      { id: 'i-18', name: 'M5A Cannon', quantity: 4, category: 'Weapon', rawType: 'Gun' },
-      { id: 'i-19', name: 'CF-337 Panther', quantity: 2, category: 'Weapon', rawType: 'Gun' },
-      { id: 'i-20', name: 'Scorpion GT-215', quantity: 2, category: 'Weapon', rawType: 'Gun' },
-      { id: 'i-21', name: 'Deadbolt V Cannon', quantity: 4, category: 'Weapon', rawType: 'Gun' },
-      { id: 'i-22', name: 'Sledge III Mass', quantity: 4, category: 'Weapon', rawType: 'Gun' },
-    ],
-  },
-];
 
 // Curated popular Star Citizen component names to assist OCR fuzzy cleanup and manual suggestions
 export const KNOWN_COMPONENTS_BY_CATEGORY: Partial<Record<ComponentCategory, string[]>> = {

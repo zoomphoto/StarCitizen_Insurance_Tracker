@@ -8,10 +8,13 @@ export interface PilotRouteParams {
   pilot?: string;
   /** True when the Manage Pilots modal is open (?pilots=1) */
   pilotsModal?: boolean;
+  /** True when the Account / Cloud Sync modal is open (?auth=1) */
+  authModal?: boolean;
 }
 
 export type AppRoute = (
   | { page: 'fleet' }
+  | { page: 'login' }
   | { page: 'shopping' }
   | { page: 'parts'; partSlug?: string }
   | { page: 'materials'; materialSlug?: string }
@@ -44,6 +47,7 @@ export interface RouteHistoryState {
 }
 
 const RESERVED_TOP_SEGMENTS = new Set([
+  'login',
   'ship',
   'shopping-list',
   'parts',
@@ -89,6 +93,9 @@ function appendPilotQueryParams(params: URLSearchParams, route: PilotRouteParams
   if (route.pilotsModal) {
     params.set('pilots', '1');
   }
+  if (route.authModal) {
+    params.set('auth', '1');
+  }
 }
 
 function withQuery(basePath: string, params: URLSearchParams): string {
@@ -100,6 +107,9 @@ export function buildAppUrl(route: AppRoute): string {
   const prefix = getBasePrefix();
   const params = new URLSearchParams();
 
+  if (route.page === 'login') {
+    return `${prefix}/login`;
+  }
   if (route.page === 'shopping') {
     appendPilotQueryParams(params, route);
     return withQuery(`${prefix}/shopping-list`, params);
@@ -177,10 +187,16 @@ export function parseCurrentRoute(): AppRoute {
       ? rawPilot
       : undefined;
   const pilotsModal = params.get('pilots') === '1' || undefined;
+  const authModal = params.get('auth') === '1' || undefined;
   const globalParams: PilotRouteParams = {
     ...(pilot ? { pilot } : {}),
     ...(pilotsModal ? { pilotsModal } : {}),
+    ...(authModal ? { authModal } : {}),
   };
+
+  if (path === '/login') {
+    return { page: 'login' };
+  }
 
   if (path === '/shopping-list') {
     return { page: 'shopping', ...globalParams };

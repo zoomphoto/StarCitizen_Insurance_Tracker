@@ -1,4 +1,4 @@
-import { SEED_SHIPS, SEED_STOCK_PROFILES } from '../data/seedData';
+import { SEED_STOCK_PROFILES } from '../data/seedData';
 import type {
   AltPilotBlueprintSummary,
   BlueprintCategory,
@@ -352,21 +352,41 @@ export interface HangarDataSnapshot {
   progression?: UserProgressionState;
 }
 
+const LEGACY_SEED_SHIP_IDS = new Set([
+  'seed-misc-prospector',
+  'seed-drake-ironclad-assault',
+]);
+const LEGACY_SEED_SHIP_TIMESTAMP = '2026-11-27T18:52:00.000Z';
+
+function isUntouchedLegacySeedShip(ship: unknown): boolean {
+  if (!ship || typeof ship !== 'object') return false;
+  const rec = ship as Partial<TrackedShip>;
+  return (
+    typeof rec.id === 'string' &&
+    LEGACY_SEED_SHIP_IDS.has(rec.id) &&
+    rec.savedAt === LEGACY_SEED_SHIP_TIMESTAMP &&
+    rec.updatedAt === LEGACY_SEED_SHIP_TIMESTAMP
+  );
+}
+
 export function loadShips(pilotId: string = PRIMARY_PILOT_ID): TrackedShip[] {
   const key = pilotShipsKey(pilotId);
-  const isPrimary = pilotId === PRIMARY_PILOT_ID;
   try {
     const raw = localStorage.getItem(key);
-    if (!raw) {
-      if (!isPrimary) return [];
-      const seeded = ensureShipSlugs(SEED_SHIPS);
-      localStorage.setItem(key, JSON.stringify(seeded));
-      return seeded;
-    }
+    if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return ensureShipSlugs(Array.isArray(parsed) ? parsed : isPrimary ? SEED_SHIPS : []);
+    if (!Array.isArray(parsed)) return [];
+    const cleaned = parsed.filter((ship) => !isUntouchedLegacySeedShip(ship));
+    if (cleaned.length !== parsed.length) {
+      try {
+        localStorage.setItem(key, JSON.stringify(cleaned));
+      } catch {
+        // Ignore quota error
+      }
+    }
+    return ensureShipSlugs(cleaned);
   } catch {
-    return isPrimary ? ensureShipSlugs(SEED_SHIPS) : [];
+    return [];
   }
 }
 
