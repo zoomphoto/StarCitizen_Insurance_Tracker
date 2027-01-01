@@ -589,6 +589,29 @@ export interface MissionBlueprintDrop {
   poolLabel?: string;
 }
 
+export type MissionCargoLootSourceKind =
+  | 'salvage'
+  | 'recover_cargo'
+  | 'heist'
+  | 'bounty'
+  | 'combat';
+
+export interface MissionCargoLootItem {
+  name: string;
+  chancePct: number;
+  boxes?: number;
+}
+
+export interface MissionCargoLootGroup {
+  sourceKind: MissionCargoLootSourceKind;
+  shipPoolLabel?: string;
+  exampleShips?: string[];
+  legality: 'Legal' | 'Mixed' | 'Illegal' | 'Custom';
+  minFillPct?: number;
+  maxFillPct?: number;
+  items: MissionCargoLootItem[];
+}
+
 export interface MissionDefinition {
   id: string;
   debugName: string;
@@ -619,6 +642,7 @@ export interface MissionDefinition {
   isCalculatedReward: boolean;
   repRewards: MissionRepReward[];
   hauling?: MissionHaulingInfo;
+  cargoLoot?: MissionCargoLootGroup[];
   blueprintDrops: MissionBlueprintDrop[];
 }
 

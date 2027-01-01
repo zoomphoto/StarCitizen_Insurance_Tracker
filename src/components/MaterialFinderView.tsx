@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Box,
+  Briefcase,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -34,13 +35,31 @@ import {
   type CommodityCatalogEntry,
   type CommodityMarketIndex,
 } from '../services/commodityMarket';
-import { buildAppUrl } from '../services/router';
-import type { MissionHaulingItem, ShoppingListItem } from '../types';
+import {
+  buildMissionLootIndex,
+  CARGO_LOOT_SOURCE_META,
+  formatMissionCargoFill,
+  getMissionPayoutInfo,
+  normalizeLootMaterialKey,
+} from '../services/progression';
+import { buildAppUrl, type MaterialDetailTab } from '../services/router';
+import type {
+  MissionCargoLootSourceKind,
+  MissionDefinition,
+  MissionHaulingItem,
+  ShoppingListItem,
+} from '../types';
 
 interface MaterialFinderViewProps {
   selectedMaterialSlug?: string;
+  activeTab?: MaterialDetailTab;
   shoppingItems: ShoppingListItem[];
+  missions?: MissionDefinition[];
+  missionSlugById?: Map<string, string>;
   onSelectMaterialSlug: (slug: string | undefined, replace?: boolean) => void;
+  onChangeTab?: (tab: MaterialDetailTab) => void;
+  onOpenMission?: (mission: MissionDefinition, fromMaterialName: string) => void;
+  onOpenMissionsByLoot?: (lootKey: string) => void;
   onSavePurchaseOrder: (entries: ShoppingListItem[]) => void;
   onOpenShoppingList: () => void;
 }
@@ -176,8 +195,14 @@ function SellCrateSizeBadges({
 
 export function MaterialFinderView({
   selectedMaterialSlug,
+  activeTab,
   shoppingItems,
+  missions = [],
+  missionSlugById,
   onSelectMaterialSlug,
+  onChangeTab,
+  onOpenMission,
+  onOpenMissionsByLoot,
   onSavePurchaseOrder,
   onOpenShoppingList,
 }: MaterialFinderViewProps) {
@@ -191,10 +216,22 @@ export function MaterialFinderView({
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
   const [catalogSystem, setCatalogSystem] = useState<SystemFilter>('All');
   const [buyableOnly, setBuyableOnly] = useState(true);
+  const [lootableOnly, setLootableOnly] = useState(false);
 
   // Right pane mode: single material detail vs multi-material basket planner
   const [rightMode, setRightMode] = useState<'detail' | 'basket'>('detail');
-  const [detailTab, setDetailTab] = useState<'buy' | 'sell'>('buy');
+  const [localDetailTab, setLocalDetailTab] = useState<MaterialDetailTab>(activeTab || 'buy');
+  const detailTab: MaterialDetailTab = onChangeTab ? activeTab || 'buy' : localDetailTab;
+  const [lootFilterState, setLootFilterState] = useState<{
+    slug?: string;
+    source: 'all' | MissionCargoLootSourceKind;
+    limit: number;
+  }>({ source: 'all', limit: 30 });
+
+  const handleSelectDetailTab = (next: MaterialDetailTab) => {
+    setLocalDetailTab(next);
+    onChangeTab?.(next);
+  };
 
   // Detail filters
   const [detailSystem, setDetailSystem] = useState<SystemFilter>('All');
@@ -254,19 +291,27 @@ export function MaterialFinderView({
 
   const catalog = useMemo(() => market?.catalog || [], [market]);
 
+  const missionLootIndex = useMemo(() => buildMissionLootIndex(missions), [missions]);
+
   const categories = useMemo(() => {
     const counts = new Map<string, number>();
     for (const c of catalog) {
       if (buyableOnly && c.buyLocations.length === 0) continue;
+      if (lootableOnly && !missionLootIndex.byMaterialKey.has(normalizeLootMaterialKey(c.name))) {
+        continue;
+      }
       counts.set(c.kind, (counts.get(c.kind) || 0) + 1);
     }
     return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
-  }, [catalog, buyableOnly]);
+  }, [catalog, buyableOnly, lootableOnly, missionLootIndex]);
 
   const filteredCatalog = useMemo(() => {
     const q = search.trim().toLowerCase();
     return catalog.filter((c) => {
       if (buyableOnly && c.buyLocations.length === 0) return false;
+      if (lootableOnly && !missionLootIndex.byMaterialKey.has(normalizeLootMaterialKey(c.name))) {
+        return false;
+      }
       if (categoryFilter !== 'All' && c.kind !== categoryFilter) return false;
       if (catalogSystem !== 'All') {
         const hasInSys = c.buyLocations.some(
@@ -282,7 +327,7 @@ export function MaterialFinderView({
       }
       return true;
     });
-  }, [catalog, buyableOnly, categoryFilter, catalogSystem, search]);
+  }, [catalog, buyableOnly, lootableOnly, missionLootIndex, categoryFilter, catalogSystem, search]);
 
   const selectedEntry: CommodityCatalogEntry | null = useMemo(() => {
     if (catalog.length === 0) return null;
@@ -400,9 +445,78 @@ export function MaterialFinderView({
     return list;
   }, [selectedEntry, detailSystem, sellBoxSize, hideIncompatibleSell, terminalSearch, sellSort]);
 
+  // All mission cargo loot sources for the selected material
+  const selectedAllLootMatches = useMemo(() => {
+    if (!selectedEntry) return [];
+    return missionLootIndex.byMaterialKey.get(normalizeLootMaterialKey(selectedEntry.name)) || [];
+  }, [selectedEntry, missionLootIndex]);
+
+  const lootSourceFilter: 'all' | MissionCargoLootSourceKind =
+    lootFilterState.slug === selectedEntry?.slug ? lootFilterState.source : 'all';
+  const lootVisibleLimit =
+    lootFilterState.slug === selectedEntry?.slug ? lootFilterState.limit : 30;
+
+  const lootSourceCounts = useMemo(() => {
+    const counts: Record<MissionCargoLootSourceKind, number> = {
+      salvage: 0,
+      heist: 0,
+      recover_cargo: 0,
+      bounty: 0,
+      combat: 0,
+    };
+    for (const m of selectedAllLootMatches) {
+      counts[m.primarySourceKind]++;
+    }
+    return counts;
+  }, [selectedAllLootMatches]);
+
+  const selectedFilteredLootMatches = useMemo(() => {
+    const q = terminalSearch.trim().toLowerCase();
+    return selectedAllLootMatches.filter((entry) => {
+      if (lootSourceFilter !== 'all' && entry.primarySourceKind !== lootSourceFilter) {
+        return false;
+      }
+      if (detailSystem !== 'All') {
+        const sysList = entry.mission.systems || [];
+        if (sysList.length > 0 && !sysList.some((s) => s.toLowerCase() === detailSystem.toLowerCase())) {
+          return false;
+        }
+      }
+      if (q) {
+        const m = entry.mission;
+        const hitTitle = m.title.toLowerCase().includes(q);
+        const hitFac = m.factionName?.toLowerCase().includes(q);
+        const hitType = m.missionType.toLowerCase().includes(q);
+        const hitShip = entry.matchedGroups.some(
+          (g) =>
+            g.shipPoolLabel?.toLowerCase().includes(q) ||
+            g.exampleShips?.some((s) => s.toLowerCase().includes(q)),
+        );
+        if (!hitTitle && !hitFac && !hitType && !hitShip) return false;
+      }
+      return true;
+    });
+  }, [selectedAllLootMatches, lootSourceFilter, detailSystem, terminalSearch]);
+
   const detailSystemCounts = useMemo(() => {
     const counts: Record<SystemFilter, number> = { All: 0, Stanton: 0, Pyro: 0, Nyx: 0 };
     if (!selectedEntry) return counts;
+    if (detailTab === 'loot') {
+      counts.All = selectedAllLootMatches.length;
+      for (const entry of selectedAllLootMatches) {
+        const sysList = entry.mission.systems || [];
+        if (sysList.length === 0) {
+          counts.Stanton++;
+          counts.Pyro++;
+          counts.Nyx++;
+        } else {
+          if (sysList.includes('Stanton')) counts.Stanton++;
+          if (sysList.includes('Pyro')) counts.Pyro++;
+          if (sysList.includes('Nyx')) counts.Nyx++;
+        }
+      }
+      return counts;
+    }
     const locs = detailTab === 'buy' ? selectedEntry.buyLocations : selectedEntry.sellLocations;
     counts.All = locs.length;
     for (const l of locs) {
@@ -411,7 +525,7 @@ export function MaterialFinderView({
       else if (l.starSystem === 'Nyx') counts.Nyx++;
     }
     return counts;
-  }, [selectedEntry, detailTab]);
+  }, [selectedEntry, detailTab, selectedAllLootMatches]);
 
   const basketNamesSet = useMemo(() => new Set(basket.map((b) => b.name)), [basket]);
 
@@ -684,8 +798,8 @@ export function MaterialFinderView({
                 )}
               </div>
 
-              {/* Category + Buyable Only */}
-              <div className="flex items-center gap-2">
+              {/* Category + Buyable / Lootable Toggles */}
+              <div className="flex flex-wrap items-center gap-2">
                 <select
                   value={categoryFilter}
                   onChange={(e) => setCategoryFilter(e.target.value)}
@@ -703,14 +817,35 @@ export function MaterialFinderView({
                 <button
                   type="button"
                   onClick={() => setBuyableOnly((v) => !v)}
-                  className={`shrink-0 rounded-[4px] border px-2.5 py-1.5 font-display text-[11px] font-bold uppercase tracking-[0.05em] transition cursor-pointer ${
+                  className={`shrink-0 rounded-[4px] border px-2 py-1.5 font-display text-[10px] font-bold uppercase tracking-[0.05em] transition cursor-pointer ${
                     buyableOnly
                       ? 'border-emerald-600 bg-emerald-600/15 text-emerald-700 dark:border-emerald-500/60 dark:text-emerald-300'
                       : 'border-slate-200 bg-fd-cream-card text-slate-600 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki'
                   }`}
                 >
-                  Buyable Only
+                  Buyable
                 </button>
+
+                {missionLootIndex.materials.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLootableOnly((v) => {
+                        const next = !v;
+                        if (next) setBuyableOnly(false);
+                        return next;
+                      });
+                    }}
+                    className={`shrink-0 rounded-[4px] border px-2 py-1.5 font-display text-[10px] font-bold uppercase tracking-[0.05em] transition cursor-pointer ${
+                      lootableOnly
+                        ? 'border-fd-vermilion bg-fd-vermilion/15 text-fd-vermilion dark:text-orange-300'
+                        : 'border-slate-200 bg-fd-cream-card text-slate-600 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki'
+                    }`}
+                    title="Show only materials that can be looted from Salvage or Mission ships"
+                  >
+                    Mission Loot
+                  </button>
+                )}
               </div>
 
               {/* Star System Filter Chips */}
@@ -747,6 +882,11 @@ export function MaterialFinderView({
                     rightMode === 'detail' && selectedEntry?.slug === entry.slug;
                   const inBasket = basketNamesSet.has(entry.name);
                   const inManifest = activeManifestMaterialNames.has(entry.name.toLowerCase());
+                  const lootEntries =
+                    missionLootIndex.byMaterialKey.get(normalizeLootMaterialKey(entry.name)) || [];
+                  const salvageLootCount = lootEntries.filter(
+                    (m) => m.primarySourceKind === 'salvage',
+                  ).length;
 
                   return (
                     <div
@@ -785,6 +925,14 @@ export function MaterialFinderView({
                           {inManifest && (
                             <span className="rounded-[2px] bg-emerald-600/15 px-1 py-0.2 font-mono text-[9px] font-bold text-emerald-700 dark:text-emerald-300">
                               PO
+                            </span>
+                          )}
+                          {lootEntries.length > 0 && (
+                            <span
+                              className="rounded-[2px] border border-fd-vermilion/35 bg-fd-vermilion/10 px-1 py-0.2 font-mono text-[9px] font-bold text-fd-vermilion dark:text-orange-300"
+                              title={`Lootable from ${lootEntries.length} missions${salvageLootCount > 0 ? ` (${salvageLootCount} Salvage)` : ''}`}
+                            >
+                              {salvageLootCount > 0 ? 'Salvage/Loot' : 'Loot'}
                             </span>
                           )}
                         </div>
@@ -1242,7 +1390,7 @@ export function MaterialFinderView({
                   </div>
 
                   {/* Quick Stats Strip */}
-                  <div className="mt-4 grid grid-cols-3 gap-3 border-t border-slate-200/80 pt-4 dark:border-fd-steel">
+                  <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-200/80 pt-4 sm:grid-cols-4 dark:border-fd-steel">
                     <div>
                       <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
                         Lowest Buy
@@ -1274,16 +1422,41 @@ export function MaterialFinderView({
                         </span>
                       </div>
                     </div>
+                    <div>
+                      <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
+                        Mission Ship Loot
+                      </div>
+                      {selectedAllLootMatches.length > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => handleSelectDetailTab('loot')}
+                          className="mt-0.5 inline-flex items-baseline gap-1 font-mono text-base font-bold tabular-nums text-fd-vermilion hover:underline dark:text-orange-300 cursor-pointer"
+                        >
+                          <span>{selectedAllLootMatches.length}</span>
+                          <span className="text-xs font-normal text-slate-500 dark:text-fd-khaki">
+                            {lootSourceCounts.salvage > 0
+                              ? `(${lootSourceCounts.salvage} salvage)`
+                              : lootSourceCounts.heist > 0
+                                ? `(${lootSourceCounts.heist} heist)`
+                                : 'missions'}
+                          </span>
+                        </button>
+                      ) : (
+                        <div className="mt-0.5 font-mono text-base font-bold text-slate-400 dark:text-fd-khaki/60">
+                          None
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
 
-                {/* Buy / Sell Sub-Tabs + Filters */}
+                {/* Buy / Sell / Salvage & Mission Loot Sub-Tabs + Filters */}
                 <div className="space-y-3.5 border-b border-slate-200 bg-fd-cream-card px-5 py-4 dark:border-fd-steel dark:bg-fd-carbon">
                   <div className="flex flex-wrap items-center justify-between gap-2.5">
-                    <div className="inline-flex rounded-[4px] border border-slate-200 bg-fd-cream-subtle/80 p-1 dark:border-fd-steel dark:bg-fd-charcoal">
+                    <div className="inline-flex flex-wrap rounded-[4px] border border-slate-200 bg-fd-cream-subtle/80 p-1 dark:border-fd-steel dark:bg-fd-charcoal">
                       <button
                         type="button"
-                        onClick={() => setDetailTab('buy')}
+                        onClick={() => handleSelectDetailTab('buy')}
                         className={`inline-flex items-center gap-1.5 rounded-[3px] px-3 py-1 font-display text-xs font-bold uppercase tracking-[0.06em] transition cursor-pointer ${
                           detailTab === 'buy'
                             ? 'bg-fd-olive text-fd-cream'
@@ -1295,7 +1468,7 @@ export function MaterialFinderView({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setDetailTab('sell')}
+                        onClick={() => handleSelectDetailTab('sell')}
                         className={`inline-flex items-center gap-1.5 rounded-[3px] px-3 py-1 font-display text-xs font-bold uppercase tracking-[0.06em] transition cursor-pointer ${
                           detailTab === 'sell'
                             ? 'bg-fd-olive text-fd-cream'
@@ -1304,6 +1477,20 @@ export function MaterialFinderView({
                       >
                         <TrendingUp className="h-3.5 w-3.5" />
                         Where to Sell ({selectedEntry.sellLocations.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectDetailTab('loot')}
+                        className={`inline-flex items-center gap-1.5 rounded-[3px] px-3 py-1 font-display text-xs font-bold uppercase tracking-[0.06em] transition cursor-pointer ${
+                          detailTab === 'loot'
+                            ? 'bg-fd-vermilion text-fd-cream'
+                            : selectedAllLootMatches.length > 0
+                              ? 'text-fd-vermilion hover:bg-fd-vermilion/10 dark:text-orange-300'
+                              : 'text-slate-500 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:text-fd-cream'
+                        }`}
+                      >
+                        <Package className="h-3.5 w-3.5" />
+                        Mission &amp; Salvage Loot ({selectedAllLootMatches.length})
                       </button>
                     </div>
                   </div>
@@ -1552,6 +1739,83 @@ export function MaterialFinderView({
                     </div>
                   )}
 
+                  {/* Mission Loot Source-Kind Filter Bar */}
+                  {detailTab === 'loot' && selectedAllLootMatches.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-[5px] border border-fd-vermilion/35 bg-fd-vermilion/6 px-4 py-3 dark:border-fd-vermilion/40 dark:bg-fd-vermilion/10">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLootFilterState({
+                              slug: selectedEntry.slug,
+                              source: 'all',
+                              limit: 30,
+                            })
+                          }
+                          className={`rounded-[3px] border px-2.5 py-1 font-display text-[11px] font-bold uppercase tracking-[0.05em] transition cursor-pointer ${
+                            lootSourceFilter === 'all'
+                              ? 'border-fd-vermilion bg-fd-vermilion text-fd-cream'
+                              : 'border-slate-300 bg-fd-cream-card text-slate-600 hover:border-fd-vermilion dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki'
+                          }`}
+                        >
+                          All Sources ({selectedAllLootMatches.length})
+                        </button>
+                        {(
+                          ['salvage', 'heist', 'recover_cargo', 'bounty', 'combat'] as const
+                        ).map((kind) => {
+                          const cnt = lootSourceCounts[kind];
+                          if (cnt === 0) return null;
+                          return (
+                            <button
+                              key={kind}
+                              type="button"
+                              onClick={() =>
+                                setLootFilterState({
+                                  slug: selectedEntry.slug,
+                                  source: kind,
+                                  limit: 30,
+                                })
+                              }
+                              className={`rounded-[3px] border px-2.5 py-1 font-display text-[11px] font-bold uppercase tracking-[0.05em] transition cursor-pointer ${
+                                lootSourceFilter === kind
+                                  ? 'border-fd-vermilion bg-fd-vermilion text-fd-cream'
+                                  : 'border-slate-300 bg-fd-cream-card text-slate-600 hover:border-fd-vermilion dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki'
+                              }`}
+                            >
+                              {CARGO_LOOT_SOURCE_META[kind].shortLabel} ({cnt})
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <a
+                        href={buildAppUrl({
+                          page: 'missions',
+                          loot: normalizeLootMaterialKey(selectedEntry.name),
+                        })}
+                        onClick={(e) => {
+                          if (
+                            !onOpenMissionsByLoot ||
+                            e.metaKey ||
+                            e.ctrlKey ||
+                            e.shiftKey ||
+                            e.altKey ||
+                            e.button !== 0
+                          ) {
+                            return;
+                          }
+                          e.preventDefault();
+                          onOpenMissionsByLoot(normalizeLootMaterialKey(selectedEntry.name));
+                        }}
+                        className="inline-flex items-center gap-1 font-display text-[11px] font-bold uppercase tracking-[0.06em] text-fd-vermilion hover:underline dark:text-orange-300"
+                      >
+                        <Briefcase className="h-3.5 w-3.5" />
+                        Open in Missions
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                      </a>
+                    </div>
+                  )}
+
                   {/* System + Search + Sort Row */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -1602,7 +1866,11 @@ export function MaterialFinderView({
                           type="text"
                           value={terminalSearch}
                           onChange={(e) => setTerminalSearch(e.target.value)}
-                          placeholder="Filter station..."
+                          placeholder={
+                            detailTab === 'loot'
+                              ? 'Filter mission, faction, ship...'
+                              : 'Filter station...'
+                          }
                           className="w-36 rounded-[4px] border border-slate-200 bg-fd-cream-subtle/60 py-1 pr-2 pl-8 text-xs text-fd-charcoal placeholder:text-slate-400 focus:border-fd-vermilion focus:outline-none sm:w-44 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream dark:placeholder:text-fd-khaki"
                         />
                       </div>
@@ -1617,7 +1885,7 @@ export function MaterialFinderView({
                           <option value="stock">Most Stock</option>
                           <option value="name">Station A–Z</option>
                         </select>
-                      ) : (
+                      ) : detailTab === 'sell' ? (
                         <select
                           value={sellSort}
                           onChange={(e) => setSellSort(e.target.value as SellSortMode)}
@@ -1628,14 +1896,183 @@ export function MaterialFinderView({
                           <option value="demand">Most Demand</option>
                           <option value="name">Station A–Z</option>
                         </select>
-                      )}
+                      ) : null}
                     </div>
                   </div>
                 </div>
 
-                {/* Terminal Results List */}
+                {/* Terminal / Mission Loot Results List */}
                 <div className="p-5">
-                  {detailTab === 'buy' ? (
+                  {detailTab === 'buy' && selectedAllLootMatches.length > 0 && (
+                    <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-[5px] border border-fd-vermilion/35 bg-fd-vermilion/6 px-3.5 py-2.5 text-xs dark:border-fd-vermilion/40 dark:bg-fd-vermilion/10">
+                      <div className="flex flex-wrap items-center gap-2 text-fd-charcoal dark:text-fd-cream">
+                        <Package className="h-4 w-4 shrink-0 text-fd-vermilion" />
+                        <span>
+                          <strong>{selectedEntry.name}</strong> can also be looted from ship cargo on{' '}
+                          <strong>{selectedAllLootMatches.length}</strong>{' '}
+                          {selectedAllLootMatches.length === 1 ? 'mission' : 'missions'}
+                          {lootSourceCounts.salvage > 0
+                            ? ` (${lootSourceCounts.salvage} Salvage)`
+                            : lootSourceCounts.heist > 0
+                              ? ` (${lootSourceCounts.heist} Ship Heist)`
+                              : ''}
+                          .
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectDetailTab('loot')}
+                        className="inline-flex items-center gap-1 font-display text-[11px] font-bold uppercase tracking-[0.06em] text-fd-vermilion hover:underline dark:text-orange-300 cursor-pointer"
+                      >
+                        View Mission Loot →
+                      </button>
+                    </div>
+                  )}
+
+                  {detailTab === 'loot' ? (
+                    selectedFilteredLootMatches.length === 0 ? (
+                      <div className="rounded-[5px] border border-dashed border-slate-300 bg-fd-cream-subtle/40 p-10 text-center dark:border-fd-steel dark:bg-fd-charcoal/50">
+                        <Package className="mx-auto mb-2.5 h-7 w-7 text-slate-400 dark:text-fd-khaki" />
+                        <div className="font-display text-sm font-bold uppercase text-fd-charcoal dark:text-fd-cream">
+                          {selectedAllLootMatches.length === 0
+                            ? `No Mission Ship Cargo Loot for ${selectedEntry.name}`
+                            : 'No Matching Missions Under Current Filters'}
+                        </div>
+                        <p className="mx-auto mt-1.5 max-w-md text-xs text-slate-500 dark:text-fd-khaki">
+                          {selectedAllLootMatches.length === 0
+                            ? `${selectedEntry.name} does not appear in any active mission ship CargoManifest in Game2.dcb (acquire via mining, refining, or commodity terminals instead).`
+                            : 'Try widening the Star System, Source Type, or search filter.'}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {selectedFilteredLootMatches.slice(0, lootVisibleLimit).map((entry) => {
+                          const m = entry.mission;
+                          const mSlug = missionSlugById?.get(m.id) || m.id;
+                          const mHref = buildAppUrl({ page: 'missions', missionSlug: mSlug });
+                          const sourceMeta = CARGO_LOOT_SOURCE_META[entry.primarySourceKind];
+                          const payout = getMissionPayoutInfo(m);
+                          const primaryGroup = entry.matchedGroups[0];
+                          const fillLabel = primaryGroup
+                            ? formatMissionCargoFill(primaryGroup)
+                            : null;
+
+                          return (
+                            <a
+                              key={m.id}
+                              href={mHref}
+                              onClick={(e) => {
+                                if (
+                                  !onOpenMission ||
+                                  e.metaKey ||
+                                  e.ctrlKey ||
+                                  e.shiftKey ||
+                                  e.altKey ||
+                                  e.button !== 0
+                                ) {
+                                  return;
+                                }
+                                e.preventDefault();
+                                onOpenMission(m, selectedEntry.name);
+                              }}
+                              className="group flex flex-wrap items-start justify-between gap-3 rounded-[5px] border border-slate-200 bg-fd-cream-subtle/45 px-4 py-3 transition hover:border-fd-vermilion hover:bg-fd-cream-subtle dark:border-fd-steel dark:bg-fd-charcoal/70 dark:hover:border-fd-vermilion"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={`inline-flex items-center rounded-[2px] border px-1.5 py-0.5 font-display text-[10px] font-bold uppercase tracking-[0.05em] ${sourceMeta.badgeClass}`}
+                                  >
+                                    {sourceMeta.shortLabel}
+                                  </span>
+                                  <span className="font-display text-sm font-bold text-fd-charcoal transition group-hover:text-fd-vermilion dark:text-fd-cream">
+                                    {m.title}
+                                  </span>
+                                  <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-slate-400 transition group-hover:text-fd-vermilion dark:text-fd-khaki" />
+                                </div>
+
+                                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600 dark:text-fd-khaki">
+                                  {m.factionName && (
+                                    <span className="font-semibold text-fd-charcoal dark:text-fd-cream/90">
+                                      {m.factionName}
+                                    </span>
+                                  )}
+                                  <span>{m.missionType}</span>
+                                  <span>·</span>
+                                  <span className="font-mono text-[10px] uppercase">
+                                    {m.systems.length > 0 ? m.systems.join(', ') : 'All Systems'}
+                                  </span>
+                                  {m.buyIn != null && m.buyIn > 0 && (
+                                    <span className="font-mono text-[10px] text-amber-700 dark:text-amber-300">
+                                      · {m.buyIn.toLocaleString()} aUEC buy-in
+                                    </span>
+                                  )}
+                                  {payout.amount != null && payout.amount > 0 && (
+                                    <span className="font-mono text-[10px] text-emerald-700 dark:text-emerald-300">
+                                      · {payout.isEstimated ? '~' : ''}
+                                      {payout.amount.toLocaleString()} aUEC
+                                    </span>
+                                  )}
+                                </div>
+
+                                {primaryGroup?.shipPoolLabel && (
+                                  <div className="mt-1.5 flex flex-wrap items-center gap-1 font-mono text-[10px] text-slate-600 dark:text-fd-khaki">
+                                    <span className="rounded-[2px] border border-slate-300 bg-fd-cream-card px-1.5 py-0.5 font-semibold text-fd-charcoal dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream">
+                                      {primaryGroup.shipPoolLabel}
+                                    </span>
+                                    {primaryGroup.exampleShips &&
+                                      primaryGroup.exampleShips.length > 1 && (
+                                        <span className="truncate">
+                                          {primaryGroup.exampleShips.slice(0, 6).join(', ')}
+                                          {primaryGroup.exampleShips.length > 6
+                                            ? ` +${primaryGroup.exampleShips.length - 6} more`
+                                            : ''}
+                                        </span>
+                                      )}
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="shrink-0 text-right font-mono tabular-nums">
+                                {entry.maxBoxes != null ? (
+                                  <div className="rounded-[3px] border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 text-xs font-bold text-amber-800 dark:border-amber-400/40 dark:text-amber-300">
+                                    {entry.maxBoxes} {entry.maxBoxes === 1 ? 'box' : 'boxes'} (100%)
+                                  </div>
+                                ) : (
+                                  <div className="rounded-[3px] border border-fd-vermilion/40 bg-fd-vermilion/10 px-2 py-0.5 text-xs font-bold text-fd-vermilion dark:text-orange-300">
+                                    {entry.bestChancePct}% roll
+                                  </div>
+                                )}
+                                {fillLabel && (
+                                  <div className="mt-1 text-[10px] text-slate-500 dark:text-fd-khaki">
+                                    {fillLabel}
+                                  </div>
+                                )}
+                              </div>
+                            </a>
+                          );
+                        })}
+
+                        {selectedFilteredLootMatches.length > lootVisibleLimit && (
+                          <div className="pt-2 text-center">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLootFilterState({
+                                  slug: selectedEntry.slug,
+                                  source: lootSourceFilter,
+                                  limit: lootVisibleLimit + 30,
+                                })
+                              }
+                              className="rounded-[4px] border border-slate-300 bg-fd-cream-card px-4 py-1.5 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-charcoal hover:border-fd-vermilion hover:text-fd-vermilion dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream cursor-pointer"
+                            >
+                              Show More ({selectedFilteredLootMatches.length - lootVisibleLimit}{' '}
+                              remaining)
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  ) : detailTab === 'buy' ? (
                     selectedBuyLocations.length === 0 ? (
                       <div className="rounded-[5px] border border-dashed border-slate-300 bg-fd-cream-subtle/40 p-10 text-center dark:border-fd-steel dark:bg-fd-charcoal/50">
                         <Package className="mx-auto mb-2.5 h-7 w-7 text-slate-400 dark:text-fd-khaki" />

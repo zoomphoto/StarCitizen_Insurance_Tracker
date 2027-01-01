@@ -384,24 +384,32 @@ function runStarBreakerUnpack(starbreakerExe, p4kPath) {
 function ensureProgressionDcbUnpacked() {
   const dcbPath = path.join(RAW_DIR, 'Data', 'Game2.dcb');
   if (!fs.existsSync(dcbPath)) return;
-  const requiredDirs = [
-    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'factions', 'factionreputation'),
-    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'reputation', 'scopes'),
-    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'contracts', 'contractgenerator'),
-    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'missionbroker'),
-    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'crafting', 'blueprintrewards'),
-    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'crafting', 'craftedproperties'),
-    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'crafting', 'qualityquantization'),
-    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'entities', 'scitem', 'weapons'),
-    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'entities', 'scitem', 'characters'),
-    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'entities', 'scitem', 'carryables'),
+  const requiredDirByFilter = [
+    ['**/factions/**', path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'factions', 'factionreputation')],
+    ['**/reputation/**', path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'reputation', 'scopes')],
+    ['**/contracts/**', path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'contracts', 'contractgenerator')],
+    ['**/missionbroker/**', path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'missionbroker')],
+    ['**/crafting/blueprintrewards/**', path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'crafting', 'blueprintrewards')],
+    ['**/crafting/craftedproperties/**', path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'crafting', 'craftedproperties')],
+    ['**/crafting/qualityquantization/**', path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'crafting', 'qualityquantization')],
+    ['**/entities/scitem/weapons/**', path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'entities', 'scitem', 'weapons')],
+    ['**/entities/scitem/characters/**', path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'entities', 'scitem', 'characters')],
+    ['**/entities/scitem/carryables/**', path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'entities', 'scitem', 'carryables')],
+    ['**/tagdatabase/**', path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'tagdatabase')],
+    ['**/cargomanifest/**', path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'cargomanifest')],
   ];
-  const missing = requiredDirs.some((d) => !fs.existsSync(d));
-  if (!missing) return;
+  const coreMissing = requiredDirByFilter.slice(0, 10).some(([, d]) => !fs.existsSync(d));
+  const missingFilters = coreMissing
+    ? PROGRESSION_DCB_FILTERS
+    : PROGRESSION_DCB_FILTERS.filter(([f]) => {
+        const entry = requiredDirByFilter.find(([rf]) => rf === f);
+        return entry ? !fs.existsSync(entry[1]) : false;
+      });
+  if (missingFilters.length === 0) return;
 
   const sbExe = ensureStarBreaker();
-  log('Unpacking newly added faction/mission/blueprint records from cached Game2.dcb...');
-  for (const [filter, label] of PROGRESSION_DCB_FILTERS) {
+  log('Unpacking newly added faction/mission/blueprint/cargo-loot records from cached Game2.dcb...');
+  for (const [filter, label] of missingFilters) {
     log(label);
     execFileSync(
       sbExe,

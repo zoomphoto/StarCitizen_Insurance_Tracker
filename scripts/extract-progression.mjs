@@ -31,6 +31,8 @@ export const PROGRESSION_DCB_FILTERS = [
   ['**/entities/scitem/characters/**', 'Exporting FPS armor & wearables from Game2.dcb...'],
   ['**/entities/scitem/carryables/**', 'Exporting carryables & crafting minerals from Game2.dcb...'],
   ['**/entities/haulingentityclass/**', 'Exporting hauling entity classes from Game2.dcb...'],
+  ['**/tagdatabase/**', 'Exporting tag database for ship & cargo manifest matching from Game2.dcb...'],
+  ['**/cargomanifest/**', 'Exporting AI ship cargo manifests from Game2.dcb...'],
 ];
 
 function walkJsonFiles(dir, out = []) {
@@ -1492,10 +1494,402 @@ function evaluateContractDifficulty(diffObj, timeToComplete, difficultyProfiles)
   };
 }
 
+// ============================================================================
+// 4b. Ship Cargo Manifests, Tag Database & Salvage Ship Pools
+// ============================================================================
+
+const ALLIED_SHIP_SPAWN_VARS = new Set([
+  'AttackedShipSpawnDescriptions_BP',
+  'SupportAttackedShip_AttackedShipSpawnDescriptions_BP',
+  'Phase1_AttackedShipSpawnDescription_BP',
+  'EscortShipFromLandingArea_EscortShip_BP',
+  'EscortShipToLandingArea_EscortShip_BP',
+  'EscortShip_BP',
+]);
+
+const SKIP_CARGO_RESOURCE_RE = /^(?:ShipAmmoSize\d+|ShipCountermeasures|<= PLACEHOLDER)/i;
+
+function loadTagDatabase(dcbDir) {
+  const tagById = new Map();
+  const file = path.join(dcbDir, 'libs', 'foundry', 'records', 'tagdatabase', 'tagdatabase.tagdatabase.json');
+  if (!fs.existsSync(file)) return tagById;
+  try {
+    const db = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const walk = (node, prefix = '') => {
+      if (!node || typeof node !== 'object') return;
+      if (Array.isArray(node)) {
+        for (const item of node) walk(item, prefix);
+        return;
+      }
+      const name = node.tagName || node.name || '';
+      const id = String(node.GUID || node.guid || node._RecordId_ || node.id || '').toLowerCase();
+      const full = name ? (prefix ? `${prefix}.${name}` : name) : prefix;
+      if (id && full) tagById.set(id, full);
+      for (const v of Object.values(node)) {
+        if (v && typeof v === 'object') walk(v, full);
+      }
+    };
+    walk(db);
+  } catch {
+    // ignore
+  }
+  return tagById;
+}
+
+function cleanSpaceshipDisplayName(rawName, recName) {
+  if (rawName && !isPlaceholderText(rawName)) {
+    return cleanDisplayText(rawName);
+  }
+  return String(recName || '')
+    .replace(/^EntityClassDefinition\./i, '')
+    .replace(/_Unmanned_Salvage$/i, '')
+    .replace(/_GS$/i, '')
+    .replace(/^(?:AEGS|ANVL|ARGO|BANU|CNOU|CRUS|DRAK|ESPR|GAMA|GRIN|KRIG|MISC|MRAI|ORIG|RSI|TMBL|VNCL|XNAA)_/i, '')
+    .replace(/_/g, ' ')
+    .trim();
+}
+
+function loadSalvageShipPools(dcbDir, tagById, locMap, localize) {
+  const poolsBySize = new Map();
+  if (tagById.size === 0) return poolsBySize;
+  const dir = path.join(dcbDir, 'libs', 'foundry', 'records', 'entities', 'spaceships');
+  if (!fs.existsSync(dir)) return poolsBySize;
+
+  for (const file of walkJsonFiles(dir)) {
+    let rawText;
+    try {
+      rawText = fs.readFileSync(file, 'utf8');
+    } catch {
+      continue;
+    }
+    if (!rawText.includes('tagdatabase')) continue;
+    let rec;
+    try {
+      rec = JSON.parse(rawText);
+    } catch {
+      continue;
+    }
+    const foundTags = [];
+    const walk = (o) => {
+      if (!o || typeof o !== 'object') return;
+      if (Array.isArray(o)) {
+        for (const x of o) walk(x);
+        return;
+      }
+      if (o._RecordId_ && typeof o._RecordPath_ === 'string' && o._RecordPath_.includes('tagdatabase')) {
+        const tag = tagById.get(String(o._RecordId_).toLowerCase());
+        if (tag && tag.startsWith('Missions.MissionType.Salvage.AvailableToSalvage.')) {
+          foundTags.push(tag.split('.').pop());
+        }
+      }
+      for (const v of Object.values(o)) {
+        if (v && typeof v === 'object') walk(v);
+      }
+    };
+    walk(rec);
+    if (foundTags.length === 0) continue;
+
+    const vehComp = (rec._RecordValue_?.Components || []).find((c) => c._Type_ === 'VehicleComponentParams');
+    const dispName = cleanSpaceshipDisplayName(
+      localize(locMap, vehComp?.vehicleName),
+      rec._RecordName_ || path.basename(file, '.json'),
+    );
+    if (!dispName) continue;
+
+    for (const sizeKey of foundTags) {
+      let set = poolsBySize.get(sizeKey);
+      if (!set) {
+        set = new Set();
+        poolsBySize.set(sizeKey, set);
+      }
+      set.add(dispName);
+    }
+  }
+
+  const out = new Map();
+  for (const [sizeKey, set] of poolsBySize) {
+    out.set(sizeKey, Array.from(set).sort());
+  }
+  return out;
+}
+
+function loadCargoManifests(dcbDir, tagById, resourceTypes) {
+  const manifests = [];
+  const dir = path.join(dcbDir, 'libs', 'foundry', 'records', 'cargomanifest');
+  if (!fs.existsSync(dir) || tagById.size === 0) return manifests;
+
+  for (const file of walkJsonFiles(dir)) {
+    let rec;
+    try {
+      rec = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch {
+      continue;
+    }
+    const v = rec._RecordValue_;
+    if (!v) continue;
+
+    const descTags = new Set(
+      (v.descriptionTags?.tags || [])
+        .map((t) => tagById.get(String(t._RecordId_ || '').toLowerCase()))
+        .filter(Boolean),
+    );
+    if (descTags.size === 0) continue;
+
+    const cap = v.cargoFillCapacity || {};
+    const itemsMap = new Map();
+
+    const addItem = (rid, recName, prob, boxes) => {
+      const id = String(rid || '').toLowerCase();
+      const rawName = resourceTypes.byId.get(id) || humanizeIdentifier(recName || '');
+      if (!rawName || isPlaceholderText(rawName) || SKIP_CARGO_RESOURCE_RE.test(rawName)) return;
+      const pct = Math.max(1, Math.min(100, Math.round(Number(prob ?? 1) * 100)));
+      const prev = itemsMap.get(rawName);
+      if (!prev) {
+        itemsMap.set(rawName, {
+          name: rawName,
+          chancePct: pct,
+          ...(boxes ? { boxes } : {}),
+        });
+      } else {
+        prev.chancePct = Math.max(prev.chancePct, pct);
+        if (boxes) prev.boxes = (prev.boxes || 0) + boxes;
+      }
+    };
+
+    if (cap._Type_ === 'CargoFillCapacityValue_Custom') {
+      const walkCustom = (o) => {
+        if (!o || typeof o !== 'object') return;
+        if (Array.isArray(o)) {
+          for (const x of o) walkCustom(x);
+          return;
+        }
+        if (o.resource?._RecordId_ && Number(o.probability ?? 1) > 0) {
+          addItem(o.resource._RecordId_, o.resource._RecordName_, o.probability ?? 1, 1);
+        }
+        for (const val of Object.values(o)) {
+          if (val && typeof val === 'object') walkCustom(val);
+        }
+      };
+      walkCustom(cap);
+    } else {
+      for (const r of cap.resources || []) {
+        if (Number(r.probability ?? 1) <= 0) continue;
+        addItem(r.resource?._RecordId_, r.resource?._RecordName_, r.probability ?? 1);
+      }
+    }
+
+    for (const rule of v.cargoSpawnRules || []) {
+      const p = Number(rule.probability ?? 1);
+      if (p <= 0) continue;
+      if (rule._Type_ === 'CargoSpawnResourceDef') {
+        for (const res of rule.resources || []) {
+          addItem(res._RecordId_, res._RecordName_, p);
+        }
+      }
+    }
+
+    const items = Array.from(itemsMap.values()).sort(
+      (a, b) => b.chancePct - a.chancePct || a.name.localeCompare(b.name),
+    );
+    if (items.length === 0) continue;
+
+    let legality = 'Custom';
+    if (descTags.has('AI.CargoManifest.General.Legality.Legal')) legality = 'Legal';
+    else if (descTags.has('AI.CargoManifest.General.Legality.Mixed')) legality = 'Mixed';
+    else if (descTags.has('AI.CargoManifest.General.Legality.Ilegal')) legality = 'Illegal';
+
+    const minFillPct =
+      cap.minCapacityRange != null && Number.isFinite(Number(cap.minCapacityRange))
+        ? Math.round(Number(cap.minCapacityRange) * 100)
+        : undefined;
+    const maxFillPct =
+      cap.maxCapacityRange != null && Number.isFinite(Number(cap.maxCapacityRange))
+        ? Math.round(Number(cap.maxCapacityRange) * 100)
+        : undefined;
+
+    manifests.push({
+      file: path.basename(file, '.json'),
+      descTags,
+      legality,
+      minFillPct,
+      maxFillPct,
+      items,
+    });
+  }
+
+  return manifests;
+}
+
+function resolveCargoManifestsForTags(cargoTags, manifests) {
+  const expanded = new Set(cargoTags);
+  for (const t of cargoTags) {
+    if (t.startsWith('AI.CargoManifest.General.')) {
+      expanded.add('AI.CargoManifest.General');
+    }
+  }
+  const candidates = manifests
+    .filter((m) => m.descTags.size > 0 && [...m.descTags].every((t) => expanded.has(t)))
+    .sort((a, b) => b.descTags.size - a.descTags.size);
+  if (candidates.length > 0) {
+    const best = candidates[0].descTags.size;
+    return candidates.filter((m) => m.descTags.size === best);
+  }
+  return manifests.filter((m) => cargoTags.every((t) => m.descTags.has(t)));
+}
+
+function classifyShipPool(shipTags, cargoTags, salvageShipPools) {
+  const salvageSizeTag = shipTags.find((t) =>
+    t.startsWith('Missions.MissionType.Salvage.AvailableToSalvage.'),
+  );
+  const explicitModelTag = shipTags.find((t) => /^AI\.Ship\.(?:Model|Series)\./.test(t));
+
+  if (explicitModelTag) {
+    const modelName = explicitModelTag
+      .replace(/^AI\.Ship\.(?:Model|Series)\./, '')
+      .replace(/_/g, ' ')
+      .trim();
+    return { shipPoolLabel: modelName, exampleShips: [modelName] };
+  }
+
+  if (salvageSizeTag) {
+    const sizeKey = salvageSizeTag.split('.').pop();
+    const ships = salvageShipPools.get(sizeKey) || [];
+    const label =
+      ships.length > 0
+        ? `${sizeKey} Salvage Pool (${ships.length} ${ships.length === 1 ? 'ship' : 'ships'})`
+        : `${sizeKey} Salvage Pool`;
+    return {
+      shipPoolLabel: label,
+      ...(ships.length > 0 ? { exampleShips: ships } : {}),
+    };
+  }
+
+  if (cargoTags.some((t) => t.includes('ShipHeist.Freelancer'))) {
+    return { shipPoolLabel: 'Freelancer (Heist Target)', exampleShips: ['Freelancer'] };
+  }
+
+  return {};
+}
+
+function extractMissionCargoLoot({
+  missionType,
+  contractProps,
+  genProps,
+  tmplProps,
+  tagById,
+  cargoManifests,
+  salvageShipPools,
+}) {
+  if (missionType === 'Refueling' || cargoManifests.length === 0 || tagById.size === 0) {
+    return undefined;
+  }
+
+  const overriddenVars = new Set(
+    (contractProps || []).map((p) => p?.missionVariableName).filter(Boolean),
+  );
+
+  const collectSpawns = (props, skipOverridden) => {
+    const out = [];
+    const walk = (o, varCtx = '') => {
+      if (!o || typeof o !== 'object') return;
+      if (Array.isArray(o)) {
+        for (const x of o) walk(x, varCtx);
+        return;
+      }
+      const nextCtx = o.missionVariableName || varCtx;
+      if (o._Type_ === 'SpawnDescription_Ship') {
+        if (skipOverridden && nextCtx && overriddenVars.has(nextCtx)) return;
+        if (nextCtx && ALLIED_SHIP_SPAWN_VARS.has(nextCtx)) return;
+        const tags = (o.tags?.tags || [])
+          .map((t) => tagById.get(String(t._RecordId_ || '').toLowerCase()))
+          .filter(Boolean);
+        const cargoTags = tags.filter((t) => t.startsWith('AI.CargoManifest.'));
+        if (cargoTags.length > 0) {
+          out.push({
+            varName: nextCtx,
+            cargoTags: Array.from(new Set(cargoTags)),
+            shipTags: tags.filter(
+              (t) => !t.startsWith('AI.CargoManifest.') && !t.startsWith('AI.Ship.SpawnFlags.'),
+            ),
+          });
+        }
+      }
+      for (const v of Object.values(o)) {
+        if (v && typeof v === 'object') walk(v, nextCtx);
+      }
+    };
+    walk(props);
+    return out;
+  };
+
+  const spawns = [
+    ...collectSpawns(contractProps, false),
+    ...collectSpawns(genProps, true),
+    ...collectSpawns(tmplProps, true),
+  ];
+  if (spawns.length === 0) return undefined;
+
+  const mergedGroups = new Map();
+
+  for (const sp of spawns) {
+    const matched = resolveCargoManifestsForTags(sp.cargoTags, cargoManifests);
+    if (matched.length === 0) continue;
+
+    let sourceKind = 'combat';
+    if (missionType === 'Salvage' || sp.varName === 'SalvageSpawnDescription_BP') {
+      sourceKind = 'salvage';
+    } else if (sp.varName === 'CargoShip_BP') {
+      sourceKind = 'recover_cargo';
+    } else if (sp.varName === 'HeistShip_BP' || sp.cargoTags.some((t) => t.includes('ShipHeist'))) {
+      sourceKind = 'heist';
+    } else if (missionType === 'Bounty Hunter') {
+      sourceKind = 'bounty';
+    }
+
+    const { shipPoolLabel, exampleShips } = classifyShipPool(
+      sp.shipTags,
+      sp.cargoTags,
+      salvageShipPools,
+    );
+
+    for (const mf of matched) {
+      const itemSig = mf.items.map((i) => `${i.name}:${i.chancePct}:${i.boxes || 0}`).join('|');
+      const groupKey = `${sourceKind}::${mf.legality}::${shipPoolLabel || ''}::${itemSig}`;
+      const existing = mergedGroups.get(groupKey);
+      if (!existing) {
+        mergedGroups.set(groupKey, {
+          sourceKind,
+          ...(shipPoolLabel ? { shipPoolLabel } : {}),
+          ...(exampleShips ? { exampleShips } : {}),
+          legality: mf.legality,
+          ...(mf.minFillPct != null ? { minFillPct: mf.minFillPct } : {}),
+          ...(mf.maxFillPct != null ? { maxFillPct: mf.maxFillPct } : {}),
+          items: mf.items,
+        });
+      } else {
+        if (mf.minFillPct != null) {
+          existing.minFillPct =
+            existing.minFillPct != null ? Math.min(existing.minFillPct, mf.minFillPct) : mf.minFillPct;
+        }
+        if (mf.maxFillPct != null) {
+          existing.maxFillPct =
+            existing.maxFillPct != null ? Math.max(existing.maxFillPct, mf.maxFillPct) : mf.maxFillPct;
+        }
+      }
+    }
+  }
+
+  const groups = Array.from(mergedGroups.values());
+  return groups.length > 0 ? groups : undefined;
+}
+
 function extractMissionsAndDrops(dcbDir, loadRecord, locMap, localize, factionCtx, bpCtx) {
   const { factionByRelPath, scopeByRelPath, standingByRelPath } = factionCtx;
   const { blueprintByRelPath } = bpCtx;
   const resourceTypes = loadResourceTypes(dcbDir, locMap, localize);
+  const tagById = loadTagDatabase(dcbDir);
+  const salvageShipPools = loadSalvageShipPools(dcbDir, tagById, locMap, localize);
+  const cargoManifests = loadCargoManifests(dcbDir, tagById, resourceTypes);
   const difficultyProfiles = loadContractDifficultyProfiles(dcbDir);
   const contractScopeLabels = loadContractScopeLabels(dcbDir, locMap, localize);
   const careerBoardsByFactionRel = loadCareerBoardCatalog(dcbDir, locMap, localize, factionByRelPath);
@@ -2053,6 +2447,15 @@ function extractMissionsAndDrops(dcbDir, loadRecord, locMap, localize, factionCt
             difficultyProfiles,
           );
           const missionItems = resolveMissionItemNames(allProps, loadRecord, locMap, localize);
+          const cargoLoot = extractMissionCargoLoot({
+            missionType,
+            contractProps: c.paramOverrides?.propertyOverrides || [],
+            genProps: genPropOverrides,
+            tmplProps: tmplVal?.contractProperties || [],
+            tagById,
+            cargoManifests,
+            salvageShipPools,
+          });
 
           const missionId = String(c.id || `${relFromCg}::${c.debugName}`);
           missions.push({
@@ -2085,6 +2488,7 @@ function extractMissionsAndDrops(dcbDir, loadRecord, locMap, localize, factionCt
             isCalculatedReward: rewardUec === 0 && isCalculatedReward,
             repRewards,
             ...(hauling ? { hauling } : {}),
+            ...(cargoLoot ? { cargoLoot } : {}),
             blueprintDrops,
           });
         }

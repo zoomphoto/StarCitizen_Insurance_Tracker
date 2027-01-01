@@ -4,6 +4,8 @@ import type {
   BlueprintQualityBand,
   BlueprintQualityModifier,
   FactionDefinition,
+  MissionCargoLootGroup,
+  MissionCargoLootSourceKind,
   MissionDefinition,
   MissionRankRequirement,
   ReputationRankDefinition,
@@ -554,3 +556,204 @@ export const DEFAULT_PROGRESSION_STATE: UserProgressionState = {
   huntingBlueprints: [],
   starredMiningMaterials: [],
 };
+
+// ============================================================================
+// Ship Cargo Loot Matching & Indexing (Salvage, Recover Cargo, Heist, Bounty)
+// ============================================================================
+
+const LOOT_MATERIAL_ALIASES: Record<string, string> = {
+  aluminium: 'aluminum',
+  rmc: 'recycledmaterialcomposite',
+  recycledmaterialcomposite: 'recycledmaterialcomposite',
+  widow: 'widow',
+  etam: 'etam',
+};
+
+export function normalizeLootMaterialKey(raw: string): string {
+  const cleaned = String(raw || '')
+    .toLowerCase()
+    .replace(/\((?:raw|ore)\)/g, '')
+    .replace(/[^a-z0-9]+/g, '')
+    .trim();
+  return LOOT_MATERIAL_ALIASES[cleaned] || cleaned;
+}
+
+export const CARGO_LOOT_SOURCE_META: Record<
+  MissionCargoLootSourceKind,
+  {
+    label: string;
+    shortLabel: string;
+    priority: number;
+    badgeClass: string;
+  }
+> = {
+  salvage: {
+    label: 'Salvage Wreck Cargo',
+    shortLabel: 'Salvage',
+    priority: 0,
+    badgeClass:
+      'border-fd-vermilion/45 bg-fd-vermilion/12 text-fd-vermilion dark:border-fd-vermilion/50 dark:bg-fd-vermilion/20 dark:text-orange-300',
+  },
+  heist: {
+    label: 'Ship Heist Cargo',
+    shortLabel: 'Ship Heist',
+    priority: 1,
+    badgeClass:
+      'border-amber-600/45 bg-amber-500/15 text-amber-800 dark:border-amber-400/45 dark:bg-amber-400/18 dark:text-amber-300',
+  },
+  recover_cargo: {
+    label: 'Derelict Cargo Ship',
+    shortLabel: 'Cargo Recovery',
+    priority: 2,
+    badgeClass:
+      'border-fd-olive/45 bg-fd-olive/12 text-fd-olive dark:border-fd-olive-pale/45 dark:bg-fd-olive/28 dark:text-fd-cream',
+  },
+  bounty: {
+    label: 'Bounty Target Cargo',
+    shortLabel: 'Bounty',
+    priority: 3,
+    badgeClass:
+      'border-sky-600/40 bg-sky-500/12 text-sky-800 dark:border-sky-400/45 dark:bg-sky-400/18 dark:text-sky-300',
+  },
+  combat: {
+    label: 'Hostile Ship Cargo',
+    shortLabel: 'Combat',
+    priority: 4,
+    badgeClass:
+      'border-slate-400/50 bg-slate-500/12 text-slate-700 dark:border-fd-khaki/40 dark:bg-fd-steel/70 dark:text-fd-khaki',
+  },
+};
+
+export interface MissionCargoLootMatch {
+  mission: MissionDefinition;
+  matchedGroups: MissionCargoLootGroup[];
+  primarySourceKind: MissionCargoLootSourceKind;
+  bestChancePct: number;
+  maxBoxes?: number;
+  maxFillPct?: number;
+}
+
+export interface LootableMaterialSummary {
+  key: string;
+  name: string;
+  missionCount: number;
+  salvageCount: number;
+}
+
+export function formatMissionCargoFill(group: MissionCargoLootGroup): string | null {
+  if (group.minFillPct == null && group.maxFillPct == null) return null;
+  const lo = group.minFillPct ?? 0;
+  const hi = group.maxFillPct ?? lo;
+  return lo === hi ? `${hi}% cargo fill` : `${lo}–${hi}% cargo fill`;
+}
+
+export function buildMissionLootIndex(missions: MissionDefinition[]): {
+  byMaterialKey: Map<string, MissionCargoLootMatch[]>;
+  materials: LootableMaterialSummary[];
+} {
+  const byMaterialKey = new Map<string, MissionCargoLootMatch[]>();
+  const displayNameByKey = new Map<string, string>();
+
+  for (const mission of missions) {
+    if (!mission.cargoLoot || mission.cargoLoot.length === 0) continue;
+
+    // Group matching loot groups per material for this mission
+    const perMat = new Map<string, { name: string; groups: MissionCargoLootGroup[] }>();
+    for (const group of mission.cargoLoot) {
+      for (const item of group.items) {
+        const key = normalizeLootMaterialKey(item.name);
+        if (!key) continue;
+        if (!displayNameByKey.has(key)) displayNameByKey.set(key, item.name);
+        let entry = perMat.get(key);
+        if (!entry) {
+          entry = { name: item.name, groups: [] };
+          perMat.set(key, entry);
+        }
+        if (!entry.groups.includes(group)) {
+          entry.groups.push(group);
+        }
+      }
+    }
+
+    for (const [key, entry] of perMat) {
+      let bestChancePct = 0;
+      let maxBoxes: number | undefined;
+      let maxFillPct: number | undefined;
+      let primarySourceKind: MissionCargoLootSourceKind = entry.groups[0].sourceKind;
+
+      for (const g of entry.groups) {
+        if (
+          CARGO_LOOT_SOURCE_META[g.sourceKind].priority <
+          CARGO_LOOT_SOURCE_META[primarySourceKind].priority
+        ) {
+          primarySourceKind = g.sourceKind;
+        }
+        if (g.maxFillPct != null) {
+          maxFillPct = maxFillPct != null ? Math.max(maxFillPct, g.maxFillPct) : g.maxFillPct;
+        }
+        for (const it of g.items) {
+          if (normalizeLootMaterialKey(it.name) !== key) continue;
+          if (it.chancePct > bestChancePct) bestChancePct = it.chancePct;
+          if (it.boxes != null) {
+            maxBoxes = maxBoxes != null ? Math.max(maxBoxes, it.boxes) : it.boxes;
+          }
+        }
+      }
+
+      let list = byMaterialKey.get(key);
+      if (!list) {
+        list = [];
+        byMaterialKey.set(key, list);
+      }
+      list.push({
+        mission,
+        matchedGroups: entry.groups,
+        primarySourceKind,
+        bestChancePct,
+        ...(maxBoxes != null ? { maxBoxes } : {}),
+        ...(maxFillPct != null ? { maxFillPct } : {}),
+      });
+    }
+  }
+
+  for (const list of byMaterialKey.values()) {
+    list.sort((a, b) => {
+      const pa = CARGO_LOOT_SOURCE_META[a.primarySourceKind].priority;
+      const pb = CARGO_LOOT_SOURCE_META[b.primarySourceKind].priority;
+      if (pa !== pb) return pa - pb;
+      if ((b.maxBoxes ?? 0) !== (a.maxBoxes ?? 0)) return (b.maxBoxes ?? 0) - (a.maxBoxes ?? 0);
+      if (b.bestChancePct !== a.bestChancePct) return b.bestChancePct - a.bestChancePct;
+      if ((b.maxFillPct ?? 0) !== (a.maxFillPct ?? 0)) {
+        return (b.maxFillPct ?? 0) - (a.maxFillPct ?? 0);
+      }
+      return a.mission.title.localeCompare(b.mission.title);
+    });
+  }
+
+  const materials: LootableMaterialSummary[] = Array.from(byMaterialKey.entries())
+    .map(([key, list]) => ({
+      key,
+      name: displayNameByKey.get(key) || key,
+      missionCount: list.length,
+      salvageCount: list.filter((m) => m.primarySourceKind === 'salvage').length,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  return { byMaterialKey, materials };
+}
+
+export function getMissionLootMaterialNames(mission: MissionDefinition): string[] {
+  if (!mission.cargoLoot || mission.cargoLoot.length === 0) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const g of mission.cargoLoot) {
+    for (const it of g.items) {
+      const k = normalizeLootMaterialKey(it.name);
+      if (k && !seen.has(k)) {
+        seen.add(k);
+        out.push(it.name);
+      }
+    }
+  }
+  return out;
+}

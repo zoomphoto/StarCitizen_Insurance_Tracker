@@ -1,6 +1,7 @@
 import type { MiningMethod } from '../types';
 
 export type MissionDetailTab = 'overview' | 'requirements' | 'unlock' | 'calculator';
+export type MaterialDetailTab = 'buy' | 'sell' | 'loot';
 export type AdminRouteTab = 'users' | 'api-data';
 
 export interface PilotRouteParams {
@@ -17,7 +18,7 @@ export type AppRoute = (
   | { page: 'login' }
   | { page: 'shopping' }
   | { page: 'parts'; partSlug?: string }
-  | { page: 'materials'; materialSlug?: string }
+  | { page: 'materials'; materialSlug?: string; tab?: MaterialDetailTab }
   | {
       page: 'mining';
       materialSlug?: string;
@@ -27,7 +28,13 @@ export type AppRoute = (
       starred?: boolean;
     }
   | { page: 'reputation'; factionSlug?: string }
-  | { page: 'missions'; factionId?: string; missionSlug?: string; tab?: MissionDetailTab }
+  | {
+      page: 'missions';
+      factionId?: string;
+      loot?: string;
+      missionSlug?: string;
+      tab?: MissionDetailTab;
+    }
   | {
       page: 'blueprints';
       factionId?: string;
@@ -65,6 +72,7 @@ const VALID_MISSION_TABS = new Set<MissionDetailTab>([
   'unlock',
   'calculator',
 ]);
+const VALID_MATERIAL_TABS = new Set<MaterialDetailTab>(['buy', 'sell', 'loot']);
 const VALID_ADMIN_TABS = new Set<AdminRouteTab>(['users', 'api-data']);
 const VALID_MINING_METHODS = new Set<MiningMethod>(['ship', 'roc', 'fps', 'harvest', 'salvage']);
 
@@ -126,6 +134,7 @@ export function buildAppUrl(route: AppRoute): string {
   }
   if (route.page === 'materials') {
     const seg = route.materialSlug ? `/${encodeURIComponent(route.materialSlug)}` : '';
+    if (route.tab && route.tab !== 'buy') params.set('tab', route.tab);
     appendPilotQueryParams(params, route);
     return withQuery(`${prefix}/materials${seg}`, params);
   }
@@ -150,6 +159,7 @@ export function buildAppUrl(route: AppRoute): string {
       return withQuery(`${prefix}/missions/${encodeURIComponent(route.missionSlug)}`, params);
     }
     if (route.factionId) params.set('faction', route.factionId);
+    if (route.loot) params.set('loot', route.loot);
     appendPilotQueryParams(params, route);
     return withQuery(`${prefix}/missions`, params);
   }
@@ -217,14 +227,19 @@ export function parseCurrentRoute(): AppRoute {
   }
 
   if (path === '/materials') {
-    return { page: 'materials', ...globalParams };
+    const rawTab = params.get('tab') as MaterialDetailTab | null;
+    const tab = rawTab && VALID_MATERIAL_TABS.has(rawTab) ? rawTab : undefined;
+    return { page: 'materials', ...(tab ? { tab } : {}), ...globalParams };
   }
 
   const matMatch = path.match(/^\/materials\/([^/]+)$/);
   if (matMatch) {
+    const rawTab = params.get('tab') as MaterialDetailTab | null;
+    const tab = rawTab && VALID_MATERIAL_TABS.has(rawTab) ? rawTab : undefined;
     return {
       page: 'materials',
       materialSlug: safeDecodeURIComponent(matMatch[1]),
+      ...(tab ? { tab } : {}),
       ...globalParams,
     };
   }
@@ -278,7 +293,13 @@ export function parseCurrentRoute(): AppRoute {
 
   if (path === '/missions') {
     const factionId = params.get('faction') || undefined;
-    return { page: 'missions', ...(factionId ? { factionId } : {}), ...globalParams };
+    const loot = params.get('loot') || undefined;
+    return {
+      page: 'missions',
+      ...(factionId ? { factionId } : {}),
+      ...(loot ? { loot } : {}),
+      ...globalParams,
+    };
   }
 
   const missionMatch = path.match(/^\/missions\/([^/]+)$/);

@@ -11,6 +11,7 @@ import {
   ExternalLink,
   Lock,
   Minus,
+  Package,
   Plus,
   RotateCcw,
   Route,
@@ -22,14 +23,17 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  buildMissionLootIndex,
   evaluateMissionEligibility,
   formatDropOddsLabel,
   formatMinutesShort,
   getMissionAssociatedFactionIds,
+  getMissionLootMaterialNames,
   getMissionPayoutInfo,
   getMissionRepAmount,
   getUserRankForScope,
   missionMatchesFaction,
+  normalizeLootMaterialKey,
 } from '../services/progression';
 import { buildAppUrl, type MissionDetailTab } from '../services/router';
 import {
@@ -53,7 +57,9 @@ interface MissionsViewProps {
   userRanks: Record<string, string>;
   ownedBlueprints: Record<string, OwnedBlueprintEntry>;
   initialFactionId?: string;
+  initialLootMaterial?: string;
   onChangeFactionFilter: (factionId: string | undefined) => void;
+  onChangeLootFilter?: (lootMaterial: string | undefined) => void;
   onOpenMissionDetail: (mission: MissionDefinition, tab?: MissionDetailTab) => void;
   onSetRank: (factionId: string, scopeId: string, rankId: string) => void;
   onSelectBlueprint: (blueprintId: string) => void;
@@ -72,7 +78,9 @@ export function MissionsView({
   userRanks,
   ownedBlueprints,
   initialFactionId,
+  initialLootMaterial,
   onChangeFactionFilter,
+  onChangeLootFilter,
   onOpenMissionDetail,
   onSetRank,
   onSelectBlueprint,
@@ -92,7 +100,17 @@ export function MissionsView({
   const [selectedType, setSelectedType] = useState<string>(
     factionChangedOnMount ? 'all' : initialPrefs.selectedType,
   );
-  const [openToMeOnly, setOpenToMeOnly] = useState(initialPrefs.openToMeOnly);
+  const [localLootKey, setLocalLootKey] = useState<string>(
+    initialLootMaterial ? normalizeLootMaterialKey(initialLootMaterial) : 'all',
+  );
+  const selectedLootKey = onChangeLootFilter
+    ? initialLootMaterial
+      ? normalizeLootMaterialKey(initialLootMaterial)
+      : 'all'
+    : localLootKey;
+  const [openToMeOnly, setOpenToMeOnly] = useState(
+    initialLootMaterial ? false : initialPrefs.openToMeOnly,
+  );
   const [blueprintDropsOnly, setBlueprintDropsOnly] = useState(initialPrefs.blueprintDropsOnly);
   const [sortMode, setSortMode] = useState<MissionSortMode>(initialPrefs.sortMode);
   const [search, setSearch] = useState(initialPrefs.search);
@@ -120,6 +138,14 @@ export function MissionsView({
     const urlVal = nextFactionId !== 'all' ? nextFactionId : undefined;
     prevInitialFactionIdRef.current = urlVal;
     onChangeFactionFilter(urlVal);
+  };
+
+  const applyLootChange = (nextKey: string) => {
+    setLocalLootKey(nextKey);
+    if (nextKey !== 'all') setOpenToMeOnly(false);
+    setVisibleLimit(PAGE_SIZE);
+    const urlVal = nextKey !== 'all' ? nextKey : undefined;
+    onChangeLootFilter?.(urlVal);
   };
 
   // Persist all Missions filters & search across page navigations
@@ -151,6 +177,7 @@ export function MissionsView({
     selectedScopeId !== 'all' ||
     selectedSystem !== 'all' ||
     selectedType !== 'all' ||
+    selectedLootKey !== 'all' ||
     !openToMeOnly ||
     blueprintDropsOnly ||
     sortMode !== 'payout';
@@ -158,6 +185,7 @@ export function MissionsView({
   const handleResetFilters = () => {
     setSearch('');
     applyFactionChange('all');
+    applyLootChange('all');
     setSelectedSystem('all');
     setOpenToMeOnly(true);
     setBlueprintDropsOnly(false);
@@ -172,6 +200,7 @@ export function MissionsView({
     () => new Map(blueprints.map((b) => [b.id, b])),
     [blueprints],
   );
+  const lootIndex = useMemo(() => buildMissionLootIndex(missions), [missions]);
 
   // Only show factions/guilds associated with at least one mission (contractor, guild, requirement, or positive rep reward)
   const missionFactions = useMemo(() => {
@@ -224,6 +253,12 @@ export function MissionsView({
 
       if (selectedType !== 'all' && m.missionType !== selectedType) continue;
       if (blueprintDropsOnly && m.blueprintDrops.length === 0) continue;
+      if (selectedLootKey !== 'all') {
+        const hasLoot = (m.cargoLoot || []).some((g) =>
+          g.items.some((it) => normalizeLootMaterialKey(it.name) === selectedLootKey),
+        );
+        if (!hasLoot) continue;
+      }
 
       const eligibility = evaluateMissionEligibility(m, factionsById, userRanks);
       if (openToMeOnly && !eligibility.eligible) continue;
@@ -242,7 +277,15 @@ export function MissionsView({
         const hitRank = m.rankRequirements.some((r) =>
           r.minRankName.toLowerCase().includes(q),
         );
-        if (!hitTitle && !hitFac && !hitType && !hitDesc && !hitBp && !hitRank) continue;
+        const hitCargoLoot = (m.cargoLoot || []).some(
+          (g) =>
+            g.shipPoolLabel?.toLowerCase().includes(q) ||
+            g.exampleShips?.some((s) => s.toLowerCase().includes(q)) ||
+            g.items.some((it) => it.name.toLowerCase().includes(q)),
+        );
+        if (!hitTitle && !hitFac && !hitType && !hitDesc && !hitBp && !hitRank && !hitCargoLoot) {
+          continue;
+        }
       }
 
       list.push({ mission: m, eligibility });
@@ -297,6 +340,7 @@ export function MissionsView({
     selectedScopeId,
     selectedSystem,
     selectedType,
+    selectedLootKey,
     blueprintDropsOnly,
     openToMeOnly,
     sortMode,
@@ -406,6 +450,23 @@ export function MissionsView({
               </option>
             ))}
           </select>
+
+          {/* Cargo Loot Material Select */}
+          {lootIndex.materials.length > 0 && (
+            <select
+              value={selectedLootKey}
+              onChange={(e) => applyLootChange(e.target.value)}
+              aria-label="Filter by ship cargo loot"
+              className="rounded-[4px] border border-slate-200 bg-fd-cream-subtle/60 px-3 py-2 font-display text-xs font-semibold uppercase tracking-[0.04em] text-fd-charcoal focus:border-fd-vermilion focus:outline-none dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream cursor-pointer"
+            >
+              <option value="all">All Cargo Loot</option>
+              {lootIndex.materials.map((mat) => (
+                <option key={mat.key} value={mat.key}>
+                  Loot: {mat.name} ({mat.missionCount})
+                </option>
+              ))}
+            </select>
+          )}
 
           {/* Sort Mode Select */}
           <select
@@ -827,6 +888,23 @@ export function MissionsView({
                       Drops {mission.blueprintDrops.length} Blueprint{mission.blueprintDrops.length === 1 ? '' : 's'}
                     </span>
                   )}
+
+                  {mission.cargoLoot &&
+                    mission.cargoLoot.length > 0 &&
+                    (() => {
+                      const lootNames = getMissionLootMaterialNames(mission);
+                      if (lootNames.length === 0) return null;
+                      return (
+                        <span
+                          className="inline-flex items-center gap-1 rounded-[2px] border border-fd-vermilion/35 bg-fd-vermilion/8 px-2 py-0.5 font-mono text-[11px] font-semibold text-fd-vermilion dark:border-fd-vermilion/45 dark:bg-fd-vermilion/15 dark:text-orange-300"
+                          title={`Possible ship cargo loot: ${lootNames.join(', ')}`}
+                        >
+                          <Package className="h-3 w-3 shrink-0" />
+                          Loot: {lootNames.slice(0, 3).join(', ')}
+                          {lootNames.length > 3 ? ` +${lootNames.length - 3}` : ''}
+                        </span>
+                      );
+                    })()}
                 </div>
 
                 {/* Rank Requirements Strip */}

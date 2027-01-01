@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  ArrowUpRight,
   ChevronDown,
   ChevronRight,
   Compass,
@@ -7,6 +8,7 @@ import {
   Gem,
   Layers,
   MapPin,
+  Package,
   Pickaxe,
   Radio,
   Search,
@@ -16,7 +18,14 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import {
+  buildMissionLootIndex,
+  CARGO_LOOT_SOURCE_META,
+  formatMissionCargoFill,
+  normalizeLootMaterialKey,
+} from '../services/progression';
 import { buildAppUrl, type AppRoute } from '../services/router';
+import { toUrlSlug } from '../services/slugs';
 import type {
   MiningCompositionPart,
   MiningDataset,
@@ -26,10 +35,13 @@ import type {
   MiningMaterialCategory,
   MiningMaterialSummary,
   MiningMethod,
+  MissionDefinition,
 } from '../types';
 
 interface MiningViewProps {
   dataset: MiningDataset;
+  missions?: MissionDefinition[];
+  missionSlugById?: Map<string, string>;
   selectedMaterialSlug?: string;
   selectedLocationSlug?: string;
   selectedSystem?: string;
@@ -39,6 +51,8 @@ interface MiningViewProps {
   gameVersion?: string;
   onToggleStarredMaterial: (materialSlug: string) => void;
   onClearStarredMaterials: () => void;
+  onOpenMission?: (mission: MissionDefinition, fromMaterialName: string) => void;
+  onOpenMaterialLoot?: (materialSlug: string) => void;
   onUpdateRoute: (
     next: {
       materialSlug?: string;
@@ -184,6 +198,8 @@ function makeMiningUrl(opts: {
 
 export function MiningView({
   dataset,
+  missions = [],
+  missionSlugById,
   selectedMaterialSlug,
   selectedLocationSlug,
   selectedSystem,
@@ -193,6 +209,8 @@ export function MiningView({
   gameVersion,
   onToggleStarredMaterial,
   onClearStarredMaterials,
+  onOpenMission,
+  onOpenMaterialLoot,
   onUpdateRoute,
 }: MiningViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -200,6 +218,7 @@ export function MiningView({
   const [includeSecondary, setIncludeSecondary] = useState(true);
   const [sortMode, setSortMode] = useState<MaterialSortMode>('probability');
   const [expandedDepositIds, setExpandedDepositIds] = useState<Set<string>>(() => new Set());
+  const missionLootIndex = useMemo(() => buildMissionLootIndex(missions), [missions]);
 
   const activeSystem =
     selectedSystem && STAR_SYSTEMS.includes(selectedSystem as (typeof STAR_SYSTEMS)[number])
@@ -1965,6 +1984,140 @@ export function MiningView({
                   </div>
                 </div>
               </div>
+
+              {/* Also Lootable from Salvage & Mission Ship Cargo */}
+              {(() => {
+                const allLootForMat =
+                  missionLootIndex.byMaterialKey.get(
+                    normalizeLootMaterialKey(selectedMaterial.name),
+                  ) || [];
+                if (allLootForMat.length === 0) return null;
+                const filteredLoot =
+                  activeSystem === 'All'
+                    ? allLootForMat
+                    : allLootForMat.filter(
+                        (e) =>
+                          e.mission.systems.length === 0 ||
+                          e.mission.systems.includes(activeSystem),
+                      );
+                const shown = filteredLoot.slice(0, 6);
+                const salvageCount = filteredLoot.filter(
+                  (e) => e.primarySourceKind === 'salvage',
+                ).length;
+                const matSlug = toUrlSlug(selectedMaterial.name);
+                const matLootHref = buildAppUrl({
+                  page: 'materials',
+                  materialSlug: matSlug,
+                  tab: 'loot',
+                });
+
+                return (
+                  <div className="overflow-hidden rounded-[6px] border border-fd-vermilion/35 bg-fd-cream-card shadow-2xs dark:border-fd-vermilion/40 dark:bg-fd-carbon">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-fd-vermilion/6 px-4 py-2.5 dark:border-fd-steel dark:bg-fd-vermilion/12">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Package className="h-4 w-4 text-fd-vermilion" />
+                        <span className="font-display text-xs font-bold uppercase tracking-[0.08em] text-fd-charcoal dark:text-fd-cream">
+                          Also Lootable via Salvage &amp; Mission Cargo
+                        </span>
+                        <span className="rounded-[2px] border border-fd-vermilion/40 bg-fd-vermilion/12 px-1.5 py-0.5 font-mono text-[10px] font-bold text-fd-vermilion dark:text-orange-300">
+                          {filteredLoot.length}{' '}
+                          {filteredLoot.length === 1 ? 'mission' : 'missions'}
+                          {salvageCount > 0 ? ` · ${salvageCount} Salvage` : ''}
+                        </span>
+                      </div>
+
+                      <a
+                        href={matLootHref}
+                        onClick={(e) => {
+                          if (
+                            !onOpenMaterialLoot ||
+                            e.metaKey ||
+                            e.ctrlKey ||
+                            e.shiftKey ||
+                            e.altKey ||
+                            e.button !== 0
+                          ) {
+                            return;
+                          }
+                          e.preventDefault();
+                          onOpenMaterialLoot(matSlug);
+                        }}
+                        className="inline-flex items-center gap-1 font-display text-[11px] font-bold uppercase tracking-[0.06em] text-fd-vermilion hover:underline dark:text-orange-300"
+                      >
+                        See All {allLootForMat.length} in Materials
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                      </a>
+                    </div>
+
+                    {shown.length === 0 ? (
+                      <div className="px-4 py-3 text-xs text-slate-500 dark:text-fd-khaki">
+                        No {selectedMaterial.name} mission cargo loot in {activeSystem} (
+                        {allLootForMat.length} across other systems).
+                      </div>
+                    ) : (
+                      <div className="grid gap-2 p-3.5 sm:grid-cols-2">
+                        {shown.map((entry) => {
+                          const m = entry.mission;
+                          const mSlug = missionSlugById?.get(m.id) || m.id;
+                          const mHref = buildAppUrl({ page: 'missions', missionSlug: mSlug });
+                          const meta = CARGO_LOOT_SOURCE_META[entry.primarySourceKind];
+                          const firstGroup = entry.matchedGroups[0];
+                          const fillLabel = firstGroup ? formatMissionCargoFill(firstGroup) : null;
+                          return (
+                            <a
+                              key={m.id}
+                              href={mHref}
+                              onClick={(e) => {
+                                if (
+                                  !onOpenMission ||
+                                  e.metaKey ||
+                                  e.ctrlKey ||
+                                  e.shiftKey ||
+                                  e.altKey ||
+                                  e.button !== 0
+                                ) {
+                                  return;
+                                }
+                                e.preventDefault();
+                                onOpenMission(m, selectedMaterial.name);
+                              }}
+                              className="group flex items-start justify-between gap-2 rounded-[4px] border border-slate-200 bg-fd-cream-subtle/50 px-3 py-2 text-left transition hover:border-fd-vermilion dark:border-fd-steel dark:bg-fd-charcoal/70 dark:hover:border-fd-vermilion"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={`rounded-[2px] border px-1 py-0.2 font-display text-[9px] font-bold uppercase ${meta.badgeClass}`}
+                                  >
+                                    {meta.shortLabel}
+                                  </span>
+                                  <span className="truncate font-display text-xs font-bold text-fd-charcoal transition group-hover:text-fd-vermilion dark:text-fd-cream">
+                                    {m.title}
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 truncate font-mono text-[10px] text-slate-500 dark:text-fd-khaki">
+                                  {m.factionName ? `${m.factionName} · ` : ''}
+                                  {m.systems.length > 0 ? m.systems.join(', ') : 'All Systems'}
+                                  {firstGroup?.shipPoolLabel ? ` · ${firstGroup.shipPoolLabel}` : ''}
+                                </div>
+                              </div>
+                              <div className="shrink-0 text-right font-mono text-[11px] font-bold tabular-nums text-fd-vermilion dark:text-orange-300">
+                                {entry.maxBoxes != null
+                                  ? `${entry.maxBoxes}×`
+                                  : `${entry.bestChancePct}%`}
+                                {fillLabel && (
+                                  <div className="text-[9px] font-normal text-slate-500 dark:text-fd-khaki">
+                                    {fillLabel.replace(' cargo fill', '')}
+                                  </div>
+                                )}
+                              </div>
+                            </a>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Spawn Probability Cards */}
               {materialSpawns.length === 0 ? (

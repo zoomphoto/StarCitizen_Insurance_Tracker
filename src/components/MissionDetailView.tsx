@@ -32,14 +32,17 @@ import {
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   buildRankCalculatorRows,
+  CARGO_LOOT_SOURCE_META,
   evaluateMissionEligibility,
   formatDropOddsLabel,
   formatMinutesShort,
+  formatMissionCargoFill,
   getMissionPayoutInfo,
   getUserRankForScope,
+  normalizeLootMaterialKey,
 } from '../services/progression';
 import { buildAppUrl, type MissionDetailTab } from '../services/router';
-import { buildFactionSlugMaps } from '../services/slugs';
+import { buildFactionSlugMaps, toUrlSlug } from '../services/slugs';
 import { loadMissionsViewPrefs, saveMissionsViewPrefs } from '../services/storage';
 import type {
   BlueprintDefinition,
@@ -76,6 +79,7 @@ export interface MissionDetailViewProps {
   onToggleOwnedBlueprint: (blueprintId: string) => void;
   onOpenFactionMissions: (factionId: string) => void;
   onOpenFactionReputation: (factionSlug: string) => void;
+  onOpenMaterial?: (materialSlug: string) => void;
   onSavePurchaseOrder: (entries: ShoppingListItem[]) => void;
   onOpenShoppingList: () => void;
 }
@@ -156,6 +160,7 @@ export function MissionDetailView({
   onToggleOwnedBlueprint,
   onOpenFactionMissions,
   onOpenFactionReputation,
+  onOpenMaterial,
   onSavePurchaseOrder,
   onOpenShoppingList,
 }: MissionDetailViewProps) {
@@ -217,6 +222,25 @@ export function MissionDetailView({
     () => new Map(blueprints.map((b) => [b.id, b])),
     [blueprints],
   );
+
+  const craftingMaterialKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const bp of blueprints) {
+      for (const slot of bp.recipe || []) {
+        if (slot.materialName) keys.add(normalizeLootMaterialKey(slot.materialName));
+      }
+    }
+    return keys;
+  }, [blueprints]);
+
+  const cargoLootGroups = useMemo(() => mission.cargoLoot ?? [], [mission.cargoLoot]);
+  const distinctLootCount = useMemo(() => {
+    const s = new Set<string>();
+    for (const g of cargoLootGroups) {
+      for (const it of g.items) s.add(normalizeLootMaterialKey(it.name));
+    }
+    return s.size;
+  }, [cargoLootGroups]);
 
   const eligibility = useMemo(
     () => evaluateMissionEligibility(mission, factionsById, userRanks),
@@ -833,6 +857,154 @@ export function MissionDetailView({
                       Route: {mission.hauling.cargoRoute}
                     </div>
                   )}
+                </div>
+              </section>
+            )}
+
+            {/* Possible Ship Cargo Loot (from Game2.dcb CargoManifest tables) */}
+            {cargoLootGroups.length > 0 && (
+              <section className="overflow-hidden rounded-[6px] border border-slate-200 bg-fd-cream-card dark:border-fd-steel dark:bg-fd-carbon">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-fd-cream-subtle/70 px-4 py-2.5 dark:border-fd-steel dark:bg-fd-charcoal/85">
+                  <div className="inline-flex items-center gap-2 font-display text-xs font-bold uppercase tracking-[0.08em] text-fd-charcoal dark:text-fd-cream">
+                    <Package className="h-4 w-4 text-fd-vermilion" />
+                    <span>Possible Ship Cargo Loot</span>
+                  </div>
+                  <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-slate-500 dark:text-fd-khaki">
+                    {distinctLootCount} {distinctLootCount === 1 ? 'commodity' : 'commodities'} · rolled on ship spawn
+                  </span>
+                </div>
+
+                <div className="space-y-4 p-4">
+                  {cargoLootGroups.map((group, gIdx) => {
+                    const sourceMeta = CARGO_LOOT_SOURCE_META[group.sourceKind];
+                    const fillLabel = formatMissionCargoFill(group);
+                    const hasFixedBoxes = group.items.some((i) => i.boxes != null);
+                    return (
+                      <div
+                        key={`${group.sourceKind}-${group.legality}-${group.shipPoolLabel || gIdx}-${gIdx}`}
+                        className="rounded-[5px] border border-slate-200/90 bg-fd-cream-subtle/45 p-3.5 dark:border-fd-steel dark:bg-fd-charcoal/70"
+                      >
+                        {/* Group Meta Row */}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center rounded-[2px] border px-1.5 py-0.5 font-display text-[10px] font-bold uppercase tracking-[0.05em] ${sourceMeta.badgeClass}`}
+                            >
+                              {sourceMeta.label}
+                            </span>
+                            {group.legality !== 'Custom' && (
+                              <span
+                                className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                                  group.legality === 'Illegal'
+                                    ? 'border-fd-vermilion/40 bg-fd-vermilion/10 text-fd-vermilion dark:text-red-300'
+                                    : group.legality === 'Mixed'
+                                      ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                                      : 'border-emerald-600/35 bg-emerald-600/10 text-emerald-700 dark:text-emerald-300'
+                                }`}
+                              >
+                                {group.legality} Cargo
+                              </span>
+                            )}
+                            {group.shipPoolLabel && (
+                              <span className="rounded-[2px] border border-slate-300 bg-fd-cream-card px-1.5 py-0.5 font-mono text-[10px] font-semibold text-fd-charcoal dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream">
+                                {group.shipPoolLabel}
+                              </span>
+                            )}
+                          </div>
+
+                          {fillLabel ? (
+                            <span className="font-mono text-[11px] font-semibold text-slate-600 dark:text-fd-khaki">
+                              {fillLabel}
+                            </span>
+                          ) : hasFixedBoxes ? (
+                            <span className="font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                              Fixed container loadout
+                            </span>
+                          ) : null}
+                        </div>
+
+                        {/* Possible Ships Pool (e.g. C2/M2/A2/Carrack/890 Jump) */}
+                        {group.exampleShips && group.exampleShips.length > 0 && (
+                          <div className="mt-2 flex flex-wrap items-center gap-1">
+                            <span className="mr-1 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-slate-500 dark:text-fd-khaki">
+                              Ships:
+                            </span>
+                            {group.exampleShips.map((shipName) => (
+                              <span
+                                key={shipName}
+                                className="rounded-[2px] border border-slate-200 bg-fd-cream-card px-1.5 py-0.5 font-mono text-[10px] text-slate-700 dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream/90"
+                              >
+                                {shipName}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Lootable Commodities Grid */}
+                        <div className="mt-3 grid gap-2 sm:grid-cols-2 md:grid-cols-3">
+                          {group.items.map((item) => {
+                            const matSlug = toUrlSlug(item.name);
+                            const matHref = buildAppUrl({
+                              page: 'materials',
+                              materialSlug: matSlug,
+                              tab: 'loot',
+                            });
+                            const isCraftingMat = craftingMaterialKeys.has(
+                              normalizeLootMaterialKey(item.name),
+                            );
+                            return (
+                              <a
+                                key={`${item.name}-${item.chancePct}-${item.boxes ?? 0}`}
+                                href={matHref}
+                                onClick={(e) => {
+                                  if (
+                                    !onOpenMaterial ||
+                                    e.metaKey ||
+                                    e.ctrlKey ||
+                                    e.shiftKey ||
+                                    e.altKey ||
+                                    e.button !== 0
+                                  ) {
+                                    return;
+                                  }
+                                  e.preventDefault();
+                                  onOpenMaterial(matSlug);
+                                }}
+                                className="group flex items-center justify-between gap-2 rounded-[4px] border border-slate-200 bg-fd-cream-card px-3 py-2 text-left transition hover:border-fd-vermilion hover:bg-fd-cream-subtle dark:border-fd-steel dark:bg-fd-carbon dark:hover:border-fd-vermilion dark:hover:bg-fd-steel/50"
+                                title={`View ${item.name} market prices and all mission loot sources`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="truncate font-display text-xs font-bold text-fd-charcoal transition group-hover:text-fd-vermilion dark:text-fd-cream">
+                                      {item.name}
+                                    </span>
+                                    <ArrowUpRight className="h-3 w-3 shrink-0 text-slate-400 transition group-hover:text-fd-vermilion dark:text-fd-khaki" />
+                                  </div>
+                                  {isCraftingMat && (
+                                    <span className="mt-0.5 inline-block rounded-[2px] border border-fd-olive/40 bg-fd-olive/12 px-1 py-0.2 font-mono text-[9px] font-bold uppercase tracking-[0.04em] text-fd-olive dark:border-fd-olive-pale/40 dark:bg-fd-olive/30 dark:text-fd-cream">
+                                      Crafting Mat
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="shrink-0 text-right font-mono tabular-nums">
+                                  {item.boxes != null ? (
+                                    <span className="rounded-[3px] border border-amber-500/40 bg-amber-500/12 px-1.5 py-0.5 text-[11px] font-bold text-amber-800 dark:border-amber-400/35 dark:bg-amber-400/15 dark:text-amber-300">
+                                      {item.boxes} {item.boxes === 1 ? 'box' : 'boxes'}
+                                    </span>
+                                  ) : (
+                                    <span className="rounded-[3px] border border-slate-300 bg-fd-cream-subtle px-1.5 py-0.5 text-[11px] font-bold text-fd-charcoal dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream">
+                                      {item.chancePct}%
+                                    </span>
+                                  )}
+                                </div>
+                              </a>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </section>
             )}

@@ -329,7 +329,11 @@ export default function App() {
   }, [progression, activePilotId, authUser, cloudSyncState]);
 
   const needsProgressionData =
-    route.page === 'reputation' || route.page === 'missions' || route.page === 'blueprints';
+    route.page === 'reputation' ||
+    route.page === 'missions' ||
+    route.page === 'blueprints' ||
+    route.page === 'materials' ||
+    route.page === 'mining';
 
   // Lazy-load factions, missions, and blueprints when navigating to progression views.
   // Service-level inflight promises deduplicate concurrent calls (including React StrictMode remounts).
@@ -413,7 +417,7 @@ export default function App() {
   const staleMissionsRefreshAttemptedRef = useRef(false);
 
   // If an already-open tab (e.g. after Vite HMR or a fresh data deploy) still holds
-  // missions from before per-material hauling items were extracted, force-refresh once.
+  // missions from before per-material hauling items or ship cargo loot were extracted, force-refresh once.
   useEffect(() => {
     if (!progressionDataLoaded || staleMissionsRefreshAttemptedRef.current) return;
     const hasStaleHauling = missions.some(
@@ -423,7 +427,9 @@ export default function App() {
         (!m.hauling.items || m.hauling.items.length === 0) &&
         (!m.hauling.alternatives || m.hauling.alternatives.length === 0),
     );
-    if (!hasStaleHauling) return;
+    const missingCargoLoot =
+      missions.length > 0 && !missions.some((m) => (m.cargoLoot?.length ?? 0) > 0);
+    if (!hasStaleHauling && !missingCargoLoot) return;
 
     staleMissionsRefreshAttemptedRef.current = true;
     let cancelled = false;
@@ -3130,6 +3136,20 @@ export default function App() {
                       onOpenFactionReputation={(factionSlug) =>
                         navigate({ page: 'reputation', factionSlug })
                       }
+                      onOpenMaterial={(materialSlug) =>
+                        navigate(
+                          { page: 'materials', materialSlug, tab: 'loot' },
+                          false,
+                          {
+                            scrollTop: true,
+                            historyState: {
+                              inApp: true,
+                              fromLabel: selectedMission.title,
+                              fromPage: 'missions',
+                            },
+                          },
+                        )
+                      }
                     />
                   );
                 })()
@@ -3162,9 +3182,25 @@ export default function App() {
                 userRanks={progression.reputationRanks}
                 ownedBlueprints={progression.ownedBlueprints}
                 initialFactionId={route.factionId}
+                initialLootMaterial={route.loot}
                 onChangeFactionFilter={(factionId) =>
                   navigate(
-                    { page: 'missions', ...(factionId ? { factionId } : {}) },
+                    {
+                      page: 'missions',
+                      ...(factionId ? { factionId } : {}),
+                      ...(route.loot ? { loot: route.loot } : {}),
+                    },
+                    true,
+                    { scrollTop: false },
+                  )
+                }
+                onChangeLootFilter={(loot) =>
+                  navigate(
+                    {
+                      page: 'missions',
+                      ...(route.factionId ? { factionId: route.factionId } : {}),
+                      ...(loot ? { loot } : {}),
+                    },
                     true,
                     { scrollTop: false },
                   )
@@ -3328,13 +3364,52 @@ export default function App() {
         ) : route.page === 'materials' ? (
           <MaterialFinderView
             selectedMaterialSlug={route.materialSlug}
+            activeTab={route.tab}
             shoppingItems={shoppingList}
+            missions={missions}
+            missionSlugById={missionSlugs.slugById}
             onSelectMaterialSlug={(materialSlug, replace = false) =>
               navigate(
-                { page: 'materials', ...(materialSlug ? { materialSlug } : {}) },
+                {
+                  page: 'materials',
+                  ...(materialSlug ? { materialSlug } : {}),
+                  ...(route.tab && route.tab !== 'buy' ? { tab: route.tab } : {}),
+                },
                 replace,
                 { scrollTop: false },
               )
+            }
+            onChangeTab={(tab) =>
+              navigate(
+                {
+                  page: 'materials',
+                  ...(route.materialSlug ? { materialSlug: route.materialSlug } : {}),
+                  ...(tab !== 'buy' ? { tab } : {}),
+                },
+                true,
+                { scrollTop: false },
+              )
+            }
+            onOpenMission={(mission, fromMaterialName) => {
+              const missionSlug = missionSlugs.slugById.get(mission.id) || mission.id;
+              navigate({ page: 'missions', missionSlug }, false, {
+                scrollTop: true,
+                historyState: {
+                  inApp: true,
+                  fromLabel: fromMaterialName || 'Materials',
+                  fromPage: 'materials',
+                },
+              });
+            }}
+            onOpenMissionsByLoot={(loot) =>
+              navigate({ page: 'missions', loot }, false, {
+                scrollTop: true,
+                historyState: {
+                  inApp: true,
+                  fromLabel: 'Materials',
+                  fromPage: 'materials',
+                },
+              })
             }
             onSavePurchaseOrder={handleSavePurchaseOrder}
             onOpenShoppingList={() => navigate({ page: 'shopping' })}
@@ -3362,6 +3437,8 @@ export default function App() {
           ) : (
             <MiningView
               dataset={miningData}
+              missions={missions}
+              missionSlugById={missionSlugs.slugById}
               selectedMaterialSlug={route.materialSlug}
               selectedLocationSlug={route.locationSlug}
               selectedSystem={route.system}
@@ -3371,6 +3448,27 @@ export default function App() {
               gameVersion={getCachedLocalManifest()?.gameVersion}
               onToggleStarredMaterial={handleToggleStarredMiningMaterial}
               onClearStarredMaterials={handleClearStarredMiningMaterials}
+              onOpenMission={(mission, fromMaterialName) => {
+                const missionSlug = missionSlugs.slugById.get(mission.id) || mission.id;
+                navigate({ page: 'missions', missionSlug }, false, {
+                  scrollTop: true,
+                  historyState: {
+                    inApp: true,
+                    fromLabel: fromMaterialName || 'Mining',
+                    fromPage: 'mining',
+                  },
+                });
+              }}
+              onOpenMaterialLoot={(materialSlug) =>
+                navigate({ page: 'materials', materialSlug, tab: 'loot' }, false, {
+                  scrollTop: true,
+                  historyState: {
+                    inApp: true,
+                    fromLabel: 'Mining',
+                    fromPage: 'mining',
+                  },
+                })
+              }
               onUpdateRoute={(next, replace = false) =>
                 navigate(
                   {
