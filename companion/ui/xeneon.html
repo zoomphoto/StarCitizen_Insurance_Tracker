@@ -1,0 +1,1256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FleetDock Live — Xeneon Edge Cockpit</title>
+  <style>
+    :root {
+      --fd-charcoal: #181A19;
+      --fd-charcoal-deep: #121413;
+      --fd-carbon: #232624;
+      --fd-steel: #2D312E;
+      --fd-vermilion: #C83224;
+      --fd-vermilion-hover: #DC4334;
+      --fd-olive: #454D32;
+      --fd-olive-light: #6B774F;
+      --fd-cream: #F4EFE6;
+      --fd-khaki: #8C8E84;
+      --fd-pending: #D97706;
+      --fd-ok: #2E8B57;
+      --fd-cyan: #38BDF8;
+      --fd-border: rgba(140, 142, 132, 0.22);
+      --font-display: 'Chakra Petch', 'Rajdhani', 'Segoe UI', system-ui, sans-serif;
+      --font-body: 'Space Grotesk', 'Segoe UI', system-ui, sans-serif;
+      --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      height: 100%;
+      width: 100%;
+      background: var(--fd-charcoal);
+      color: var(--fd-cream);
+      font-family: var(--font-body);
+      overflow: hidden;
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      background-image:
+        linear-gradient(to right, rgba(140, 142, 132, 0.045) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(140, 142, 132, 0.045) 1px, transparent 1px);
+      background-size: 40px 40px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Top Status Bar */
+    .topbar {
+      height: 54px;
+      min-height: 54px;
+      padding: 0 18px;
+      background: var(--fd-charcoal-deep);
+      border-bottom: 1px solid var(--fd-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .brand-mark {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .brand-title {
+      font-family: var(--font-display);
+      font-weight: 700;
+      font-size: 18px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--fd-cream);
+      line-height: 1;
+    }
+
+    .brand-rule {
+      height: 3px;
+      width: 100%;
+      background: var(--fd-vermilion);
+      clip-path: polygon(0 0, 100% 0, calc(100% - 4px) 100%, 4px 100%);
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 11px;
+      border-radius: 3px;
+      border: 1px solid var(--fd-border);
+      background: var(--fd-carbon);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .status-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--fd-khaki);
+      flex-shrink: 0;
+    }
+    .status-dot.connected { background: #34D399; box-shadow: 0 0 8px rgba(52, 211, 153, 0.7); }
+    .status-dot.demo { background: var(--fd-cyan); box-shadow: 0 0 8px rgba(56, 189, 248, 0.7); }
+    .status-dot.warn { background: var(--fd-pending); }
+    .status-dot.error { background: var(--fd-vermilion); }
+
+    .top-location {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    .loc-breadcrumb {
+      font-family: var(--font-display);
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      color: var(--fd-cream);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 8px;
+      border-radius: 3px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      border: 1px solid var(--fd-border);
+      background: var(--fd-steel);
+      color: var(--fd-cream);
+      white-space: nowrap;
+    }
+    .badge.olive { background: rgba(69, 77, 50, 0.45); border-color: var(--fd-olive-light); color: #D8E2BF; }
+    .badge.vermilion { background: rgba(200, 50, 36, 0.28); border-color: var(--fd-vermilion); color: #FFD2CC; }
+    .badge.amber { background: rgba(217, 119, 6, 0.24); border-color: var(--fd-pending); color: #FDE68A; }
+    .badge.cyan { background: rgba(56, 189, 248, 0.18); border-color: var(--fd-cyan); color: #BAE6FD; }
+
+    .top-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 36px;
+      padding: 6px 12px;
+      border-radius: 4px;
+      border: 1px solid var(--fd-border);
+      background: var(--fd-carbon);
+      color: var(--fd-cream);
+      font-family: var(--font-display);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+    .btn:hover { background: var(--fd-steel); border-color: rgba(244, 239, 230, 0.35); }
+    .btn.primary { background: var(--fd-vermilion); border-color: var(--fd-vermilion); color: var(--fd-cream); }
+    .btn.primary:hover { background: var(--fd-vermilion-hover); }
+    .btn.olive { background: var(--fd-olive); border-color: var(--fd-olive-light); color: var(--fd-cream); }
+    .btn.active { background: var(--fd-vermilion); border-color: var(--fd-vermilion); }
+    .btn.sm { min-height: 30px; padding: 4px 9px; font-size: 11px; }
+
+    /* Main 3-Column 32:9 Grid (optimized for 2560x720 Corsair Xeneon Edge) */
+    .grid {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(340px, 1.08fr) minmax(380px, 1.25fr) minmax(320px, 0.92fr);
+      gap: 12px;
+      padding: 12px 16px 14px;
+    }
+
+    @media (max-width: 1180px) {
+      .grid {
+        grid-template-columns: 1fr 1fr;
+        overflow-y: auto;
+      }
+      .col-ship { grid-column: 1 / -1; }
+    }
+
+    @media (max-width: 780px) {
+      .grid {
+        grid-template-columns: 1fr;
+        overflow-y: auto;
+      }
+    }
+
+    .panel {
+      background: var(--fd-carbon);
+      border: 1px solid var(--fd-border);
+      border-radius: 5px;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .panel-head {
+      padding: 10px 14px;
+      background: rgba(20, 23, 26, 0.65);
+      border-bottom: 1px solid var(--fd-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .panel-title {
+      font-family: var(--font-display);
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--fd-khaki);
+    }
+
+    .panel-body {
+      flex: 1;
+      min-height: 0;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+    }
+
+    /* Active Tracked Contract Card */
+    .tracked-title {
+      font-family: var(--font-display);
+      font-size: 24px;
+      font-weight: 700;
+      line-height: 1.15;
+      color: var(--fd-cream);
+      letter-spacing: 0.02em;
+    }
+
+    .tracked-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .objective-box {
+      background: var(--fd-charcoal-deep);
+      border: 1px solid var(--fd-border);
+      border-left: 4px solid var(--fd-vermilion);
+      border-radius: 4px;
+      padding: 14px 16px;
+    }
+
+    .objective-label {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--fd-khaki);
+      margin-bottom: 6px;
+    }
+
+    .objective-text {
+      font-size: 18px;
+      font-weight: 600;
+      line-height: 1.35;
+      color: var(--fd-cream);
+    }
+
+    .progress-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      margin-bottom: 6px;
+    }
+
+    .bar-track {
+      width: 100%;
+      height: 10px;
+      background: var(--fd-charcoal-deep);
+      border: 1px solid var(--fd-border);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      background: var(--fd-vermilion);
+      transition: width 220ms ease;
+    }
+    .bar-fill.olive { background: var(--fd-olive-light); }
+    .bar-fill.cyan { background: var(--fd-cyan); }
+    .bar-fill.amber { background: var(--fd-pending); }
+
+    .countdown-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      border-radius: 4px;
+      background: var(--fd-steel);
+      border: 1px solid var(--fd-border);
+    }
+    .countdown-card.urgent {
+      background: rgba(200, 50, 36, 0.2);
+      border-color: var(--fd-vermilion);
+    }
+    .countdown-val {
+      font-family: var(--font-mono);
+      font-size: 22px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .action-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: auto;
+      padding-top: 6px;
+    }
+
+    /* Mission Queue List */
+    .queue-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex: 1;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+
+    .mission-item {
+      background: var(--fd-charcoal-deep);
+      border: 1px solid var(--fd-border);
+      border-radius: 4px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .mission-item.is-tracked {
+      border-color: var(--fd-vermilion);
+      background: rgba(200, 50, 36, 0.08);
+    }
+    .mission-item.is-completed {
+      opacity: 0.55;
+    }
+
+    .mission-info {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .mission-row-top {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+
+    .mission-name {
+      font-family: var(--font-display);
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--fd-cream);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+
+    .mission-obj {
+      font-size: 13px;
+      color: #C7C3B6;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .mission-sub {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--fd-khaki);
+    }
+
+    .mission-btns {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    /* Right Telemetry Strip */
+    .ship-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .ship-name {
+      font-family: var(--font-display);
+      font-size: 20px;
+      font-weight: 700;
+      line-height: 1.15;
+    }
+
+    .ship-mfr {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--fd-khaki);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin-top: 2px;
+    }
+
+    .speed-readout {
+      text-align: right;
+      font-family: var(--font-mono);
+    }
+
+    .speed-val {
+      font-size: 22px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+    }
+
+    .speed-unit {
+      font-size: 10px;
+      color: var(--fd-khaki);
+      text-transform: uppercase;
+    }
+
+    .gauge-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .gauge-card {
+      background: var(--fd-charcoal-deep);
+      border: 1px solid var(--fd-border);
+      border-radius: 4px;
+      padding: 8px 10px;
+    }
+
+    .gauge-head {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--fd-khaki);
+      margin-bottom: 5px;
+    }
+
+    .gauge-head strong { color: var(--fd-cream); }
+
+    .qt-box {
+      background: var(--fd-charcoal-deep);
+      border: 1px solid var(--fd-border);
+      border-radius: 4px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .qt-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+    }
+
+    .uec-card {
+      background: var(--fd-charcoal-deep);
+      border: 1px solid var(--fd-border);
+      border-radius: 4px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .uec-val {
+      font-family: var(--font-mono);
+      font-size: 20px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--fd-cream);
+    }
+
+    .uec-delta {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: #34D399;
+    }
+    .uec-delta.neg { color: #F87171; }
+
+    .vitals-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+    }
+
+    .vital-chip {
+      background: var(--fd-charcoal-deep);
+      border: 1px solid var(--fd-border);
+      border-radius: 3px;
+      padding: 6px;
+      text-align: center;
+      font-family: var(--font-mono);
+    }
+
+    .vital-lbl { font-size: 10px; color: var(--fd-khaki); }
+    .vital-num { font-size: 13px; font-weight: 700; margin-top: 2px; }
+
+    .empty-state {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 20px;
+      color: var(--fd-khaki);
+      gap: 8px;
+    }
+
+    /* Local Settings Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(10, 12, 11, 0.78);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+
+    .modal {
+      width: 100%;
+      max-width: 520px;
+      background: var(--fd-carbon);
+      border: 1px solid var(--fd-border);
+      border-radius: 6px;
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--fd-khaki);
+    }
+    .field input[type="text"],
+    .field input[type="password"] {
+      background: var(--fd-charcoal-deep);
+      border: 1px solid var(--fd-border);
+      border-radius: 4px;
+      color: var(--fd-cream);
+      padding: 9px 11px;
+      font-family: var(--font-mono);
+      font-size: 13px;
+    }
+    .field input:focus { outline: none; border-color: var(--fd-vermilion); }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      background: var(--fd-charcoal-deep);
+      border: 1px solid var(--fd-border);
+      border-radius: 4px;
+    }
+
+    .hint-box {
+      font-size: 12px;
+      color: #C7C3B6;
+      line-height: 1.45;
+      background: rgba(69, 77, 50, 0.2);
+      border: 1px solid var(--fd-olive);
+      border-radius: 4px;
+      padding: 10px 12px;
+    }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--fd-steel); border-radius: 3px; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-group">
+      <div class="brand-mark">
+        <div class="brand-title">FLEETDOCK // LIVE</div>
+        <div class="brand-rule"></div>
+      </div>
+      <div class="status-pill" id="conn-pill">
+        <span class="status-dot" id="conn-dot"></span>
+        <span id="conn-label">CONNECTING</span>
+      </div>
+      <span class="badge" id="pilot-badge">NO PILOT</span>
+    </div>
+
+    <div class="top-location">
+      <span class="loc-breadcrumb" id="loc-breadcrumb">Waiting for location telemetry...</span>
+      <span class="badge olive" id="armistice-badge" style="display:none">ARMISTICE</span>
+      <span class="badge vermilion" id="cs-badge" style="display:none">CS 0</span>
+    </div>
+
+    <div class="top-controls">
+      <button class="btn sm cyan" id="btn-demo-cycle" style="display:none" title="Cycle simulated tracked contract">Next Demo Contract</button>
+      <button class="btn sm olive" id="btn-demo-complete" style="display:none" title="Simulate completing tracked contract">+ Sim Complete</button>
+      <button class="btn sm" id="btn-settings">Setup</button>
+    </div>
+  </header>
+
+  <main class="grid">
+    <!-- Column 1: Active Tracked Contract -->
+    <section class="panel">
+      <div class="panel-head">
+        <span class="panel-title">Active Tracked Contract</span>
+        <span class="badge vermilion" id="tracked-status-badge">STANDBY</span>
+      </div>
+      <div class="panel-body" id="tracked-body"></div>
+    </section>
+
+    <!-- Column 2: Active Mission Queue & Route Optimizer -->
+    <section class="panel">
+      <div class="panel-head">
+        <span class="panel-title" id="queue-title">Mission Queue (0)</span>
+        <div style="display:flex;gap:6px;">
+          <button class="btn sm active" id="sort-location">Near Me</button>
+          <button class="btn sm" id="sort-deadline">Deadline</button>
+          <button class="btn sm" id="sort-recent">Recent</button>
+          <button class="btn sm" id="btn-clear-done" title="Remove completed contracts">Clear Done</button>
+        </div>
+      </div>
+      <div class="panel-body" style="padding:10px 12px;">
+        <div class="queue-list" id="queue-list"></div>
+      </div>
+    </section>
+
+    <!-- Column 3: Ship, Quantum, Location & Pilot Strip -->
+    <section class="panel col-ship">
+      <div class="panel-head">
+        <span class="panel-title">Ship &amp; Pilot Telemetry</span>
+        <span class="badge" id="mode-badge">ON FOOT</span>
+      </div>
+      <div class="panel-body" id="ship-body">
+        <div class="ship-header">
+          <div>
+            <div class="ship-name" id="ship-name">No Vehicle Active</div>
+            <div class="ship-mfr" id="ship-mfr">Enter pilot seat for flight instruments</div>
+          </div>
+          <div class="speed-readout">
+            <div class="speed-val" id="ship-speed">0</div>
+            <div class="speed-unit">M/S</div>
+          </div>
+        </div>
+
+        <div class="gauge-grid">
+          <div class="gauge-card">
+            <div class="gauge-head"><span>HULL</span><strong id="val-hull">--</strong></div>
+            <div class="bar-track"><div class="bar-fill olive" id="bar-hull" style="width:0%"></div></div>
+          </div>
+          <div class="gauge-card">
+            <div class="gauge-head"><span>SHIELDS</span><strong id="val-shield">--</strong></div>
+            <div class="bar-track"><div class="bar-fill cyan" id="bar-shield" style="width:0%"></div></div>
+          </div>
+          <div class="gauge-card">
+            <div class="gauge-head"><span>H2 FUEL</span><strong id="val-h2">--</strong></div>
+            <div class="bar-track"><div class="bar-fill amber" id="bar-h2" style="width:0%"></div></div>
+          </div>
+          <div class="gauge-card">
+            <div class="gauge-head"><span>QT FUEL</span><strong id="val-qt">--</strong></div>
+            <div class="bar-track"><div class="bar-fill cyan" id="bar-qt" style="width:0%"></div></div>
+          </div>
+        </div>
+
+        <div class="qt-box">
+          <div class="qt-row">
+            <span style="color:var(--fd-khaki);font-weight:700;">QUANTUM DRIVE</span>
+            <span class="badge cyan" id="qt-state">IDLE</span>
+          </div>
+          <div class="qt-row">
+            <span id="qt-dest" style="font-weight:600;color:var(--fd-cream);">No Destination Locked</span>
+            <span id="qt-eta" style="color:var(--fd-khaki);">--</span>
+          </div>
+          <div class="bar-track"><div class="bar-fill cyan" id="bar-qt-cal" style="width:0%"></div></div>
+        </div>
+
+        <div class="uec-card">
+          <div>
+            <div style="font-family:var(--font-mono);font-size:10px;color:var(--fd-khaki);letter-spacing:0.08em;">aUEC BALANCE</div>
+            <div class="uec-val" id="uec-val">--</div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-family:var(--font-mono);font-size:10px;color:var(--fd-khaki);letter-spacing:0.08em;">SESSION DELTA</div>
+            <div class="uec-delta" id="uec-delta">+0 aUEC</div>
+          </div>
+        </div>
+
+        <div class="vitals-row">
+          <div class="vital-chip"><div class="vital-lbl">HP</div><div class="vital-num" id="vit-hp">--</div></div>
+          <div class="vital-chip"><div class="vital-lbl">O2</div><div class="vital-num" id="vit-o2">--</div></div>
+          <div class="vital-chip"><div class="vital-lbl">FOOD</div><div class="vital-num" id="vit-food">--</div></div>
+          <div class="vital-chip"><div class="vital-lbl">H2O</div><div class="vital-num" id="vit-h2o">--</div></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Local-Only Companion Setup Modal -->
+  <div class="modal-backdrop" id="settings-modal">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <span class="brand-title" style="font-size:16px;">Companion Setup (Local Only)</span>
+        <button class="btn sm" id="btn-close-settings">Close</button>
+      </div>
+      <div class="hint-box">
+        Enable <strong>Game Telemetry</strong> in Star Citizen under
+        <strong>Options &gt; Comms, FOIP, VR &amp; Head Tracking</strong>, then paste the passphrase below.
+        Your passphrase is stored locally in <code>%APPDATA%\FleetDock\companion.toml</code> and is never sent to FleetDock or the cloud.
+      </div>
+      <div class="field">
+        <label for="input-passphrase">SC Telemetry Passphrase</label>
+        <input id="input-passphrase" type="password" placeholder="Paste passphrase from SC Options (leave blank to keep current)" autocomplete="off" />
+      </div>
+      <div class="field">
+        <label for="input-addr">SC gRPC Telemetry Address</label>
+        <input id="input-addr" type="text" placeholder="http://127.0.0.1:2942" />
+      </div>
+      <div class="toggle-row">
+        <div>
+          <div style="font-weight:700;font-size:13px;">Demo Telemetry Simulator</div>
+          <div style="font-size:11px;color:var(--fd-khaki);">Stream sample Stanton contracts &amp; flight telemetry without SC running</div>
+        </div>
+        <input id="input-demo" type="checkbox" style="width:20px;height:20px;accent-color:var(--fd-vermilion);cursor:pointer;" />
+      </div>
+      <div style="font-family:var(--font-mono);font-size:11px;color:var(--fd-khaki);background:var(--fd-charcoal-deep);padding:8px 10px;border-radius:4px;border:1px solid var(--fd-border);">
+        Corsair iCUE Web Widget URL: <strong id="icue-url" style="color:var(--fd-cream);"></strong>
+      </div>
+      <div id="settings-error" style="color:#FCA5A5;font-size:12px;display:none;"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button class="btn" id="btn-cancel-settings">Cancel</button>
+        <button class="btn primary" id="btn-save-settings">Save &amp; Reconnect</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      let ws = null;
+      let latest = null;
+      let reconnectTimer = null;
+
+      const $ = (id) => document.getElementById(id);
+
+      function el(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined && text !== null) node.textContent = String(text);
+        return node;
+      }
+
+      function fmtInt(n) {
+        if (typeof n !== 'number' || !Number.isFinite(n)) return '--';
+        return Math.round(n).toLocaleString('en-US');
+      }
+
+      function fmtPct(n) {
+        if (typeof n !== 'number' || !Number.isFinite(n)) return '--';
+        return Math.round(n) + '%';
+      }
+
+      function fmtCountdown(endsAtMs) {
+        if (!endsAtMs) return null;
+        const diffSec = Math.floor((endsAtMs - Date.now()) / 1000);
+        if (diffSec <= 0) return { text: 'EXPIRED', urgent: true, secs: 0 };
+        const h = Math.floor(diffSec / 3600);
+        const m = Math.floor((diffSec % 3600) / 60);
+        const s = diffSec % 60;
+        const pad = (v) => String(v).padStart(2, '0');
+        const text = h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+        return { text, urgent: diffSec < 900, secs: diffSec };
+      }
+
+      function fmtDistance(meters) {
+        if (typeof meters !== 'number' || !Number.isFinite(meters)) return '';
+        if (meters >= 1_000_000) return (meters / 1_000_000).toFixed(1) + ' Mm';
+        if (meters >= 1_000) return (meters / 1_000).toFixed(0) + ' km';
+        return Math.round(meters) + ' m';
+      }
+
+      function sendCmd(payload) {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify(payload));
+        } else {
+          fetch('/api/missions/action', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          }).then((r) => r.json()).then((snap) => { latest = snap; render(); }).catch(() => {});
+        }
+      }
+
+      function proximityRank(mission, loc) {
+        if (!loc || !Array.isArray(loc.hierarchy) || loc.hierarchy.length === 0) {
+          return { rank: 3, label: mission.detected_locations[0] || '' };
+        }
+        const names = loc.hierarchy.map((n) => (n.display_name || '').toLowerCase());
+        const detected = (mission.detected_locations || []).map((l) => l.toLowerCase());
+        const local = names[names.length - 1] || '';
+        const planet = names.length >= 2 ? names[1] : '';
+        const system = names[0] || '';
+
+        if (local && detected.some((d) => d === local || local.includes(d) || d.includes(local))) {
+          return { rank: 0, label: 'HERE' };
+        }
+        if (planet && detected.some((d) => d === planet || planet.includes(d))) {
+          return { rank: 1, label: 'SAME PLANET' };
+        }
+        // Check planet clusters
+        const clusters = {
+          hurston: ['lorville', 'everus harbor', 'arial', 'aberdeen', 'magda', 'ita', 'hur-l'],
+          crusader: ['orison', 'seraphim station', 'cellin', 'daymar', 'yela', 'grim hex', 'cru-l'],
+          arccorp: ['area18', 'baijini point', 'lyria', 'wala', 'arc-l'],
+          microtech: ['new babbage', 'port tressler', 'calliope', 'clio', 'euterpe', 'mic-l'],
+        };
+        for (const [pKey, kids] of Object.entries(clusters)) {
+          const playerInCluster = names.some((n) => n.includes(pKey) || kids.some((k) => n.includes(k)));
+          const missionInCluster = detected.some((d) => d.includes(pKey) || kids.some((k) => d.includes(k)));
+          if (playerInCluster && missionInCluster) {
+            return { rank: 1, label: 'NEARBY' };
+          }
+        }
+        if (system && detected.some((d) => d === system)) {
+          return { rank: 2, label: 'SAME SYSTEM' };
+        }
+        return { rank: 3, label: mission.detected_locations[0] || '' };
+      }
+
+      function renderTracked(snap) {
+        const container = $('tracked-body');
+        container.replaceChildren();
+        const badge = $('tracked-status-badge');
+
+        const tracked = (snap.missions || []).find((m) => m.key === snap.tracked_contract_key && m.status === 'active')
+          || (snap.missions || []).find((m) => m.is_tracked && m.status === 'active');
+
+        if (!tracked) {
+          badge.textContent = snap.connection_status === 'connected' || snap.demo_mode ? 'NO CONTRACT TRACKED' : 'STANDBY';
+          badge.className = 'badge';
+          const empty = el('div', 'empty-state');
+          empty.appendChild(el('div', 'tracked-title', snap.connection_status === 'auth_required' ? 'Passphrase Required' : 'No Tracked Contract'));
+          empty.appendChild(el('p', '', snap.connection_message || 'Track a contract in mobiGlas to stream it here. Click Track on each accepted contract to build your Active Queue.'));
+          if (snap.connection_status === 'auth_required') {
+            const btn = el('button', 'btn primary', 'Open Setup');
+            btn.onclick = openSettings;
+            empty.appendChild(btn);
+          }
+          container.appendChild(empty);
+          return;
+        }
+
+        badge.textContent = 'TRACKING LIVE';
+        badge.className = 'badge vermilion';
+
+        container.appendChild(el('div', 'tracked-title', tracked.title || 'Untitled Contract'));
+
+        const meta = el('div', 'tracked-meta');
+        if (tracked.giver_name) meta.appendChild(el('span', 'badge olive', tracked.giver_name));
+        for (const loc of tracked.detected_locations || []) {
+          meta.appendChild(el('span', 'badge cyan', loc));
+        }
+        if (tracked.pinned) meta.appendChild(el('span', 'badge amber', 'PINNED'));
+        container.appendChild(meta);
+
+        const objBox = el('div', 'objective-box');
+        objBox.appendChild(el('div', 'objective-label', 'Current HUD Objective'));
+        objBox.appendChild(el('div', 'objective-text', tracked.current_objective || 'Waiting for active HUD objective...'));
+        container.appendChild(objBox);
+
+        const progWrap = el('div');
+        const total = Math.max(tracked.objectives_total || 0, tracked.objectives_completed || 0);
+        const pct = total > 0 ? Math.min(100, Math.round((tracked.objectives_completed / total) * 100)) : 0;
+        const pRow = el('div', 'progress-row');
+        pRow.appendChild(el('span', '', 'OBJECTIVE PROGRESS'));
+        pRow.appendChild(el('strong', '', `${tracked.objectives_completed} / ${total} (${pct}%)`));
+        const pTrack = el('div', 'bar-track');
+        const pFill = el('div', 'bar-fill');
+        pFill.style.width = pct + '%';
+        pTrack.appendChild(pFill);
+        progWrap.appendChild(pRow);
+        progWrap.appendChild(pTrack);
+        container.appendChild(progWrap);
+
+        const cd = fmtCountdown(tracked.ends_at_unix_ms);
+        if (cd) {
+          const cdCard = el('div', 'countdown-card' + (cd.urgent ? ' urgent' : ''));
+          cdCard.appendChild(el('span', 'objective-label', 'TIME REMAINING'));
+          cdCard.appendChild(el('span', 'countdown-val', cd.text));
+          container.appendChild(cdCard);
+        }
+
+        const actions = el('div', 'action-row');
+        const btnDone = el('button', 'btn olive', 'Mark Complete');
+        btnDone.onclick = () => sendCmd({ action: 'complete_mission', key: tracked.key });
+        const btnPin = el('button', 'btn', tracked.pinned ? 'Unpin' : 'Pin Top');
+        btnPin.onclick = () => sendCmd({ action: 'toggle_pin_mission', key: tracked.key });
+        const btnDismiss = el('button', 'btn', 'Dismiss');
+        btnDismiss.onclick = () => sendCmd({ action: 'dismiss_mission', key: tracked.key });
+        actions.appendChild(btnDone);
+        actions.appendChild(btnPin);
+        actions.appendChild(btnDismiss);
+        container.appendChild(actions);
+      }
+
+      function renderQueue(snap) {
+        const list = $('queue-list');
+        list.replaceChildren();
+        const sort = snap.mission_sort || 'location';
+
+        $('sort-location').classList.toggle('active', sort === 'location');
+        $('sort-deadline').classList.toggle('active', sort === 'deadline');
+        $('sort-recent').classList.toggle('active', sort === 'recent');
+
+        const missions = [...(snap.missions || [])];
+        const activeCount = missions.filter((m) => m.status === 'active').length;
+        $('queue-title').textContent = `Mission Queue (${activeCount} Active / ${missions.length} Total)`;
+
+        if (missions.length === 0) {
+          const empty = el('div', 'empty-state');
+          empty.appendChild(el('div', '', 'Queue is empty.'));
+          empty.appendChild(el('div', '', 'Tip: Click "Track" briefly on each accepted contract in mobiGlas to populate your route queue.'));
+          list.appendChild(empty);
+          return;
+        }
+
+        missions.sort((a, b) => {
+          if (a.status !== b.status) return a.status === 'active' ? -1 : 1;
+          if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+          if (sort === 'deadline') {
+            const ta = a.ends_at_unix_ms || Number.MAX_SAFE_INTEGER;
+            const tb = b.ends_at_unix_ms || Number.MAX_SAFE_INTEGER;
+            if (ta !== tb) return ta - tb;
+          } else if (sort === 'location') {
+            const pa = proximityRank(a, snap.location).rank;
+            const pb = proximityRank(b, snap.location).rank;
+            if (pa !== pb) return pa - pb;
+            const ta = a.ends_at_unix_ms || Number.MAX_SAFE_INTEGER;
+            const tb = b.ends_at_unix_ms || Number.MAX_SAFE_INTEGER;
+            if (ta !== tb) return ta - tb;
+          }
+          return (b.last_seen_ms || 0) - (a.last_seen_ms || 0);
+        });
+
+        for (const m of missions) {
+          const item = el(
+            'div',
+            'mission-item' + (m.is_tracked ? ' is-tracked' : '') + (m.status === 'completed' ? ' is-completed' : '')
+          );
+          const info = el('div', 'mission-info');
+          const top = el('div', 'mission-row-top');
+          if (m.is_tracked) top.appendChild(el('span', 'badge vermilion', 'LIVE'));
+          if (m.pinned) top.appendChild(el('span', 'badge amber', 'PIN'));
+          const prox = proximityRank(m, snap.location);
+          if (prox.label && m.status === 'active') {
+            top.appendChild(el('span', prox.rank <= 1 ? 'badge olive' : 'badge cyan', prox.label));
+          }
+          top.appendChild(el('span', 'mission-name', m.title || 'Contract'));
+          info.appendChild(top);
+
+          if (m.current_objective) {
+            info.appendChild(el('div', 'mission-obj', m.current_objective));
+          }
+
+          const sub = el('div', 'mission-sub');
+          if (m.giver_name) sub.appendChild(el('span', '', m.giver_name));
+          sub.appendChild(el('span', '', `${m.objectives_completed}/${m.objectives_total} OBJ`));
+          const cd = fmtCountdown(m.ends_at_unix_ms);
+          if (cd && m.status === 'active') {
+            const tSpan = el('span', '', `⏱ ${cd.text}`);
+            if (cd.urgent) tSpan.style.color = '#FCA5A5';
+            sub.appendChild(tSpan);
+          } else if (m.status === 'completed') {
+            sub.appendChild(el('span', '', 'COMPLETED'));
+          }
+          info.appendChild(sub);
+          item.appendChild(info);
+
+          const btns = el('div', 'mission-btns');
+          if (m.status === 'active') {
+            const bDone = el('button', 'btn sm olive', '✓');
+            bDone.title = 'Mark Complete';
+            bDone.onclick = () => sendCmd({ action: 'complete_mission', key: m.key });
+            btns.appendChild(bDone);
+          } else {
+            const bRedo = el('button', 'btn sm', '↺');
+            bRedo.title = 'Reactivate';
+            bRedo.onclick = () => sendCmd({ action: 'reactivate_mission', key: m.key });
+            btns.appendChild(bRedo);
+          }
+          const bDel = el('button', 'btn sm', '×');
+          bDel.title = 'Dismiss';
+          bDel.onclick = () => sendCmd({ action: 'dismiss_mission', key: m.key });
+          btns.appendChild(bDel);
+          item.appendChild(btns);
+
+          list.appendChild(item);
+        }
+      }
+
+      function renderTelemetry(snap) {
+        const dot = $('conn-dot');
+        const label = $('conn-label');
+        if (snap.connection_status === 'connected') {
+          dot.className = 'status-dot connected';
+          label.textContent = 'SC LIVE';
+        } else if (snap.connection_status === 'demo') {
+          dot.className = 'status-dot demo';
+          label.textContent = 'DEMO SIM';
+        } else if (snap.connection_status === 'auth_required') {
+          dot.className = 'status-dot error';
+          label.textContent = 'AUTH NEEDED';
+        } else {
+          dot.className = 'status-dot warn';
+          label.textContent = (snap.connection_status || 'WAITING').replace(/_/g, ' ');
+        }
+
+        $('btn-demo-cycle').style.display = snap.demo_mode ? 'inline-flex' : 'none';
+        $('btn-demo-complete').style.display = snap.demo_mode ? 'inline-flex' : 'none';
+
+        const pilot = snap.pilot;
+        $('pilot-badge').textContent = pilot && pilot.handle ? pilot.handle : 'NO PILOT';
+
+        const loc = snap.location;
+        $('loc-breadcrumb').textContent = loc && loc.summary ? loc.summary : (snap.connection_message || 'Waiting for telemetry...');
+        $('armistice-badge').style.display = loc && loc.armistice_zone ? 'inline-flex' : 'none';
+        if (pilot && pilot.crime_stat > 0) {
+          $('cs-badge').style.display = 'inline-flex';
+          $('cs-badge').textContent = 'CS ' + pilot.crime_stat;
+        } else {
+          $('cs-badge').style.display = 'none';
+        }
+
+        const v = snap.vehicle;
+        if (v) {
+          $('ship-name').textContent = v.name || v.class_name || 'Vehicle';
+          $('ship-mfr').textContent = [v.manufacturer, v.landing_gear ? `Gear: ${v.landing_gear}` : null].filter(Boolean).join(' • ') || 'Flight Active';
+          $('ship-speed').textContent = fmtInt(v.speed_mps);
+          $('mode-badge').textContent = v.master_mode || (pilot ? pilot.locomotion : 'SEATED');
+          $('mode-badge').className = v.master_mode === 'NAV' ? 'badge cyan' : 'badge vermilion';
+
+          $('val-hull').textContent = fmtPct(v.health_pct);
+          $('bar-hull').style.width = (v.health_pct || 0) + '%';
+          $('val-shield').textContent = fmtPct(v.shield_pct);
+          $('bar-shield').style.width = (v.shield_pct || 0) + '%';
+          $('val-h2').textContent = fmtPct(v.hydrogen_pct);
+          $('bar-h2').style.width = (v.hydrogen_pct || 0) + '%';
+          $('val-qt').textContent = fmtPct(v.quantum_pct);
+          $('bar-qt').style.width = (v.quantum_pct || 0) + '%';
+
+          const qt = v.quantum;
+          if (qt) {
+            $('qt-state').textContent = qt.state || 'IDLE';
+            $('qt-dest').textContent = qt.destination || 'No Destination Locked';
+            const parts = [];
+            if (qt.remaining_distance_m) parts.push(fmtDistance(qt.remaining_distance_m));
+            if (qt.eta_seconds) parts.push(`ETA ${Math.ceil(qt.eta_seconds)}s`);
+            $('qt-eta').textContent = parts.join(' • ') || (qt.state === 'ALIGNING' ? `${Math.round(qt.calibration_pct)}% CAL` : '--');
+            $('bar-qt-cal').style.width = (qt.state === 'TRAVELING' ? 100 : Math.max(qt.calibration_pct || 0, qt.spool_pct || 0)) + '%';
+          }
+        } else {
+          $('ship-name').textContent = 'No Vehicle Active';
+          $('ship-mfr').textContent = pilot ? `${pilot.locomotion}${pilot.seat_name ? ' • ' + pilot.seat_name : ''}` : 'Waiting for Star Citizen';
+          $('ship-speed').textContent = '--';
+          $('mode-badge').textContent = pilot ? pilot.locomotion : 'STANDBY';
+          $('mode-badge').className = 'badge';
+          $('val-hull').textContent = '--'; $('bar-hull').style.width = '0%';
+          $('val-shield').textContent = '--'; $('bar-shield').style.width = '0%';
+          $('val-h2').textContent = '--'; $('bar-h2').style.width = '0%';
+          $('val-qt').textContent = '--'; $('bar-qt').style.width = '0%';
+          $('qt-state').textContent = 'OFFLINE';
+          $('qt-dest').textContent = 'Not in Pilot Seat';
+          $('qt-eta').textContent = '--';
+          $('bar-qt-cal').style.width = '0%';
+        }
+
+        if (pilot) {
+          $('uec-val').textContent = fmtInt(pilot.uec_balance) + ' aUEC';
+          const d = pilot.session_uec_delta || 0;
+          const dEl = $('uec-delta');
+          dEl.textContent = (d >= 0 ? '+' : '') + fmtInt(d) + ' aUEC';
+          dEl.className = 'uec-delta' + (d < 0 ? ' neg' : '');
+          const vit = pilot.vitals;
+          $('vit-hp').textContent = vit ? fmtPct(vit.health_pct) : '--';
+          $('vit-o2').textContent = vit ? fmtPct(vit.oxygen_pct) : '--';
+          $('vit-food').textContent = vit ? fmtPct(vit.hunger_pct) : '--';
+          $('vit-h2o').textContent = vit ? fmtPct(vit.thirst_pct) : '--';
+        } else {
+          $('uec-val').textContent = '--';
+          $('uec-delta').textContent = '+0 aUEC';
+          $('vit-hp').textContent = '--';
+          $('vit-o2').textContent = '--';
+          $('vit-food').textContent = '--';
+          $('vit-h2o').textContent = '--';
+        }
+      }
+
+      function render() {
+        if (!latest) return;
+        renderTelemetry(latest);
+        renderTracked(latest);
+        renderQueue(latest);
+      }
+
+      function openSettings() {
+        $('settings-error').style.display = 'none';
+        $('input-passphrase').value = '';
+        $('input-addr').value = (latest && latest.telemetry_addr) || 'http://127.0.0.1:2942';
+        $('input-demo').checked = Boolean(latest && latest.demo_mode);
+        $('icue-url').textContent = window.location.origin + '/xeneon';
+        $('settings-modal').classList.add('open');
+      }
+
+      function closeSettings() {
+        $('settings-modal').classList.remove('open');
+      }
+
+      async function saveSettings() {
+        const errEl = $('settings-error');
+        errEl.style.display = 'none';
+        const payload = {
+          telemetry_addr: $('input-addr').value.trim(),
+          demo_mode: $('input-demo').checked,
+        };
+        const pass = $('input-passphrase').value.trim();
+        if (pass.length > 0) payload.passphrase = pass;
+
+        try {
+          const resp = await fetch('/api/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (!resp.ok) {
+            errEl.textContent = await resp.text();
+            errEl.style.display = 'block';
+            return;
+          }
+          latest = await resp.json();
+          render();
+          closeSettings();
+        } catch (e) {
+          errEl.textContent = 'Failed to update companion settings.';
+          errEl.style.display = 'block';
+        }
+      }
+
+      function connectWs() {
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        ws = new WebSocket(`${proto}//${window.location.host}/ws?mode=cockpit`);
+        ws.onmessage = (ev) => {
+          try {
+            latest = JSON.parse(ev.data);
+            render();
+          } catch (_) {}
+        };
+        ws.onclose = () => {
+          $('conn-dot').className = 'status-dot error';
+          $('conn-label').textContent = 'RECONNECTING';
+          reconnectTimer = setTimeout(connectWs, 1500);
+        };
+      }
+
+      $('sort-location').onclick = () => sendCmd({ action: 'set_sort', sort: 'location' });
+      $('sort-deadline').onclick = () => sendCmd({ action: 'set_sort', sort: 'deadline' });
+      $('sort-recent').onclick = () => sendCmd({ action: 'set_sort', sort: 'recent' });
+      $('btn-clear-done').onclick = () => sendCmd({ action: 'clear_completed' });
+      $('btn-demo-cycle').onclick = () => sendCmd({ action: 'cycle_demo_mission' });
+      $('btn-demo-complete').onclick = () => sendCmd({ action: 'simulate_complete_tracked' });
+      $('btn-settings').onclick = openSettings;
+      $('btn-close-settings').onclick = closeSettings;
+      $('btn-cancel-settings').onclick = closeSettings;
+      $('btn-save-settings').onclick = saveSettings;
+
+      setInterval(() => {
+        if (latest) {
+          renderTracked(latest);
+          renderQueue(latest);
+        }
+      }, 1000);
+
+      connectWs();
+    })();
+  </script>
+</body>
+</html>

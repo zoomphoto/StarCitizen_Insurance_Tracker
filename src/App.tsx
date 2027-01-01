@@ -12,6 +12,7 @@ import {
   CloudOff,
   Loader2,
   Pickaxe,
+  Radio,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -30,6 +31,7 @@ import {
 import { FleetOverview } from './components/FleetOverview';
 import { Footer } from './components/Footer';
 import { ImportShipModal } from './components/ImportShipModal';
+import { LiveTelemetryView } from './components/LiveTelemetryView';
 import { MaterialFinderView } from './components/MaterialFinderView';
 import { MiningView } from './components/MiningView';
 import { MissionDetailView } from './components/MissionDetailView';
@@ -331,6 +333,7 @@ export default function App() {
   const needsProgressionData =
     route.page === 'reputation' ||
     route.page === 'missions' ||
+    route.page === 'live' ||
     route.page === 'blueprints' ||
     route.page === 'materials' ||
     route.page === 'mining';
@@ -1671,6 +1674,8 @@ export default function App() {
       document.title = selectedMission
         ? `${selectedMission.title} — Missions — FleetDock`
         : 'Missions — FleetDock';
+    } else if (route.page === 'live') {
+      document.title = 'Live Telemetry — FleetDock';
     } else if (route.page === 'blueprints') {
       const bp = route.blueprintSlug
         ? blueprints.find((b) => b.slug.toLowerCase() === route.blueprintSlug?.toLowerCase())
@@ -2694,6 +2699,32 @@ export default function App() {
               </a>
 
               <a
+                href={pilotUrl({ page: 'live' })}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  navigate({ page: 'live' });
+                }}
+                className={`relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-[3px] px-2.5 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3 cursor-pointer ${
+                  route.page === 'live'
+                    ? 'bg-fd-cream-card text-fd-charcoal shadow-2xs ring-1 ring-slate-200 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/25'
+                    : 'text-slate-600 hover:bg-fd-cream-card/60 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-steel/50 dark:hover:text-fd-cream'
+                }`}
+              >
+                <Radio
+                  className={`h-4 w-4 shrink-0 ${
+                    route.page === 'live'
+                      ? 'text-fd-vermilion'
+                      : 'text-fd-olive-light dark:text-fd-khaki'
+                  }`}
+                />
+                <span>Live</span>
+                {route.page === 'live' && (
+                  <span className="absolute inset-x-2 -bottom-[5px] h-[2px] bg-fd-vermilion" />
+                )}
+              </a>
+
+              <a
                 href={pilotUrl({ page: 'blueprints' })}
                 onClick={(e) => {
                   if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -3015,6 +3046,7 @@ export default function App() {
           )
         ) : route.page === 'reputation' ||
           route.page === 'missions' ||
+          route.page === 'live' ||
           route.page === 'blueprints' ? (
           !progressionDataLoaded && !progressionDataError ? (
             <div className="flex flex-col items-center justify-center rounded-[6px] border border-slate-200 bg-fd-cream-card p-16 text-center dark:border-fd-steel dark:bg-fd-carbon">
@@ -3234,6 +3266,44 @@ export default function App() {
                 onOpenReputation={() => navigate({ page: 'reputation' })}
               />
             )
+          ) : route.page === 'live' ? (
+            <LiveTelemetryView
+              activeTab={route.tab ?? 'tracker'}
+              missions={missions}
+              blueprints={blueprints}
+              missionSlugById={missionSlugs.slugById}
+              ownedBlueprints={progression.ownedBlueprints}
+              huntingBlueprints={progression.huntingBlueprints}
+              onChangeTab={(tab) =>
+                navigate({ page: 'live', ...(tab !== 'tracker' ? { tab } : {}) }, false, {
+                  scrollTop: false,
+                })
+              }
+              onOpenMission={(mission) => {
+                const missionSlug = missionSlugs.slugById.get(mission.id) || mission.id;
+                navigate(
+                  { page: 'missions', missionSlug },
+                  false,
+                  {
+                    scrollTop: true,
+                    historyState: {
+                      inApp: true,
+                      fromLabel: 'Live Telemetry',
+                      fromPage: 'live',
+                    },
+                  },
+                );
+              }}
+              onOpenBlueprint={(blueprintId) => {
+                const targetBp = blueprints.find((b) => b.id === blueprintId);
+                navigate({
+                  page: 'blueprints',
+                  ...(targetBp?.slug
+                    ? { blueprintSlug: targetBp.slug }
+                    : { blueprintId }),
+                });
+              }}
+            />
           ) : (
             <BlueprintsView
               factions={factions}

@@ -32,3 +32,4 @@ firebase/*.local.rules
 .sc-extract/
 public/tesseract/worker.min.js
 public/tesseract/core/
+companion/target/

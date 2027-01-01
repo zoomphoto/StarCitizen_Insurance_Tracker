@@ -4,12 +4,13 @@ A clean, modern React app for tracking your insured Star Citizen ship loadouts, 
 
 ## Features
 
+- **Live Telemetry Companion & Corsair Xeneon Edge (`companion/` + `/live`):** Lightweight Rust desktop companion app (`fleetdock-companion.exe`, ~5 MB) that connects natively to Star Citizen 5.0's local gRPC Telemetry API (`127.0.0.1:2942`), serves a touch-friendly **2560×720 Corsair Xeneon Edge** cockpit dashboard (`http://127.0.0.1:41942/xeneon`), and streams **major-event-only** updates over a local WebSocket to FleetDock's `/live` Mission Tracker & Route Optimizer (matching live contracts to FleetDock's catalog for payouts, rep, hauling SCU, and hunted blueprint drops).
 - **RSI Hangar Connect (`extension/`):** Companion Chrome Extension (Manifest V3) that uses your already-logged-in `robertsspaceindustries.com` session to paginate `/en/account/pledges?page=1..N` on button press, mark matching fleet ships as **Pledged** (with pledge title & insurance), and let you review & add missing pledged ships.
 - **Firebase Cloud Sync (Auth + Firestore + Storage):** Sign in with Google or Email/Password to keep your ships, RSI pledge tags, shopping list, and loadout screenshots synced online across devices.
 - **Screenshot OCR Import (`Ctrl+V`, Drag & Drop, or Browse):** Glare- and bezel-proof local OCR (`tesseract.js`) plus optional **Gemini Flash AI Vision** for dusty/shadowed terminals, and batch ASOP Fleet Manager imports.
 - **Local Star Citizen `Data.p4k` Game Data + Live UEX & Wiki APIs:** Extracts ships, stock loadouts (including nested turrets and attached sub-vessels like the Drake Command Module), hardpoint compatibility, and 5.0 component stats straight from your local `Data.p4k` into server-hosted `public/data/*.json`, while pulling live in-game shop prices/locations from **UEX Corp API v2** and ship/item thumbnail images from `api.star-citizen.wiki`.
 - **In-Game Upgrade Planner & Auto-Updating Shopping List:** Plan upgrades on any slot, view prices and stations grouped **By Station** or **By Ship**, and automatically check items off when you re-insure.
-- **Unique Clean URLs:** Every ship gets its own URL (`/ship/prospector`, `/ship/reclaimer`, `/ship/reclaimer-2`, `/shopping-list`).
+- **Unique Clean URLs:** Every page and detail view has a bookmarkable URL (`/ship/prospector`, `/missions/<slug>`, `/blueprints/<slug>`, `/mining/<slug>`, `/live`, `/live?tab=optimizer`, `/live?tab=setup`, `/shopping-list`).
 - **Light & Dark Mode + Local JSON Backup:** Zero-flash theme toggle, local cache fallback, and portable JSON export/import.
 
 ## Local Development
@@ -70,6 +71,27 @@ On a full run, the pipeline clears stale `.sc-extract/raw` & `.sc-extract/dcb` c
 | `public/data/mining.json` | Stanton, Pyro & Nyx mining/harvestable locations, probabilities, and quality ranges |
 
 After verifying the printed Patch Delta Summary, ship the updated `public/data/*.json` files with `.\deploy-firebase.ps1` (Firebase Hosting) and/or `.\publish.ps1 "Update game data for <version>"` (GitHub). Connected browsers automatically detect the updated `manifest.json` signature and refresh their local caches on next visit.
+
+## Live Telemetry Companion & Corsair Xeneon Edge (`companion/`)
+
+Because Star Citizen 5.0's [Telemetry API](https://developers.robertsspaceindustries.com/sc/sdk/5.0.0/telemetry/) runs an unencrypted native **gRPC (HTTP/2 + Protobuf)** server on `127.0.0.1:2942`, browsers cannot connect to it directly. The standalone Rust desktop companion in [`companion/`](companion/README.md) bridges the game to both your **Corsair Xeneon Edge (2560×720)** and **FleetDock (`/live`)** with zero internet/Firebase telemetry traffic:
+
+```powershell
+# 1. Build the standalone Windows executable (~5 MB, no external protoc needed):
+cd companion
+cargo build --release
+
+# 2. Preview immediately without Star Citizen running (Demo Simulator):
+.\target\release\fleetdock-companion.exe --demo --open
+
+# 3. Run live against Star Citizen 5.0+ (System Tray + local server on 127.0.0.1:41942):
+.\target\release\fleetdock-companion.exe
+```
+
+- **Corsair Xeneon Edge:** Point a Corsair iCUE **Web URL / iFrame** widget (or a fullscreen browser window on your Xeneon screen) to `http://127.0.0.1:41942/xeneon`.
+- **FleetDock Website (`/live`):** Open `http://localhost:5173/live` (or `https://fleetdock.space/live` once deployed) to see live contract matching, blueprint drop alerts, and sector-grouped route optimization (`/live?tab=optimizer`).
+- **Event-Driven Website Sync:** FleetDock connects to `/ws?mode=events` and only receives pushes when a **major event** happens (contract added/switched/updated, mission action, location change, aUEC change, ship/quantum state change) — never 20 Hz frame spam — while the local Xeneon cockpit uses `/ws?mode=cockpit` (~5 Hz) for smooth flight gauges.
+- **Full Documentation:** See [`companion/README.md`](companion/README.md) for CLI flags, `user.cfg` setup, SC 5.0 contract limitations, HTTP/WebSocket API reference, security boundaries, and troubleshooting.
 
 ## RSI Hangar Connect (Companion Chrome Extension)
 
