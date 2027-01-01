@@ -49,22 +49,49 @@ service cloud.firestore {
       ]);
     }
 
+    function validUserProfileWrite(userId) {
+      return request.resource.data.keys().size() <= 30
+        && request.resource.data.get('uid', userId) == userId
+        && (!('email' in request.resource.data)
+            || request.resource.data.email == null
+            || (request.resource.data.email is string
+                && request.auth.token.email != null
+                && request.resource.data.email.lower() == request.auth.token.email.lower()));
+    }
+
+    function validShipWrite(userId) {
+      return request.resource.data.keys().size() <= 40
+        && (!('screenshotStoragePath' in request.resource.data)
+            || request.resource.data.screenshotStoragePath == null
+            || (request.resource.data.screenshotStoragePath is string
+                && request.resource.data.screenshotStoragePath.matches('^users/' + userId + '/screenshots/[A-Za-z0-9_-]+\\.(png|jpg|jpeg|webp)$')));
+    }
+
     // Root user profile documents (stats, user directory, and block status)
     match /users/{userId} {
       allow read: if isAdmin() || isOwner(userId);
       allow create: if isAdmin()
-        || (isOwner(userId) && !hasAdminFieldsOnCreate());
+        || (isOwner(userId) && !hasAdminFieldsOnCreate() && validUserProfileWrite(userId));
       allow update: if isAdmin()
         || (isOwner(userId)
             && resource.data.get('blocked', false) != true
-            && !modifiesAdminFieldsOnUpdate());
+            && !modifiesAdminFieldsOnUpdate()
+            && validUserProfileWrite(userId));
       allow delete: if isAdmin();
     }
 
-    // User hangar subcollections (ships, meta/state)
-    match /users/{userId}/{document=**} {
-      allow read, write: if isAdmin()
+    // User hangar ships subcollection (explicit path; validates screenshotStoragePath ownership)
+    match /users/{userId}/ships/{shipId} {
+      allow read, delete: if isAdmin()
         || (isOwner(userId) && !isUserBlocked(userId));
+      allow create, update: if isAdmin()
+        || (isOwner(userId) && !isUserBlocked(userId) && validShipWrite(userId));
+    }
+
+    // User hangar metadata documents (explicitly restricted to 'state' and 'stockCache')
+    match /users/{userId}/meta/{metaId} {
+      allow read, write: if isAdmin()
+        || (isOwner(userId) && !isUserBlocked(userId) && metaId in ['state', 'stockCache']);
     }
 
     // Collection-group read access for admins (stats & discovering legacy user hangars)
@@ -76,13 +103,13 @@ service cloud.firestore {
       allow read: if isAdmin();
     }
 
-    // Global public app configuration (e.g., Star Citizen patch version & cache invalidation epoch)
+    // Global public app configuration (non-PII only: patch version & cache invalidation epoch)
     match /appConfig/{document=**} {
       allow read: if true;
       allow write: if isAdmin();
     }
 
-    // Admin access probe / future admin config
+    // Admin access probe, wikiDataAudit, and moderation metadata (adminNotes, blockedBy)
     match /admin/{document=**} {
       allow read, write: if isAdmin();
     }

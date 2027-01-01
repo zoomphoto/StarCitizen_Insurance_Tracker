@@ -1,4 +1,5 @@
 import type { BlueprintDefinition, OwnedBlueprintEntry } from '../types';
+import { escapeCsvCell } from './security';
 
 export type BlueprintLogChannel = 'LIVE' | 'PTU' | 'EPTU' | 'HOTFIX' | 'OTHER';
 export type BlueprintParseSource = 'log' | 'txt' | 'json';
@@ -623,14 +624,6 @@ export async function collectLogFilesFromDirectoryHandle(
     }
   }
   return out;
-}
-
-function escapeCsvCell(value: string | number | undefined | null): string {
-  const str = value == null ? '' : String(value);
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
 }
 
 /**

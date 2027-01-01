@@ -3,6 +3,7 @@ import {
   collection,
   collectionGroup,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -12,11 +13,8 @@ import {
 import { deleteObject, listAll, ref } from 'firebase/storage';
 import type { CloudUserProfile, ShoppingListItem, TrackedShip } from '../types';
 import type { CloudRsiMeta } from './cloudSync';
-import {
-  configuredAdminEmails,
-  getFirebaseServices,
-  isAdminEmail,
-} from './firebase';
+import { getFirebaseServices } from './firebase';
+import { escapeCsvCell, isValidUserScreenshotPath } from './security';
 
 export interface AdminUserRecord {
   uid: string;
@@ -81,18 +79,10 @@ export interface AdminAccessCheck {
   rulesNeedDeploy: boolean;
 }
 
-export function getConfiguredAdminEmails(): string[] {
-  return configuredAdminEmails;
-}
-
-export function isEmailConfiguredAsAdmin(email?: string | null): boolean {
-  return isAdminEmail(email);
-}
-
 /**
  * Verifies admin access directly against Firestore Security Rules by attempting
- * a read on `admin/access`. If Firestore denies it but the user's email matches
- * `VITE_ADMIN_EMAILS`, flags `rulesNeedDeploy: true` so the UI can show an exact fix.
+ * a read on `admin/access`. Authoritative admin status is never bundled into
+ * client-side environment variables.
  */
 export async function verifyAdminAccess(user: User | null): Promise<AdminAccessCheck> {
   if (!user) {
@@ -107,17 +97,7 @@ export async function verifyAdminAccess(user: User | null): Promise<AdminAccessC
   try {
     await getDoc(doc(services.db, 'admin', 'access'));
     return { isAdmin: true, rulesNeedDeploy: false };
-  } catch (err) {
-    const code =
-      typeof err === 'object' && err !== null && 'code' in err
-        ? String((err as { code?: unknown }).code)
-        : '';
-    if (isEmailConfiguredAsAdmin(user.email)) {
-      return {
-        isAdmin: true,
-        rulesNeedDeploy: code === 'permission-denied' || code.includes('permission'),
-      };
-    }
+  } catch {
     return { isAdmin: false, rulesNeedDeploy: false };
   }
 }
@@ -134,11 +114,26 @@ export async function fetchAdminDashboardData(
     throw new Error('Firebase is not configured.');
   }
 
-  const [usersSnap, shipsSnap, metaSnap] = await Promise.all([
+  const [usersSnap, shipsSnap, metaSnap, moderationSnap] = await Promise.all([
     getDocs(collection(services.db, 'users')),
     getDocs(collectionGroup(services.db, 'ships')),
     getDocs(collectionGroup(services.db, 'meta')),
+    getDocs(collection(services.db, 'admin', 'moderation', 'users')).catch(() => null),
   ]);
+
+  const moderationByUid = new Map<
+    string,
+    { blockedBy?: string | null; adminNotes?: string | null }
+  >();
+  if (moderationSnap) {
+    moderationSnap.forEach((docSnap) => {
+      const d = docSnap.data() as { blockedBy?: string | null; adminNotes?: string | null };
+      moderationByUid.set(docSnap.id, {
+        blockedBy: d.blockedBy ?? null,
+        adminNotes: d.adminNotes ?? null,
+      });
+    });
+  }
 
   const profilesByUid = new Map<string, CloudUserProfile>();
   usersSnap.forEach((docSnap) => {
@@ -213,7 +208,6 @@ export async function fetchAdminDashboardData(
     ...metaByUid.keys(),
   ]);
 
-  const configuredAdmins = new Set(getConfiguredAdminEmails());
   const nowMs = Date.now();
   const ms7d = 7 * 24 * 60 * 60 * 1000;
   const ms30d = 30 * 24 * 60 * 60 * 1000;
@@ -290,7 +284,8 @@ export async function fetchAdminDashboardData(
 
     const email = profile?.email || (uid === currentUser.uid ? currentUser.email || '' : '');
     const isSelf = uid === currentUser.uid;
-    const isAdmin = isSelf || (Boolean(email) && configuredAdmins.has(email.toLowerCase()));
+    const isAdmin = isSelf || profile?.role === 'admin';
+    const moderation = moderationByUid.get(uid);
 
     users.push({
       uid,
@@ -317,8 +312,8 @@ export async function fetchAdminDashboardData(
       blocked: isBlocked,
       blockedAt: profile?.blockedAt || undefined,
       blockedReason: profile?.blockedReason || undefined,
-      blockedBy: profile?.blockedBy || undefined,
-      adminNotes: profile?.adminNotes || undefined,
+      blockedBy: (moderation?.blockedBy ?? profile?.blockedBy) || undefined,
+      adminNotes: (moderation?.adminNotes ?? profile?.adminNotes) || undefined,
       hasProfileDoc: Boolean(profile),
       isSelf,
       isAdmin,
@@ -371,6 +366,7 @@ export async function fetchAdminDashboardData(
 /**
  * Blocks or unblocks a user server-side by setting `blocked` on `users/{targetUid}`.
  * Firestore Security Rules deny all subcollection reads/writes and profile updates for blocked users.
+ * Operator identity (`blockedBy`) is stored strictly in the admin-only `admin/moderation/users/{uid}` doc.
  */
 export async function setUserBlockedAsAdmin(
   targetUid: string,
@@ -382,49 +378,97 @@ export async function setUserBlockedAsAdmin(
   if (!services) throw new Error('Firebase is not configured.');
 
   const profileRef = doc(services.db, 'users', targetUid);
+  const moderationRef = doc(services.db, 'admin', 'moderation', 'users', targetUid);
+  const now = new Date().toISOString();
+
   if (blocked) {
-    await setDoc(
-      profileRef,
-      {
-        uid: targetUid,
-        blocked: true,
-        blockedAt: new Date().toISOString(),
-        blockedBy: adminEmail,
-        blockedReason: reason?.trim() || 'Blocked by administrator',
-      },
-      { merge: true },
-    );
+    const cleanReason = reason?.trim() || 'Blocked by administrator';
+    await Promise.all([
+      setDoc(
+        profileRef,
+        {
+          uid: targetUid,
+          blocked: true,
+          blockedAt: now,
+          blockedReason: cleanReason,
+          blockedBy: deleteField(),
+        },
+        { merge: true },
+      ),
+      setDoc(
+        moderationRef,
+        {
+          uid: targetUid,
+          blocked: true,
+          blockedAt: now,
+          blockedBy: adminEmail,
+          blockedReason: cleanReason,
+          updatedAt: now,
+        },
+        { merge: true },
+      ),
+    ]);
   } else {
-    await setDoc(
-      profileRef,
-      {
-        uid: targetUid,
-        blocked: false,
-        blockedAt: null,
-        blockedBy: null,
-        blockedReason: null,
-      },
-      { merge: true },
-    );
+    await Promise.all([
+      setDoc(
+        profileRef,
+        {
+          uid: targetUid,
+          blocked: false,
+          blockedAt: null,
+          blockedReason: null,
+          blockedBy: deleteField(),
+        },
+        { merge: true },
+      ),
+      setDoc(
+        moderationRef,
+        {
+          uid: targetUid,
+          blocked: false,
+          blockedAt: null,
+          blockedBy: null,
+          blockedReason: null,
+          updatedAt: now,
+        },
+        { merge: true },
+      ),
+    ]);
   }
 }
 
 /**
- * Saves admin-only internal notes on a user's profile document.
+ * Saves admin-only internal notes in `admin/moderation/users/{targetUid}`
+ * and scrubs any legacy `adminNotes` field from the user-readable `users/{targetUid}` doc.
  */
 export async function saveUserAdminNotes(targetUid: string, adminNotes: string): Promise<void> {
   const services = getFirebaseServices();
   if (!services) throw new Error('Firebase is not configured.');
 
   const profileRef = doc(services.db, 'users', targetUid);
-  await setDoc(
-    profileRef,
-    {
-      uid: targetUid,
-      adminNotes: adminNotes.trim(),
-    },
-    { merge: true },
-  );
+  const moderationRef = doc(services.db, 'admin', 'moderation', 'users', targetUid);
+  const trimmed = adminNotes.trim();
+
+  await Promise.all([
+    setDoc(
+      moderationRef,
+      {
+        uid: targetUid,
+        adminNotes: trimmed,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true },
+    ),
+    setDoc(
+      profileRef,
+      {
+        adminNotes: deleteField(),
+      },
+      { merge: true },
+    ).catch(() => {
+      // Non-fatal if user profile doc does not exist yet
+    }),
+  ]);
 }
 
 /**
@@ -436,9 +480,9 @@ export async function deleteUserShipAsAdmin(targetUid: string, ship: TrackedShip
 
   await deleteDoc(doc(services.db, 'users', targetUid, 'ships', ship.id));
 
-  if (ship.screenshotStoragePath) {
+  if (isValidUserScreenshotPath(targetUid, ship.screenshotStoragePath)) {
     try {
-      await deleteObject(ref(services.storage, ship.screenshotStoragePath));
+      await deleteObject(ref(services.storage, ship.screenshotStoragePath!));
     } catch {
       // Ignore missing or already-deleted objects
     }
@@ -490,19 +534,21 @@ export async function deleteUserAccountDataAsAdmin(
   const shipsSnap = await getDocs(collection(services.db, 'users', targetUid, 'ships'));
   const metaSnap = await getDocs(collection(services.db, 'users', targetUid, 'meta'));
 
-  // Collect screenshot paths from ship docs AND Storage folder listing
+  // Collect screenshot paths strictly scoped to `users/{targetUid}/screenshots/*`
   const storagePaths = new Set<string>();
   shipsSnap.forEach((d) => {
     const s = d.data() as TrackedShip;
-    if (s.screenshotStoragePath) {
-      storagePaths.add(s.screenshotStoragePath);
+    if (isValidUserScreenshotPath(targetUid, s.screenshotStoragePath)) {
+      storagePaths.add(s.screenshotStoragePath!);
     }
   });
 
   try {
     const listRes = await listAll(ref(services.storage, `users/${targetUid}/screenshots`));
     for (const itemRef of listRes.items) {
-      storagePaths.add(itemRef.fullPath);
+      if (isValidUserScreenshotPath(targetUid, itemRef.fullPath)) {
+        storagePaths.add(itemRef.fullPath);
+      }
     }
   } catch {
     // Folder may not exist or be empty
@@ -534,39 +580,52 @@ export async function deleteUserAccountDataAsAdmin(
   }
 
   const profileRef = doc(services.db, 'users', targetUid);
+  const moderationRef = doc(services.db, 'admin', 'moderation', 'users', targetUid);
   if (mode === 'delete-all') {
     await deleteDoc(profileRef);
+    await deleteDoc(moderationRef).catch(() => {
+      // Ignore if moderation doc does not exist
+    });
   } else {
-    await setDoc(
-      profileRef,
-      {
-        uid: targetUid,
-        shipCount: 0,
-        updatedShipCount: 0,
-        pledgedShipCount: 0,
-        screenshotCount: 0,
-        shoppingItemCount: 0,
-        blocked: true,
-        blockedAt: new Date().toISOString(),
-        blockedBy: adminEmail,
-        blockedReason: reason?.trim() || 'Account data wiped and blocked by administrator',
-      },
-      { merge: true },
-    );
+    const now = new Date().toISOString();
+    const cleanReason = reason?.trim() || 'Account data wiped and blocked by administrator';
+    await Promise.all([
+      setDoc(
+        profileRef,
+        {
+          uid: targetUid,
+          shipCount: 0,
+          updatedShipCount: 0,
+          pledgedShipCount: 0,
+          screenshotCount: 0,
+          shoppingItemCount: 0,
+          blocked: true,
+          blockedAt: now,
+          blockedReason: cleanReason,
+          blockedBy: deleteField(),
+          adminNotes: deleteField(),
+        },
+        { merge: true },
+      ),
+      setDoc(
+        moderationRef,
+        {
+          uid: targetUid,
+          blocked: true,
+          blockedAt: now,
+          blockedBy: adminEmail,
+          blockedReason: cleanReason,
+          updatedAt: now,
+        },
+        { merge: true },
+      ),
+    ]);
   }
 
   return {
     deletedShips: shipsSnap.size,
     deletedScreenshots,
   };
-}
-
-function escapeCsvCell(value: string | number | boolean | undefined | null): string {
-  const str = value === undefined || value === null ? '' : String(value);
-  if (/[",\n\r]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
 }
 
 export function buildUsersCsv(users: AdminUserRecord[]): string {

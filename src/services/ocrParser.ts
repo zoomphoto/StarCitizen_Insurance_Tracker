@@ -855,19 +855,33 @@ export function refineOcrItemsWithStock(
 
 const GEMINI_KEY_STORAGE = 'hangar_ledger_gemini_api_key';
 
+export function isGeminiApiKeyPersisted(): boolean {
+  try {
+    return Boolean(localStorage.getItem(GEMINI_KEY_STORAGE));
+  } catch {
+    return false;
+  }
+}
+
 export function loadGeminiApiKey(): string {
   try {
-    return localStorage.getItem(GEMINI_KEY_STORAGE) || '';
+    return sessionStorage.getItem(GEMINI_KEY_STORAGE) || localStorage.getItem(GEMINI_KEY_STORAGE) || '';
   } catch {
     return '';
   }
 }
 
-export function saveGeminiApiKey(key: string): void {
+export function saveGeminiApiKey(key: string, rememberAcrossSessions = false): void {
   cachedWorkingGeminiModel = null;
   try {
     const trimmed = key.trim();
-    if (trimmed) {
+    if (!trimmed) {
+      sessionStorage.removeItem(GEMINI_KEY_STORAGE);
+      localStorage.removeItem(GEMINI_KEY_STORAGE);
+      return;
+    }
+    sessionStorage.setItem(GEMINI_KEY_STORAGE, trimmed);
+    if (rememberAcrossSessions) {
       localStorage.setItem(GEMINI_KEY_STORAGE, trimmed);
     } else {
       localStorage.removeItem(GEMINI_KEY_STORAGE);
@@ -914,9 +928,9 @@ function shouldFallbackGeminiModel(status: number, errText: string): boolean {
 
 async function discoverGeminiFlashModels(trimmedKey: string): Promise<string[]> {
   try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(trimmedKey)}`,
-    );
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+      headers: { 'x-goog-api-key': trimmedKey },
+    });
     if (!res.ok) return [];
     const data = await res.json();
     const models: Array<{ name?: string; supportedGenerationMethods?: string[] }> = Array.isArray(
@@ -980,10 +994,13 @@ async function callGeminiVisionJson<T = Record<string, unknown>>(
     if (tried.has(model)) continue;
     tried.add(model);
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(trimmedKey)}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': trimmedKey,
+      },
       body: payload,
     });
 

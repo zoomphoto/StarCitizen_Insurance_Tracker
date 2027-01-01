@@ -25,6 +25,7 @@ import {
   resolveComponentInfo,
 } from '../services/componentCatalog';
 import { compareLoadoutToStock } from '../services/diffEngine';
+import { sanitizeScreenshotUrl } from '../services/security';
 import {
   loadShipDetailViewPrefs,
   saveShipDetailViewPrefs,
@@ -852,7 +853,8 @@ export function ShipDetailView({
             </div>
           )}
 
-          {(ship.screenshotUrl || ship.screenshotDataUrl) && (
+          {(sanitizeScreenshotUrl(ship.screenshotUrl) ||
+            sanitizeScreenshotUrl(ship.screenshotDataUrl, true)) && (
             <button
               onClick={() => setShowScreenshot((v) => !v)}
               className="inline-flex items-center gap-2 rounded-[4px] border border-slate-200 bg-fd-cream px-3.5 py-2 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-charcoal hover:border-fd-olive dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
@@ -863,15 +865,20 @@ export function ShipDetailView({
           )}
         </div>
 
-        {showScreenshot && (ship.screenshotUrl || ship.screenshotDataUrl) && (
-          <div className="mt-5 overflow-hidden rounded-[4px] border border-slate-200 bg-fd-charcoal p-3 dark:border-fd-steel">
-            <img
-              src={ship.screenshotUrl || ship.screenshotDataUrl}
-              alt={`${ship.name} Loadout Estimate`}
-              className="mx-auto max-h-[420px] rounded-[2px] object-contain"
-            />
-          </div>
-        )}
+        {showScreenshot &&
+          (sanitizeScreenshotUrl(ship.screenshotUrl) ||
+            sanitizeScreenshotUrl(ship.screenshotDataUrl, true)) && (
+            <div className="mt-5 overflow-hidden rounded-[4px] border border-slate-200 bg-fd-charcoal p-3 dark:border-fd-steel">
+              <img
+                src={
+                  sanitizeScreenshotUrl(ship.screenshotUrl) ||
+                  sanitizeScreenshotUrl(ship.screenshotDataUrl, true)
+                }
+                alt={`${ship.name} Loadout Estimate`}
+                className="mx-auto max-h-[420px] rounded-[2px] object-contain"
+              />
+            </div>
+          )}
       </section>
 
       {/* Component Tabs + Add Button */}

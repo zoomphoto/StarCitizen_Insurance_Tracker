@@ -24,6 +24,7 @@ import {
   signOutFirebase,
   signUpWithEmail,
 } from '../services/firebase';
+import { sanitizeAvatarUrl } from '../services/security';
 
 export type CloudSyncState = 'local' | 'loading' | 'syncing' | 'synced' | 'error';
 
@@ -228,9 +229,9 @@ export function AuthModal({
             <div className="space-y-5">
               {/* Signed-In Profile Card */}
               <div className="flex items-center gap-3.5 rounded-[4px] border border-slate-200 bg-fd-cream p-4 dark:border-fd-steel dark:bg-fd-charcoal/70">
-                {user.photoURL ? (
+                {sanitizeAvatarUrl(user.photoURL) ? (
                   <img
-                    src={user.photoURL}
+                    src={sanitizeAvatarUrl(user.photoURL)}
                     alt={user.displayName || user.email || 'Account'}
                     className="h-12 w-12 rounded-[4px] border border-slate-200 object-cover dark:border-fd-steel"
                     referrerPolicy="no-referrer"

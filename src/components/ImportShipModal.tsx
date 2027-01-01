@@ -27,6 +27,7 @@ import {
 } from '../services/componentCatalog';
 import { compareLoadoutToStock } from '../services/diffEngine';
 import {
+  isGeminiApiKeyPersisted,
   loadGeminiApiKey,
   parseAsopScreenshot,
   parseAsopWithGeminiVision,
@@ -138,6 +139,9 @@ export function ImportShipModal({
 
   // OCR Engine choice: Local Tesseract (zero setup) vs Optional Gemini Vision (best for dusty/glared shots)
   const [geminiKey, setGeminiKey] = useState<string>(() => loadGeminiApiKey());
+  const [rememberGeminiKey, setRememberGeminiKey] = useState<boolean>(() =>
+    isGeminiApiKeyPersisted(),
+  );
   const [ocrEngine, setOcrEngine] = useState<'local' | 'gemini'>(() =>
     loadGeminiApiKey() ? 'gemini' : 'local',
   );
@@ -1137,19 +1141,21 @@ export function ImportShipModal({
                   {ocrEngine === 'gemini' && (showKeyInput || !geminiKey.trim()) && (
                     <div className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-4 space-y-2.5 dark:border-indigo-500/30 dark:bg-indigo-500/10">
                       <div className="text-sm font-semibold text-indigo-950 dark:text-indigo-200">
-                        Paste a free Google Gemini API key (stored only in your browser)
+                        Paste a free Google Gemini API key (kept for this browser session by default)
                       </div>
                       <p className="text-xs text-indigo-800/80 dark:text-indigo-300/80">
                         Get a free key at{' '}
                         <a
                           href="https://aistudio.google.com/apikey"
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className="font-semibold underline"
                         >
                           aistudio.google.com/apikey
                         </a>{' '}
-                        — Gemini Flash reads glared, dusty, or shadowed terminals with near-100% accuracy.
+                        — sent via <code className="font-mono">x-goog-api-key</code> header directly
+                        to Google. Restrict your key to the Generative Language API in Google AI
+                        Studio.
                       </p>
                       <div className="flex gap-2">
                         <input
@@ -1157,7 +1163,7 @@ export function ImportShipModal({
                           value={geminiKey}
                           onChange={(e) => {
                             setGeminiKey(e.target.value);
-                            saveGeminiApiKey(e.target.value);
+                            saveGeminiApiKey(e.target.value, rememberGeminiKey);
                           }}
                           placeholder="AIza..."
                           className="flex-1 rounded-xl border border-indigo-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
@@ -1172,6 +1178,19 @@ export function ImportShipModal({
                           </button>
                         )}
                       </div>
+                      <label className="flex items-center gap-2 text-xs text-indigo-900/80 dark:text-indigo-300/80 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={rememberGeminiKey}
+                          onChange={(e) => {
+                            const next = e.target.checked;
+                            setRememberGeminiKey(next);
+                            saveGeminiApiKey(geminiKey, next);
+                          }}
+                          className="h-3.5 w-3.5 rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
+                        />
+                        <span>Remember key in localStorage on this device (unchecked = session only)</span>
+                      </label>
                     </div>
                   )}
 
@@ -1201,7 +1220,7 @@ export function ImportShipModal({
                       <input
                         ref={fileInputRef}
                         type="file"
-                        accept="image/*"
+                        accept="image/png,image/jpeg,image/webp"
                         multiple={!existingShip}
                         className="hidden"
                         onChange={(e) => {

@@ -43,6 +43,7 @@ import {
 import type { MatchedShipUuidInfo } from '../services/apiSyncManager';
 import { firebaseProjectId } from '../services/firebase';
 import type { AdminRouteTab } from '../services/router';
+import { sanitizeAvatarUrl, sanitizeScreenshotUrl } from '../services/security';
 import {
   loadAdminViewPrefs,
   saveAdminViewPrefs,
@@ -919,9 +920,9 @@ export function AdminPanel({
                         {/* Identity */}
                         <td className="px-5 py-4 align-top">
                           <div className="flex items-start gap-3">
-                            {user.photoURL ? (
+                            {sanitizeAvatarUrl(user.photoURL) ? (
                               <img
-                                src={user.photoURL}
+                                src={sanitizeAvatarUrl(user.photoURL)}
                                 alt=""
                                 className="mt-0.5 h-9 w-9 shrink-0 rounded-full border border-slate-200 object-cover dark:border-slate-700"
                                 referrerPolicy="no-referrer"
@@ -1286,11 +1287,11 @@ export function AdminPanel({
                         </div>
 
                         <div className="flex items-center gap-1.5">
-                          {ship.screenshotUrl && (
+                          {sanitizeScreenshotUrl(ship.screenshotUrl) && (
                             <a
-                              href={ship.screenshotUrl}
+                              href={sanitizeScreenshotUrl(ship.screenshotUrl)}
                               target="_blank"
-                              rel="noreferrer"
+                              rel="noopener noreferrer"
                               className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50 hover:text-slate-800 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
                               title="Open screenshot"
                             >

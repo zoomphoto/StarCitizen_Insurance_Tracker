@@ -53,33 +53,17 @@ const firebaseConfig = readEnvConfig();
 export const isFirebaseConfigured = firebaseConfig !== null;
 export const firebaseProjectId = firebaseConfig?.projectId || null;
 
-function parseAdminEmails(): string[] {
-  const raw = (import.meta.env.VITE_ADMIN_EMAILS || '').trim();
-  if (!raw) return [];
-  return raw
-    .split(',')
-    .map((entry: string) => entry.trim().toLowerCase())
-    .filter(Boolean);
-}
-
-export const configuredAdminEmails = parseAdminEmails();
-
-export function isAdminEmail(email: string | null | undefined): boolean {
-  if (!email) return false;
-  return configuredAdminEmails.includes(email.trim().toLowerCase());
-}
-
 /**
- * Checks whether a Firebase Auth user is configured as an admin in client env
- * (authoritative enforcement always lives in Firestore/Storage security rules).
+ * Checks whether a Firebase Auth user has an admin profile role
+ * (authoritative enforcement always lives in Firestore/Storage security rules
+ * via `verifyAdminAccess` probing `admin/access`).
  */
 export function isAdminUser(
   user: User | null | undefined,
   profileRole?: 'user' | 'admin',
 ): boolean {
   if (!user) return false;
-  if (profileRole === 'admin') return true;
-  return isAdminEmail(user.email);
+  return profileRole === 'admin';
 }
 
 let appInstance: FirebaseApp | null = null;

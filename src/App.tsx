@@ -82,6 +82,7 @@ import {
   getCachedComponentCatalog,
 } from './services/componentCatalog';
 import { isAdminUser, isFirebaseConfigured, subscribeToAuth } from './services/firebase';
+import { sanitizeAvatarUrl } from './services/security';
 import {
   buildAppUrl,
   getCurrentHistoryState,
@@ -2042,9 +2043,9 @@ export default function App() {
               {cloudSyncState === 'loading' || cloudSyncState === 'syncing' ? (
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin text-fd-vermilion" />
               ) : authUser ? (
-                authUser.photoURL ? (
+                sanitizeAvatarUrl(authUser.photoURL) ? (
                   <img
-                    src={authUser.photoURL}
+                    src={sanitizeAvatarUrl(authUser.photoURL)}
                     alt=""
                     className="h-4 w-4 shrink-0 rounded-[2px] object-cover"
                     referrerPolicy="no-referrer"

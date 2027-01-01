@@ -22,6 +22,7 @@ import type {
   UserProgressionState,
 } from '../types';
 import { getFirebaseServices } from './firebase';
+import { isAllowedImageMimeType, isValidUserScreenshotPath } from './security';
 import { ensureShipSlugs } from './slugs';
 
 export interface CloudRsiMeta {
@@ -64,18 +65,18 @@ function dataUrlToBlob(dataUrl: string): { blob: Blob; contentType: string; ext:
   if (!match) {
     throw new Error('Invalid image data URL.');
   }
-  const contentType = match[1] || 'image/jpeg';
+  const contentType = (match[1] || '').trim().toLowerCase();
+  if (!isAllowedImageMimeType(contentType)) {
+    throw new Error('Unsupported image format. Only PNG, JPEG, and WebP screenshots are allowed.');
+  }
   const base64 = match[2];
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
     bytes[i] = binary.charCodeAt(i);
   }
-  const ext = contentType.includes('png')
-    ? 'png'
-    : contentType.includes('webp')
-      ? 'webp'
-      : 'jpg';
+  const ext =
+    contentType === 'image/png' ? 'png' : contentType === 'image/webp' ? 'webp' : 'jpg';
   return {
     blob: new Blob([bytes], { type: contentType }),
     contentType,
@@ -109,7 +110,7 @@ export async function uploadShipScreenshotIfNeeded(
 
   await uploadBytes(fileRef, blob, {
     contentType,
-    cacheControl: 'public, max-age=31536000',
+    cacheControl: 'private, max-age=3600',
   });
   const downloadUrl = await getDownloadURL(fileRef);
 
@@ -248,9 +249,9 @@ export async function deleteShipFromCloud(
   const shipRef = doc(services.db, 'users', uid, 'ships', ship.id);
   await deleteDoc(shipRef);
 
-  if (deleteStorageObject && ship.screenshotStoragePath) {
+  if (deleteStorageObject && isValidUserScreenshotPath(uid, ship.screenshotStoragePath)) {
     try {
-      await deleteObject(ref(services.storage, ship.screenshotStoragePath));
+      await deleteObject(ref(services.storage, ship.screenshotStoragePath!));
     } catch {
       // Ignore if already deleted or missing
     }
@@ -281,8 +282,11 @@ export async function deleteShipsFromCloud(
 
   const pathsToRemove = new Set<string>();
   for (const ship of shipsToDelete) {
-    if (ship.screenshotStoragePath && !remainingStoragePaths.has(ship.screenshotStoragePath)) {
-      pathsToRemove.add(ship.screenshotStoragePath);
+    if (
+      isValidUserScreenshotPath(uid, ship.screenshotStoragePath) &&
+      !remainingStoragePaths.has(ship.screenshotStoragePath!)
+    ) {
+      pathsToRemove.add(ship.screenshotStoragePath!);
     }
   }
 
@@ -478,8 +482,6 @@ export async function getCloudUserProfile(uid: string): Promise<CloudUserProfile
     blocked: Boolean(data.blocked),
     blockedAt: data.blockedAt ?? null,
     blockedReason: data.blockedReason ?? null,
-    blockedBy: data.blockedBy ?? null,
-    adminNotes: data.adminNotes ?? null,
     deletedAt: data.deletedAt ?? null,
     role: data.role === 'admin' ? 'admin' : data.role === 'user' ? 'user' : undefined,
   };

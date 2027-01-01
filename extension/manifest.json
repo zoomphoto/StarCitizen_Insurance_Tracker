@@ -26,11 +26,13 @@
   "content_scripts": [
     {
       "matches": [
-        "http://localhost/*",
-        "http://127.0.0.1/*",
-        "https://*.github.io/*",
-        "https://*.web.app/*",
-        "https://*.firebaseapp.com/*"
+        "https://fleetdock.space/*",
+        "https://www.fleetdock.space/*",
+        "https://sc-inventory-813a1.web.app/*",
+        "https://sc-inventory-813a1.firebaseapp.com/*",
+        "https://zoomphoto.github.io/StarCitizen_Insurance_Tracker/*",
+        "http://localhost:5173/*",
+        "http://127.0.0.1:5173/*"
       ],
       "js": [
         "bridge.js"

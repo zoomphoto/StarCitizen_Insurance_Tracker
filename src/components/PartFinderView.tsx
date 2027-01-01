@@ -40,6 +40,7 @@ import {
   type FleetCompatibilityMatch,
 } from '../services/partFinderApi';
 import { buildAppUrl } from '../services/router';
+import { sanitizeWikiUrl } from '../services/security';
 import { buildPartSlugMaps, getComponentSpecKey } from '../services/slugs';
 import {
   loadPartFinderViewPrefs,
@@ -929,11 +930,11 @@ export function PartFinderView({
                   <div className="p-5 sm:p-6">
                     <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                       <div className="flex items-start gap-4 min-w-0">
-                        {displayImage ? (
+                        {sanitizeWikiUrl(displayImage) ? (
                           <img
-                            src={displayImage}
+                            src={sanitizeWikiUrl(displayImage)}
                             alt={displayName}
-                            onError={() => setFailedImageUrl(displayImage)}
+                            onError={() => setFailedImageUrl(displayImage ?? null)}
                             className="h-16 w-16 shrink-0 rounded-[4px] border border-slate-200 bg-fd-charcoal object-contain p-1.5 dark:border-fd-steel"
                           />
                         ) : (
@@ -1213,11 +1214,11 @@ export function PartFinderView({
                           </span>
                         )}
 
-                        {activeDetail.webUrl && (
+                        {sanitizeWikiUrl(activeDetail.webUrl) && (
                           <a
-                            href={activeDetail.webUrl}
+                            href={sanitizeWikiUrl(activeDetail.webUrl)}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-khaki-dark hover:text-fd-vermilion dark:text-fd-khaki dark:hover:text-fd-cream"
                           >
                             <span>Star Citizen Wiki</span>

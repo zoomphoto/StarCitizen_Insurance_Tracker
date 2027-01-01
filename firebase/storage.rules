@@ -22,12 +22,12 @@ service firebase.storage {
     }
 
     // Signed-in non-blocked users can manage their own screenshots; admins can inspect/clean up any user's screenshots.
-    // Max screenshot upload size: 10 MB, image files only.
+    // Max screenshot upload size: 10 MB, raster image files only (blocks SVG/XSS).
     match /users/{userId}/screenshots/{fileName} {
       allow read: if isAdmin() || (isOwner(userId) && !isUserBlocked(userId));
-      allow write: if (isAdmin() || (isOwner(userId) && !isUserBlocked(userId)))
+      allow create, update: if (isAdmin() || (isOwner(userId) && !isUserBlocked(userId)))
                    && request.resource.size < 10 * 1024 * 1024
-                   && request.resource.contentType.matches('image/.*');
+                   && request.resource.contentType in ['image/png', 'image/jpeg', 'image/webp'];
       allow delete: if isAdmin() || (isOwner(userId) && !isUserBlocked(userId));
     }
 
