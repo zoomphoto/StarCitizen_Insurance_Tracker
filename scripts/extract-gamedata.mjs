@@ -22,6 +22,10 @@ import {
   PROGRESSION_DCB_FILTERS,
   extractProgressionData,
 } from './extract-progression.mjs';
+import {
+  MINING_DCB_FILTERS,
+  extractMiningData,
+} from './extract-mining.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -365,6 +369,7 @@ function runStarBreakerUnpack(starbreakerExe, p4kPath) {
     ['**/ammoparams/vehicle/**', 'Exporting vehicle ammo params from Game2.dcb...'],
     ['**/crafting/blueprints/**', 'Exporting crafting blueprints from Game2.dcb...'],
     ...PROGRESSION_DCB_FILTERS,
+    ...MINING_DCB_FILTERS,
   ];
 
   for (const [filter, label] of dcbFilters) {
@@ -396,6 +401,33 @@ function ensureProgressionDcbUnpacked() {
   const sbExe = ensureStarBreaker();
   log('Unpacking newly added faction/mission/blueprint records from cached Game2.dcb...');
   for (const [filter, label] of PROGRESSION_DCB_FILTERS) {
+    log(label);
+    execFileSync(
+      sbExe,
+      ['dcb', 'extract', '--dcb', dcbPath, '-o', DCB_OUT_DIR, '--format', 'json', '--filter', filter],
+      { stdio: 'inherit' },
+    );
+  }
+}
+
+function ensureMiningDcbUnpacked() {
+  const dcbPath = path.join(RAW_DIR, 'Data', 'Game2.dcb');
+  if (!fs.existsSync(dcbPath)) return;
+  const requiredDirs = [
+    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'harvestable', 'providerpresets'),
+    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'harvestable', 'clusteringpresets'),
+    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'mining', 'rockcompositionpresets'),
+    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'entities', 'mineable'),
+    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'entities', 'scitem', 'harvestables'),
+    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'crafting', 'qualitydistribution'),
+    path.join(DCB_OUT_DIR, 'libs', 'foundry', 'records', 'starmap', 'pu'),
+  ];
+  const missing = requiredDirs.some((d) => !fs.existsSync(d));
+  if (!missing) return;
+
+  const sbExe = ensureStarBreaker();
+  log('Unpacking mining, harvestable & starmap records from cached Game2.dcb...');
+  for (const [filter, label] of MINING_DCB_FILTERS) {
     log(label);
     execFileSync(
       sbExe,
@@ -1644,6 +1676,7 @@ async function main() {
   } else {
     log('Skipping Data.p4k unpack (--skip-unpack); reusing .sc-extract/ cache.');
     ensureProgressionDcbUnpacked();
+    ensureMiningDcbUnpacked();
   }
 
   const iniPath = path.join(RAW_DIR, 'Data', 'Localization', 'english', 'global.ini');
@@ -1796,6 +1829,13 @@ async function main() {
     log,
   });
 
+  // Extract Mining & Harvestable Resource Guide
+  const mining = extractMiningData({
+    dcbDir: DCB_OUT_DIR,
+    resolveLoc: (key) => localize(locMap, key),
+    log,
+  });
+
   // Write output JSON files to public/data/
   fs.mkdirSync(OUT_DATA_DIR, { recursive: true });
 
@@ -1821,6 +1861,8 @@ async function main() {
       missions: progression.missions.length,
       blueprints: progression.blueprints.length,
       blueprintsWithMissions: progression.blueprints.filter((b) => b.missionSources.length > 0).length,
+      miningLocations: mining.locations.length,
+      miningMaterials: mining.materials.length,
     },
   };
 
@@ -1840,6 +1882,7 @@ async function main() {
   writeJson('factions.json', progression.factions);
   writeJson('missions.json', progression.missions);
   writeJson('blueprints.json', progression.blueprints);
+  writeJson('mining.json', mining);
 
   const elapsedSec = ((Date.now() - startTime) / 1000).toFixed(1);
   log(`\nDone in ${elapsedSec}s!`);
@@ -1849,6 +1892,7 @@ async function main() {
   log(`  Factions     : ${manifest.counts.factions}`);
   log(`  Missions     : ${manifest.counts.missions}`);
   log(`  Blueprints   : ${manifest.counts.blueprints} (${manifest.counts.blueprintsWithMissions} linked to missions)`);
+  log(`  Mining       : ${manifest.counts.miningLocations} locations, ${manifest.counts.miningMaterials} resources/materials`);
 }
 
 main().catch((err) => {

@@ -12,6 +12,7 @@ import {
   CloudOff,
   Loader2,
   Moon,
+  Pickaxe,
   Sun,
   X,
 } from 'lucide-react';
@@ -33,6 +34,7 @@ import { FleetOverview } from './components/FleetOverview';
 import { Footer } from './components/Footer';
 import { ImportShipModal } from './components/ImportShipModal';
 import { MaterialFinderView } from './components/MaterialFinderView';
+import { MiningView } from './components/MiningView';
 import { MissionDetailView } from './components/MissionDetailView';
 import { MissionsView } from './components/MissionsView';
 import { PartFinderView } from './components/PartFinderView';
@@ -59,7 +61,9 @@ import {
   fetchLocalBlueprints,
   fetchLocalFactions,
   fetchLocalManifest,
+  fetchLocalMiningData,
   fetchLocalMissions,
+  getCachedLocalManifest,
   getAppliedLocalBundleSig,
   getManifestSignature,
   setAppliedLocalBundleSig,
@@ -122,6 +126,7 @@ import type {
   ComponentCatalogByCategory,
   ComponentCategory,
   FactionDefinition,
+  MiningDataset,
   MissionDefinition,
   OwnedBlueprintEntry,
   ShipStockProfile,
@@ -207,6 +212,10 @@ export default function App() {
   const [progressionDataLoaded, setProgressionDataLoaded] = useState(false);
   const [progressionDataError, setProgressionDataError] = useState<string | null>(null);
 
+  // Mining & harvestable resource dataset (lazy-loaded from public/data/mining.json on first visit to Mining)
+  const [miningData, setMiningData] = useState<MiningDataset | null>(null);
+  const [miningDataError, setMiningDataError] = useState<string | null>(null);
+
   // Firebase Auth & Cloud Sync state
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authInitialized, setAuthInitialized] = useState(!isFirebaseConfigured);
@@ -291,6 +300,35 @@ export default function App() {
       cancelled = true;
     };
   }, [needsProgressionData, progressionDataLoaded]);
+
+  // Lazy-load mining & harvestable resource dataset when navigating to Mining tab.
+  useEffect(() => {
+    if (route.page !== 'mining' || miningData) return;
+
+    let cancelled = false;
+    fetchLocalMiningData()
+      .then((data) => {
+        if (cancelled) return;
+        if (!data) {
+          setMiningDataError(
+            'Mining game data file not found. Run `npm run extract:gamedata` to generate mining.json from Data.p4k.',
+          );
+          return;
+        }
+        setMiningData(data);
+        setMiningDataError(null);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setMiningDataError(
+          err instanceof Error ? err.message : 'Failed to load mining dataset.',
+        );
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [route.page, miningData]);
 
   const staleMissionsRefreshAttemptedRef = useRef(false);
 
@@ -1029,6 +1067,24 @@ export default function App() {
       document.title = 'Shopping List — FleetDock';
     } else if (route.page === 'parts') {
       document.title = 'Part Finder — FleetDock';
+    } else if (route.page === 'mining') {
+      const mat =
+        route.materialSlug && miningData
+          ? miningData.materials.find(
+              (m) => m.slug.toLowerCase() === route.materialSlug?.toLowerCase(),
+            )
+          : undefined;
+      const loc =
+        route.locationSlug && miningData
+          ? miningData.locations.find(
+              (l) => l.slug.toLowerCase() === route.locationSlug?.toLowerCase(),
+            )
+          : undefined;
+      document.title = mat
+        ? `${mat.name} — Mining — FleetDock`
+        : loc
+          ? `${loc.name} — Mining — FleetDock`
+          : 'Mining — FleetDock';
     } else if (route.page === 'reputation') {
       const fac = route.factionSlug
         ? factionSlugs.bySlug.get(route.factionSlug.toLowerCase())
@@ -1053,7 +1109,7 @@ export default function App() {
     } else {
       document.title = 'FleetDock — Star Citizen Fleet & Insurance Tracker';
     }
-  }, [route, selectedShip, selectedMission, factionSlugs, blueprints]);
+  }, [route, selectedShip, selectedMission, factionSlugs, blueprints, miningData]);
 
   const handleCacheStock = (profile: ShipStockProfile) => {
     setStockCache((prev) => ({ ...prev, [profile.uuid]: profile }));
@@ -1872,6 +1928,32 @@ export default function App() {
               </a>
 
               <a
+                href={buildAppUrl({ page: 'mining' })}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  navigate({ page: 'mining' });
+                }}
+                className={`relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-[3px] px-2.5 py-1.5 font-display text-xs font-semibold uppercase tracking-[0.06em] transition xl:px-3 cursor-pointer ${
+                  route.page === 'mining'
+                    ? 'bg-fd-cream-card text-fd-charcoal shadow-2xs ring-1 ring-slate-200 dark:bg-fd-steel dark:text-fd-cream dark:ring-fd-khaki/25'
+                    : 'text-slate-600 hover:bg-fd-cream-card/60 hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-steel/50 dark:hover:text-fd-cream'
+                }`}
+              >
+                <Pickaxe
+                  className={`h-4 w-4 shrink-0 ${
+                    route.page === 'mining'
+                      ? 'text-fd-vermilion'
+                      : 'text-fd-olive-light dark:text-fd-khaki'
+                  }`}
+                />
+                <span>Mining</span>
+                {route.page === 'mining' && (
+                  <span className="absolute inset-x-2 -bottom-[5px] h-[2px] bg-fd-vermilion" />
+                )}
+              </a>
+
+              <a
                 href={buildAppUrl({ page: 'reputation' })}
                 onClick={(e) => {
                   if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -2527,6 +2609,49 @@ export default function App() {
             onSavePurchaseOrder={handleSavePurchaseOrder}
             onOpenShoppingList={() => navigate({ page: 'shopping' })}
           />
+        ) : route.page === 'mining' ? (
+          !miningData && !miningDataError ? (
+            <div className="flex flex-col items-center justify-center rounded-[6px] border border-slate-200 bg-fd-cream-card p-16 text-center dark:border-fd-steel dark:bg-fd-carbon">
+              <Loader2 className="h-7 w-7 animate-spin text-fd-vermilion" />
+              <div className="mt-3 font-display text-sm font-bold uppercase tracking-[0.08em] text-fd-charcoal dark:text-fd-cream">
+                Loading Mining &amp; Resource Data…
+              </div>
+              <p className="mt-1 text-xs text-slate-500 dark:text-fd-khaki">
+                Fetching mineable deposits, spawn probabilities, and quality bands from Data.p4k.
+              </p>
+            </div>
+          ) : miningDataError || !miningData ? (
+            <div className="rounded-[6px] border border-fd-vermilion/40 bg-fd-cream-card p-10 text-center dark:bg-fd-carbon">
+              <h2 className="font-display text-lg font-bold uppercase tracking-[0.05em] text-fd-vermilion">
+                Mining Data Unavailable
+              </h2>
+              <p className="mx-auto mt-2 max-w-lg text-sm text-slate-600 dark:text-fd-khaki">
+                {miningDataError || 'Mining dataset could not be loaded.'}
+              </p>
+            </div>
+          ) : (
+            <MiningView
+              dataset={miningData}
+              selectedMaterialSlug={route.materialSlug}
+              selectedLocationSlug={route.locationSlug}
+              selectedSystem={route.system}
+              selectedMethod={route.method}
+              gameVersion={getCachedLocalManifest()?.gameVersion}
+              onUpdateRoute={(next, replace = false) =>
+                navigate(
+                  {
+                    page: 'mining',
+                    ...(next.materialSlug ? { materialSlug: next.materialSlug } : {}),
+                    ...(next.locationSlug ? { locationSlug: next.locationSlug } : {}),
+                    ...(next.system ? { system: next.system } : {}),
+                    ...(next.method ? { method: next.method } : {}),
+                  },
+                  replace,
+                  { scrollTop: false },
+                )
+              }
+            />
+          )
         ) : route.page === 'shopping' ? (
           <ShoppingListView
             items={shoppingList}

@@ -685,5 +685,110 @@ export interface UserProgressionState {
   lastLogScanAt?: string;
 }
 
+// ============================================================================
+// Mining & Harvestable Resource Guide (from Data.p4k HarvestableProviderPreset)
+// ============================================================================
+
+export type MiningMethod = 'ship' | 'roc' | 'fps' | 'harvest' | 'salvage';
+
+export type MiningMaterialCategory = 'ore' | 'roc' | 'fps' | 'harvest' | 'salvage' | 'other';
+
+export type MiningDifficulty = 'Easy' | 'Medium' | 'Hard' | 'Extreme';
+
+export type MiningLocationType =
+  | 'Planet'
+  | 'Moon'
+  | 'Belt'
+  | 'Lagrange'
+  | 'Cluster'
+  | 'Station'
+  | 'Cave'
+  | 'Facility'
+  | 'Salvage'
+  | 'Event';
+
+export interface MiningClusterInfo {
+  chancePct: number;
+  minSize?: number;
+  maxSize?: number;
+}
+
+export interface MiningCompositionPart {
+  materialSlug: string;
+  materialName: string;
+  displayName: string;
+  probabilityPct: number;
+  minPct: number;
+  maxPct: number;
+  qualityScale: number;
+  minQuality?: number;
+  maxQuality?: number;
+  difficulty: MiningDifficulty;
+  instability?: number;
+  resistance?: number;
+}
+
+export interface MiningDeposit {
+  id: string;
+  name: string;
+  primaryMaterialSlug: string;
+  method: MiningMethod;
+  /** Spawn probability % within this method/group at this location */
+  groupProbabilityPct: number;
+  /** Combined spawn probability % across all harvestable groups at this location */
+  overallProbabilityPct: number;
+  rsSignature?: number;
+  cluster?: MiningClusterInfo;
+  composition: MiningCompositionPart[];
+}
+
+export interface MiningLocationGroup {
+  groupName: string;
+  groupLabel: string;
+  method: MiningMethod;
+  groupProbabilityRaw?: number;
+  groupSharePct: number;
+  deposits: MiningDeposit[];
+}
+
+export interface MiningLocation {
+  id: string;
+  slug: string;
+  presetKey: string;
+  name: string;
+  system: string;
+  locationType: MiningLocationType;
+  parentName?: string;
+  /** Navigable Quantum Travel landmarks / stations located within this belt or region */
+  qtLandmarks?: string[];
+  methods: MiningMethod[];
+  groups: MiningLocationGroup[];
+}
+
+export interface MiningMaterialSummary {
+  id: string;
+  slug: string;
+  name: string;
+  displayName: string;
+  category: MiningMaterialCategory;
+  methods: MiningMethod[];
+  resourceTypeId?: string;
+  density?: number;
+  instability?: number;
+  resistance?: number;
+  optimalWindowThinness?: number;
+  difficulty?: MiningDifficulty;
+  minQuality?: number;
+  maxQuality?: number;
+  locationCount: number;
+  systems: string[];
+  maxGroupProbabilityPct: number;
+}
+
+export interface MiningDataset {
+  locations: MiningLocation[];
+  materials: MiningMaterialSummary[];
+}
+
 
 

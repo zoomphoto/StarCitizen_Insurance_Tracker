@@ -1,3 +1,5 @@
+import type { MiningMethod } from '../types';
+
 export type MissionDetailTab = 'overview' | 'requirements' | 'calculator';
 export type AdminRouteTab = 'users' | 'api-data';
 
@@ -6,6 +8,13 @@ export type AppRoute =
   | { page: 'shopping' }
   | { page: 'parts'; partSlug?: string }
   | { page: 'materials'; materialSlug?: string }
+  | {
+      page: 'mining';
+      materialSlug?: string;
+      locationSlug?: string;
+      system?: string;
+      method?: MiningMethod;
+    }
   | { page: 'reputation'; factionSlug?: string }
   | { page: 'missions'; factionId?: string; missionSlug?: string; tab?: MissionDetailTab }
   | {
@@ -29,6 +38,7 @@ const RESERVED_TOP_SEGMENTS = new Set([
   'shopping-list',
   'parts',
   'materials',
+  'mining',
   'reputation',
   'missions',
   'blueprints',
@@ -37,6 +47,7 @@ const RESERVED_TOP_SEGMENTS = new Set([
 
 const VALID_MISSION_TABS = new Set<MissionDetailTab>(['overview', 'requirements', 'calculator']);
 const VALID_ADMIN_TABS = new Set<AdminRouteTab>(['users', 'api-data']);
+const VALID_MINING_METHODS = new Set<MiningMethod>(['ship', 'roc', 'fps', 'harvest', 'salvage']);
 
 function safeDecodeURIComponent(segment: string): string {
   try {
@@ -71,6 +82,15 @@ export function buildAppUrl(route: AppRoute): string {
   if (route.page === 'materials') {
     const seg = route.materialSlug ? `/${encodeURIComponent(route.materialSlug)}` : '';
     return `${prefix}/materials${seg}`;
+  }
+  if (route.page === 'mining') {
+    const params = new URLSearchParams();
+    if (route.system) params.set('system', route.system);
+    if (route.locationSlug) params.set('loc', route.locationSlug);
+    if (route.method) params.set('method', route.method);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const seg = route.materialSlug ? `/${encodeURIComponent(route.materialSlug)}` : '';
+    return `${prefix}/mining${seg}${qs}`;
   }
   if (route.page === 'reputation') {
     const seg = route.factionSlug ? `/${encodeURIComponent(route.factionSlug)}` : '';
@@ -135,6 +155,34 @@ export function parseCurrentRoute(): AppRoute {
   const matMatch = path.match(/^\/materials\/([^/]+)$/);
   if (matMatch) {
     return { page: 'materials', materialSlug: safeDecodeURIComponent(matMatch[1]) };
+  }
+
+  if (path === '/mining') {
+    const system = params.get('system') || undefined;
+    const locationSlug = params.get('loc') || undefined;
+    const rawMethod = params.get('method') as MiningMethod | null;
+    const method = rawMethod && VALID_MINING_METHODS.has(rawMethod) ? rawMethod : undefined;
+    return {
+      page: 'mining',
+      ...(system ? { system } : {}),
+      ...(locationSlug ? { locationSlug } : {}),
+      ...(method ? { method } : {}),
+    };
+  }
+
+  const miningMatch = path.match(/^\/mining\/([^/]+)$/);
+  if (miningMatch) {
+    const system = params.get('system') || undefined;
+    const locationSlug = params.get('loc') || undefined;
+    const rawMethod = params.get('method') as MiningMethod | null;
+    const method = rawMethod && VALID_MINING_METHODS.has(rawMethod) ? rawMethod : undefined;
+    return {
+      page: 'mining',
+      materialSlug: safeDecodeURIComponent(miningMatch[1]),
+      ...(system ? { system } : {}),
+      ...(locationSlug ? { locationSlug } : {}),
+      ...(method ? { method } : {}),
+    };
   }
 
   if (path === '/reputation') {

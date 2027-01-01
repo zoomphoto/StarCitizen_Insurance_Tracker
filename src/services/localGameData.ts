@@ -3,6 +3,7 @@ import type {
   CatalogItem,
   ComponentCategory,
   FactionDefinition,
+  MiningDataset,
   MissionDefinition,
   ShipStockProfile,
   ShopLocation,
@@ -32,6 +33,8 @@ export interface LocalGameDataManifest {
     missions?: number;
     blueprints?: number;
     blueprintsWithMissions?: number;
+    miningLocations?: number;
+    miningMaterials?: number;
   };
 }
 
@@ -125,6 +128,9 @@ let inflightMissions: Promise<MissionDefinition[] | null> | null = null;
 
 let cachedBlueprints: BlueprintDefinition[] | null = null;
 let inflightBlueprints: Promise<BlueprintDefinition[] | null> | null = null;
+
+let cachedMiningData: MiningDataset | null = null;
+let inflightMiningData: Promise<MiningDataset | null> | null = null;
 
 // Live UEX prices cache
 let memoryUexIndex: LiveUexPriceIndex | null = null;
@@ -402,6 +408,7 @@ export function clearProgressionCatalogCache(): void {
   cachedFactions = null;
   cachedMissions = null;
   cachedBlueprints = null;
+  cachedMiningData = null;
   try {
     localStorage.removeItem(PROGRESSION_CATALOG_META_KEY);
   } catch {
@@ -480,6 +487,27 @@ export async function fetchLocalBlueprints(
   });
 
   inflightBlueprints = task;
+  return task;
+}
+
+export async function fetchLocalMiningData(
+  forceRefresh = false,
+): Promise<MiningDataset | null> {
+  if (!forceRefresh && cachedMiningData) return cachedMiningData;
+  if (!forceRefresh && inflightMiningData) return inflightMiningData;
+
+  const task = (async () => {
+    const data = await fetchServerJson<MiningDataset>('mining.json', forceRefresh, true);
+    if (data && Array.isArray(data.locations) && Array.isArray(data.materials)) {
+      cachedMiningData = data;
+      return data;
+    }
+    return null;
+  })().finally(() => {
+    inflightMiningData = null;
+  });
+
+  inflightMiningData = task;
   return task;
 }
 

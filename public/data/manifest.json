@@ -7,7 +7,7 @@
   "branch": "sc-alpha-5.0.0",
   "channel": "LIVE",
   "buildDate": "Tue Dec 22 2026 05:59:31 PM CST",
-  "extractedAt": "2026-12-31T20:48:23.556Z",
+  "extractedAt": "2027-01-01T05:35:53.123Z",
   "uexSyncedAt": "2026-12-23T23:01:31.556Z",
   "counts": {
     "vehicles": 261,
@@ -34,6 +34,8 @@
     "factions": 48,
     "missions": 2493,
     "blueprints": 1712,
-    "blueprintsWithMissions": 753
+    "blueprintsWithMissions": 753,
+    "miningLocations": 53,
+    "miningMaterials": 61
   }
 }
