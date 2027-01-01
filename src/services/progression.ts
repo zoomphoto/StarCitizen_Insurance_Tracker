@@ -15,6 +15,48 @@ export function makeScopeKey(factionId: string, scopeId: string): string {
   return `${factionId}::${scopeId}`;
 }
 
+/**
+ * Returns every faction/guild ID associated with a mission:
+ * primary contractor, parent guild, rank requirement factions, and positive rep-reward factions.
+ */
+export function getMissionAssociatedFactionIds(mission: MissionDefinition): Set<string> {
+  const fids = new Set<string>();
+  if (mission.factionId) fids.add(mission.factionId);
+  if (mission.guildFactionId) fids.add(mission.guildFactionId);
+  for (const req of mission.rankRequirements) {
+    if (req.factionId) fids.add(req.factionId);
+  }
+  for (const rep of mission.repRewards) {
+    if (rep.factionId && rep.amount > 0) fids.add(rep.factionId);
+  }
+  return fids;
+}
+
+export function missionMatchesFaction(mission: MissionDefinition, factionId: string): boolean {
+  if (mission.factionId === factionId || mission.guildFactionId === factionId) return true;
+  if (mission.rankRequirements.some((r) => r.factionId === factionId)) return true;
+  if (mission.repRewards.some((r) => r.factionId === factionId && r.amount > 0)) return true;
+  return false;
+}
+
+/**
+ * Returns positive rep gained from a mission, optionally narrowed to a specific faction/scope.
+ */
+export function getMissionRepAmount(
+  mission: MissionDefinition,
+  factionId?: string,
+  scopeId?: string,
+): number {
+  let sum = 0;
+  for (const rr of mission.repRewards) {
+    if (rr.amount <= 0) continue;
+    if (factionId && factionId !== 'all' && rr.factionId !== factionId) continue;
+    if (scopeId && scopeId !== 'all' && rr.scopeId !== scopeId) continue;
+    sum += rr.amount;
+  }
+  return sum;
+}
+
 export function getUserRankForScope(
   faction: FactionDefinition | undefined,
   scope: ReputationScopeDefinition | undefined,

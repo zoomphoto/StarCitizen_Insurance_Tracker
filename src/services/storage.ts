@@ -713,6 +713,8 @@ export function saveReputationViewPrefs(prefs: ReputationViewPrefs): void {
   }
 }
 
+export type MissionSortMode = 'payout' | 'rep_rate' | 'rep_amount' | 'fastest';
+
 export interface MissionsViewPrefs {
   search: string;
   selectedFactionId: string;
@@ -721,6 +723,7 @@ export interface MissionsViewPrefs {
   selectedType: string;
   openToMeOnly: boolean;
   blueprintDropsOnly: boolean;
+  sortMode: MissionSortMode;
   crewSize: number;
 }
 
@@ -733,6 +736,7 @@ export function loadMissionsViewPrefs(): MissionsViewPrefs {
     selectedType: 'all',
     openToMeOnly: true,
     blueprintDropsOnly: false,
+    sortMode: 'payout',
     crewSize: 1,
   };
   try {
@@ -740,6 +744,7 @@ export function loadMissionsViewPrefs(): MissionsViewPrefs {
     if (!raw) return defaults;
     const p = JSON.parse(raw) as Partial<MissionsViewPrefs>;
     if (!p || typeof p !== 'object') return defaults;
+    const validSortModes: MissionSortMode[] = ['payout', 'rep_rate', 'rep_amount', 'fastest'];
     return {
       search: typeof p.search === 'string' ? p.search : defaults.search,
       selectedFactionId:
@@ -764,6 +769,10 @@ export function loadMissionsViewPrefs(): MissionsViewPrefs {
         typeof p.blueprintDropsOnly === 'boolean'
           ? p.blueprintDropsOnly
           : defaults.blueprintDropsOnly,
+      sortMode:
+        typeof p.sortMode === 'string' && validSortModes.includes(p.sortMode as MissionSortMode)
+          ? (p.sortMode as MissionSortMode)
+          : defaults.sortMode,
       crewSize:
         typeof p.crewSize === 'number' && p.crewSize >= 1 && p.crewSize <= 4
           ? Math.round(p.crewSize)

@@ -273,6 +273,10 @@ export function BlueprintsView({
         const elig = evaluateMissionEligibility(m, factionsById, userRanks).eligible;
         const fids = new Set<string>();
         if (m.factionId) fids.add(m.factionId);
+        if (m.guildFactionId) fids.add(m.guildFactionId);
+        for (const rep of m.repRewards) {
+          if (rep.amount > 0) fids.add(rep.factionId);
+        }
         for (const req of m.rankRequirements) {
           fids.add(req.factionId);
           let scs = facScopeSet.get(req.factionId);
@@ -352,9 +356,13 @@ export function BlueprintsView({
         const hitMfr = bp.manufacturer?.toLowerCase().includes(q);
         const hitSub = bp.subType.toLowerCase().includes(q);
         const hitMat = bp.recipe.some((r) => r.materialName.toLowerCase().includes(q));
-        const hitFac = bp.missionSources.some((s) =>
-          missionsById.get(s.missionId)?.factionName?.toLowerCase().includes(q),
-        );
+        const hitFac = bp.missionSources.some((s) => {
+          const m = missionsById.get(s.missionId);
+          return (
+            m?.factionName?.toLowerCase().includes(q) ||
+            m?.guildFactionName?.toLowerCase().includes(q)
+          );
+        });
         if (!hitName && !hitMfr && !hitSub && !hitMat && !hitFac) return false;
       }
 

@@ -17,6 +17,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import {
   evaluateMissionEligibility,
+  getMissionAssociatedFactionIds,
   getUserRankForScope,
   makeScopeKey,
 } from '../services/progression';
@@ -592,16 +593,15 @@ export function ReputationView({
       missionEligibilityMap.set(m.id, elig);
       if (elig) globalEligibleMissions++;
 
-      const touchedFactions = new Set<string>();
-      if (m.factionId) touchedFactions.add(m.factionId);
+      const touchedFactions = getMissionAssociatedFactionIds(m);
       for (const req of m.rankRequirements) {
-        touchedFactions.add(req.factionId);
         const fs = ensure(req.factionId);
         const sc = ensureScope(fs, req.scopeId);
         sc.total++;
         if (elig) sc.eligible++;
       }
       for (const rep of m.repRewards) {
+        if (rep.amount <= 0) continue;
         const fs = ensure(rep.factionId);
         const sc = ensureScope(fs, rep.scopeId);
         sc.repRewards++;
@@ -626,9 +626,7 @@ export function ReputationView({
         const elig = missionEligibilityMap.get(m.id) ?? false;
         if (elig) globalBpElig.add(bp.id);
 
-        const fids = new Set<string>();
-        if (m.factionId) fids.add(m.factionId);
-        for (const req of m.rankRequirements) fids.add(req.factionId);
+        const fids = getMissionAssociatedFactionIds(m);
         for (const fid of fids) {
           let ts = facBpTotal.get(fid);
           if (!ts) {

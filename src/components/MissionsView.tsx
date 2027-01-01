@@ -13,6 +13,7 @@ import {
   Minus,
   Plus,
   RotateCcw,
+  Route,
   Search,
   Sparkles,
   Terminal,
@@ -23,11 +24,19 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   evaluateMissionEligibility,
   formatDropOddsLabel,
+  formatMinutesShort,
+  getMissionAssociatedFactionIds,
   getMissionPayoutInfo,
+  getMissionRepAmount,
   getUserRankForScope,
+  missionMatchesFaction,
 } from '../services/progression';
-import { buildAppUrl } from '../services/router';
-import { loadMissionsViewPrefs, saveMissionsViewPrefs } from '../services/storage';
+import { buildAppUrl, type MissionDetailTab } from '../services/router';
+import {
+  loadMissionsViewPrefs,
+  saveMissionsViewPrefs,
+  type MissionSortMode,
+} from '../services/storage';
 import type {
   BlueprintDefinition,
   FactionDefinition,
@@ -45,7 +54,7 @@ interface MissionsViewProps {
   ownedBlueprints: Record<string, OwnedBlueprintEntry>;
   initialFactionId?: string;
   onChangeFactionFilter: (factionId: string | undefined) => void;
-  onOpenMissionDetail: (mission: MissionDefinition) => void;
+  onOpenMissionDetail: (mission: MissionDefinition, tab?: MissionDetailTab) => void;
   onSetRank: (factionId: string, scopeId: string, rankId: string) => void;
   onSelectBlueprint: (blueprintId: string) => void;
   onToggleOwnedBlueprint: (blueprintId: string) => void;
@@ -85,6 +94,7 @@ export function MissionsView({
   );
   const [openToMeOnly, setOpenToMeOnly] = useState(initialPrefs.openToMeOnly);
   const [blueprintDropsOnly, setBlueprintDropsOnly] = useState(initialPrefs.blueprintDropsOnly);
+  const [sortMode, setSortMode] = useState<MissionSortMode>(initialPrefs.sortMode);
   const [search, setSearch] = useState(initialPrefs.search);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
@@ -122,6 +132,7 @@ export function MissionsView({
       selectedType,
       openToMeOnly,
       blueprintDropsOnly,
+      sortMode,
     });
   }, [
     search,
@@ -131,6 +142,7 @@ export function MissionsView({
     selectedType,
     openToMeOnly,
     blueprintDropsOnly,
+    sortMode,
   ]);
 
   const hasActiveFilters =
@@ -140,7 +152,8 @@ export function MissionsView({
     selectedSystem !== 'all' ||
     selectedType !== 'all' ||
     !openToMeOnly ||
-    blueprintDropsOnly;
+    blueprintDropsOnly ||
+    sortMode !== 'payout';
 
   const handleResetFilters = () => {
     setSearch('');
@@ -148,6 +161,7 @@ export function MissionsView({
     setSelectedSystem('all');
     setOpenToMeOnly(true);
     setBlueprintDropsOnly(false);
+    setSortMode('payout');
   };
 
   const factionsById = useMemo(
@@ -159,13 +173,11 @@ export function MissionsView({
     [blueprints],
   );
 
-  // Only show factions that have at least one mission (primary or requirement)
+  // Only show factions/guilds associated with at least one mission (contractor, guild, requirement, or positive rep reward)
   const missionFactions = useMemo(() => {
     const counts = new Map<string, number>();
     for (const m of missions) {
-      const fids = new Set<string>();
-      if (m.factionId) fids.add(m.factionId);
-      for (const req of m.rankRequirements) fids.add(req.factionId);
+      const fids = getMissionAssociatedFactionIds(m);
       for (const fid of fids) counts.set(fid, (counts.get(fid) || 0) + 1);
     }
     return factions
@@ -179,11 +191,7 @@ export function MissionsView({
   const missionTypes = useMemo(() => {
     const counts = new Map<string, number>();
     for (const m of missions) {
-      if (
-        selectedFactionId !== 'all' &&
-        m.factionId !== selectedFactionId &&
-        !m.rankRequirements.some((r) => r.factionId === selectedFactionId)
-      ) {
+      if (selectedFactionId !== 'all' && !missionMatchesFaction(m, selectedFactionId)) {
         continue;
       }
       counts.set(m.missionType, (counts.get(m.missionType) || 0) + 1);
@@ -199,17 +207,14 @@ export function MissionsView({
     }> = [];
 
     for (const m of missions) {
-      if (selectedFactionId !== 'all') {
-        const matchesFaction =
-          m.factionId === selectedFactionId ||
-          m.rankRequirements.some((r) => r.factionId === selectedFactionId);
-        if (!matchesFaction) continue;
+      if (selectedFactionId !== 'all' && !missionMatchesFaction(m, selectedFactionId)) {
+        continue;
       }
 
       if (selectedScopeId !== 'all') {
         const matchesScope =
           m.rankRequirements.some((r) => r.scopeId === selectedScopeId) ||
-          m.repRewards.some((r) => r.scopeId === selectedScopeId);
+          m.repRewards.some((r) => r.scopeId === selectedScopeId && r.amount > 0);
         if (!matchesScope) continue;
       }
 
@@ -225,7 +230,10 @@ export function MissionsView({
 
       if (q) {
         const hitTitle = m.title.toLowerCase().includes(q);
-        const hitFac = m.factionName?.toLowerCase().includes(q);
+        const hitFac =
+          m.factionName?.toLowerCase().includes(q) ||
+          m.guildFactionName?.toLowerCase().includes(q) ||
+          m.repRewards.some((r) => r.factionName.toLowerCase().includes(q));
         const hitType = m.missionType.toLowerCase().includes(q);
         const hitDesc = m.description?.toLowerCase().includes(q);
         const hitBp = m.blueprintDrops.some((d) =>
@@ -240,11 +248,39 @@ export function MissionsView({
       list.push({ mission: m, eligibility });
     }
 
-    // Sort: eligible first, then highest payout / blueprint drops, then title
+    // Sort: eligible first, then by chosen sort mode
     list.sort((a, b) => {
       if (a.eligibility.eligible !== b.eligibility.eligible) {
         return a.eligibility.eligible ? -1 : 1;
       }
+
+      if (sortMode === 'rep_rate' || sortMode === 'rep_amount') {
+        const aRep = getMissionRepAmount(a.mission, selectedFactionId, selectedScopeId);
+        const bRep = getMissionRepAmount(b.mission, selectedFactionId, selectedScopeId);
+        if (sortMode === 'rep_rate') {
+          const aRate =
+            aRep > 0 && a.mission.estimatedMinutes && a.mission.estimatedMinutes > 0
+              ? (aRep * 60) / a.mission.estimatedMinutes
+              : -1;
+          const bRate =
+            bRep > 0 && b.mission.estimatedMinutes && b.mission.estimatedMinutes > 0
+              ? (bRep * 60) / b.mission.estimatedMinutes
+              : -1;
+          if (aRate !== bRate) return bRate - aRate;
+        }
+        if (aRep !== bRep) return bRep - aRep;
+      } else if (sortMode === 'fastest') {
+        const aMins =
+          a.mission.estimatedMinutes && a.mission.estimatedMinutes > 0
+            ? a.mission.estimatedMinutes
+            : Number.POSITIVE_INFINITY;
+        const bMins =
+          b.mission.estimatedMinutes && b.mission.estimatedMinutes > 0
+            ? b.mission.estimatedMinutes
+            : Number.POSITIVE_INFINITY;
+        if (aMins !== bMins) return aMins - bMins;
+      }
+
       const aUec = a.mission.rewardUec || a.mission.estimatedRewardUec || 0;
       const bUec = b.mission.rewardUec || b.mission.estimatedRewardUec || 0;
       if (aUec !== bUec) return bUec - aUec;
@@ -263,6 +299,7 @@ export function MissionsView({
     selectedType,
     blueprintDropsOnly,
     openToMeOnly,
+    sortMode,
     search,
     factionsById,
     userRanks,
@@ -368,6 +405,22 @@ export function MissionsView({
                 {t} ({cnt})
               </option>
             ))}
+          </select>
+
+          {/* Sort Mode Select */}
+          <select
+            value={sortMode}
+            onChange={(e) => {
+              setSortMode(e.target.value as MissionSortMode);
+              setVisibleLimit(PAGE_SIZE);
+            }}
+            aria-label="Sort contracts"
+            className="rounded-[4px] border border-slate-200 bg-fd-cream-subtle/60 px-3 py-2 font-display text-xs font-semibold uppercase tracking-[0.04em] text-fd-charcoal focus:border-fd-vermilion focus:outline-none dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream cursor-pointer"
+          >
+            <option value="payout">Sort: Best Payout</option>
+            <option value="rep_rate">Sort: Fastest Rep / hr</option>
+            <option value="rep_amount">Sort: Most Rep / Run</option>
+            <option value="fastest">Sort: Shortest Time</option>
           </select>
         </div>
 
@@ -570,6 +623,19 @@ export function MissionsView({
                           {mission.factionName}
                         </button>
                       )}
+                      {mission.guildFactionName &&
+                        mission.guildFactionId !== mission.factionId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (mission.guildFactionId)
+                                applyFactionChange(mission.guildFactionId);
+                            }}
+                            className="rounded-[2px] border border-fd-olive/40 bg-fd-olive/10 px-1.5 py-0.5 font-display text-[10px] font-bold uppercase tracking-[0.05em] text-fd-olive hover:bg-fd-olive hover:text-fd-cream dark:border-fd-olive-pale/35 dark:bg-fd-olive/25 dark:text-fd-cream cursor-pointer"
+                          >
+                            {mission.guildFactionName}
+                          </button>
+                        )}
                       {mission.systems.length > 0 && (
                         <span className="font-mono text-[11px] uppercase text-slate-500 dark:text-fd-khaki">
                           · {mission.systems.join(' / ')}
@@ -636,24 +702,59 @@ export function MissionsView({
                         Eligible
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 rounded-[3px] bg-amber-500/15 px-2.5 py-1 font-display text-[11px] font-bold uppercase tracking-[0.05em] text-amber-800 dark:text-amber-300">
-                        <Lock className="h-3.5 w-3.5" />
-                        Rank Locked
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1 rounded-[3px] bg-amber-500/15 px-2.5 py-1 font-display text-[11px] font-bold uppercase tracking-[0.05em] text-amber-800 dark:text-amber-300">
+                          <Lock className="h-3.5 w-3.5" />
+                          Rank Locked
+                        </span>
+                        <a
+                          href={buildAppUrl({ page: 'missions', missionSlug, tab: 'unlock' })}
+                          onClick={(e) => {
+                            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
+                              return;
+                            e.preventDefault();
+                            onOpenMissionDetail(mission, 'unlock');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-[3px] border border-fd-vermilion/45 bg-fd-vermilion/10 px-2 py-1 font-display text-[10px] font-bold uppercase tracking-[0.06em] text-fd-vermilion transition hover:bg-fd-vermilion hover:text-fd-cream dark:text-red-300 dark:hover:text-fd-cream cursor-pointer"
+                          title="View step-by-step reputation grind path to unlock this contract"
+                        >
+                          <Route className="h-3 w-3" />
+                          Unlock Path
+                        </a>
+                      </div>
                     )}
                   </div>
                 </div>
 
-                {/* Metadata Badges: Rep Rewards, Hauling SCU, Shareable, Blueprint Count */}
+                {/* Metadata Badges: Rep Rewards, Rep/hr, Hauling SCU, Shareable, Blueprint Count */}
                 <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
-                  {mission.repRewards.map((rr, idx) => (
-                    <span
-                      key={`${rr.factionId}-${rr.scopeId}-${idx}`}
-                      className="rounded-[2px] border border-slate-200 bg-fd-cream-subtle/70 px-2 py-0.5 font-mono text-[11px] text-slate-700 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream"
-                    >
-                      +{rr.amount} {rr.scopeName} ({rr.factionName})
+                  {mission.repRewards.map((rr, idx) => {
+                    const isFocused =
+                      selectedFactionId !== 'all' && rr.factionId === selectedFactionId;
+                    const ratePerHr =
+                      rr.amount > 0 && mission.estimatedMinutes && mission.estimatedMinutes > 0
+                        ? Math.round((rr.amount * 60) / mission.estimatedMinutes)
+                        : null;
+                    return (
+                      <span
+                        key={`${rr.factionId}-${rr.scopeId}-${idx}`}
+                        className={`rounded-[2px] border px-2 py-0.5 font-mono text-[11px] ${
+                          isFocused
+                            ? 'border-emerald-600/45 bg-emerald-600/12 font-semibold text-emerald-800 dark:border-emerald-500/45 dark:bg-emerald-500/15 dark:text-emerald-300'
+                            : 'border-slate-200 bg-fd-cream-subtle/70 text-slate-700 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-cream'
+                        }`}
+                      >
+                        +{rr.amount} {rr.scopeName} ({rr.factionName})
+                        {isFocused && ratePerHr ? ` · ~${ratePerHr}/hr` : ''}
+                      </span>
+                    );
+                  })}
+
+                  {mission.estimatedMinutes && mission.estimatedMinutes > 0 && (
+                    <span className="rounded-[2px] border border-slate-200 bg-fd-cream-subtle/70 px-2 py-0.5 font-mono text-[11px] text-slate-500 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki">
+                      ~{formatMinutesShort(mission.estimatedMinutes)}
                     </span>
-                  ))}
+                  )}
 
                   {mission.hauling &&
                     (mission.hauling.items && mission.hauling.items.length > 0 ? (

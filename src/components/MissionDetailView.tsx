@@ -20,6 +20,7 @@ import {
   Minus,
   Package,
   Plus,
+  Route,
   ShieldAlert,
   ShieldCheck,
   ShoppingCart,
@@ -51,10 +52,13 @@ import type {
   ShoppingListItem,
 } from '../types';
 import { MaterialSourcingModal } from './MaterialSourcingModal';
+import { MissionUnlockPathPanel } from './MissionUnlockPathPanel';
 
 export interface MissionDetailViewProps {
   mission: MissionDefinition;
   missionSlug: string;
+  allMissions: MissionDefinition[];
+  missionSlugById: Map<string, string>;
   factions: FactionDefinition[];
   blueprints: BlueprintDefinition[];
   userRanks: Record<string, string>;
@@ -66,6 +70,7 @@ export interface MissionDetailViewProps {
   onChangeTab: (tab: MissionDetailTab) => void;
   onBack: () => void;
   onOpenAllMissions: () => void;
+  onOpenMission: (mission: MissionDefinition) => void;
   onSetRank: (factionId: string, scopeId: string, rankId: string) => void;
   onSelectBlueprint: (blueprint: BlueprintDefinition) => void;
   onToggleOwnedBlueprint: (blueprintId: string) => void;
@@ -132,6 +137,8 @@ function FormattedBriefing({ text }: { text: string }) {
 export function MissionDetailView({
   mission,
   missionSlug,
+  allMissions,
+  missionSlugById,
   factions,
   blueprints,
   userRanks,
@@ -143,6 +150,7 @@ export function MissionDetailView({
   onChangeTab,
   onBack,
   onOpenAllMissions,
+  onOpenMission,
   onSetRank,
   onSelectBlueprint,
   onToggleOwnedBlueprint,
@@ -581,11 +589,25 @@ export function MissionDetailView({
               icon: ShieldCheck,
               badge: eligibility.checks.length > 0 ? String(eligibility.checks.length) : undefined,
             },
+            ...(mission.rankRequirements.length > 0
+              ? [
+                  {
+                    id: 'unlock' as const,
+                    label: 'Unlock Path',
+                    icon: Route,
+                    badge: !eligibility.eligible
+                      ? `${eligibility.checks.filter((c) => !c.met).length} locked`
+                      : undefined,
+                    highlight: !eligibility.eligible,
+                  },
+                ]
+              : []),
             { id: 'calculator', label: 'Rep Calculator', icon: Calculator },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
+          const highlight = 'highlight' in tab && Boolean(tab.highlight);
           return (
             <button
               key={tab.id}
@@ -596,7 +618,9 @@ export function MissionDetailView({
               className={`inline-flex flex-1 items-center justify-center gap-2 rounded-[4px] px-4 py-2 font-display text-xs font-bold uppercase tracking-[0.07em] transition sm:flex-initial cursor-pointer ${
                 active
                   ? 'bg-fd-olive text-fd-cream shadow-2xs dark:bg-fd-olive-soft'
-                  : 'text-slate-600 hover:bg-fd-cream-card hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-carbon dark:hover:text-fd-cream'
+                  : highlight
+                    ? 'text-fd-vermilion hover:bg-fd-cream-card dark:text-red-300 dark:hover:bg-fd-carbon'
+                    : 'text-slate-600 hover:bg-fd-cream-card hover:text-fd-charcoal dark:text-fd-khaki dark:hover:bg-fd-carbon dark:hover:text-fd-cream'
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
@@ -606,7 +630,9 @@ export function MissionDetailView({
                   className={`rounded-[2px] px-1.5 py-0.5 font-mono text-[10px] leading-none ${
                     active
                       ? 'bg-fd-charcoal/25 text-fd-cream'
-                      : 'bg-slate-200/80 text-slate-600 dark:bg-fd-steel dark:text-fd-khaki'
+                      : highlight
+                        ? 'bg-fd-vermilion/15 text-fd-vermilion dark:text-red-300'
+                        : 'bg-slate-200/80 text-slate-600 dark:bg-fd-steel dark:text-fd-khaki'
                   }`}
                 >
                   {tab.badge}
@@ -1237,6 +1263,21 @@ export function MissionDetailView({
                         </div>
                       </div>
                     ))}
+                    {!eligibility.eligible && (
+                      <a
+                        href={buildAppUrl({ page: 'missions', missionSlug, tab: 'unlock' })}
+                        onClick={(e) => {
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
+                            return;
+                          e.preventDefault();
+                          onChangeTab('unlock');
+                        }}
+                        className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-[4px] bg-fd-vermilion px-3 py-2 font-display text-xs font-bold uppercase tracking-[0.06em] text-fd-cream shadow-2xs transition hover:bg-fd-vermilion-hover cursor-pointer"
+                      >
+                        <Route className="h-3.5 w-3.5" />
+                        Plan Rep Grind to Unlock
+                      </a>
+                    )}
                   </div>
                 ) : (
                   <p className="text-xs text-emerald-700 dark:text-emerald-400">
@@ -1398,8 +1439,23 @@ export function MissionDetailView({
               )}
 
               {/* Quick Faction / Guild Mission Jump Buttons */}
-              {(mission.factionId || mission.guildFactionId) && (
+              {(mission.factionId || mission.guildFactionId || !eligibility.eligible) && (
                 <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3.5 dark:border-fd-steel">
+                  {!eligibility.eligible && (
+                    <a
+                      href={buildAppUrl({ page: 'missions', missionSlug, tab: 'unlock' })}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
+                          return;
+                        e.preventDefault();
+                        onChangeTab('unlock');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-[4px] bg-fd-vermilion px-3 py-1.5 font-display text-[11px] font-bold uppercase tracking-[0.05em] text-fd-cream shadow-2xs transition hover:bg-fd-vermilion-hover cursor-pointer"
+                    >
+                      <Route className="h-3.5 w-3.5" />
+                      Plan Rep Grind
+                    </a>
+                  )}
                   {mission.factionId && mission.factionName && (
                     <a
                       href={buildAppUrl({ page: 'missions', factionId: mission.factionId })}
@@ -1574,7 +1630,27 @@ export function MissionDetailView({
       )}
 
       {/* ==================================================================== */}
-      {/* TAB 3: REP CALCULATOR                                                */}
+      {/* TAB 3: UNLOCK PATH (Multi-Stage Single-Hub Rep Grind Planner)        */}
+      {/* ==================================================================== */}
+      {activeTab === 'unlock' && (
+        <MissionUnlockPathPanel
+          mission={mission}
+          allMissions={allMissions}
+          missionSlugById={missionSlugById}
+          factions={factions}
+          factionsById={factionsById}
+          blueprintsById={blueprintsById}
+          userRanks={userRanks}
+          ownedBlueprints={ownedBlueprints}
+          crewSize={crewSize}
+          onSetCrewSize={handleSetCrewSize}
+          onSetRank={onSetRank}
+          onOpenMission={onOpenMission}
+        />
+      )}
+
+      {/* ==================================================================== */}
+      {/* TAB 4: REP CALCULATOR                                                */}
       {/* ==================================================================== */}
       {activeTab === 'calculator' && (
         <div className="space-y-5">

@@ -3073,6 +3073,8 @@ export default function App() {
                         route.missionSlug ||
                         selectedMission.id
                       }
+                      allMissions={missions}
+                      missionSlugById={missionSlugs.slugById}
                       factions={factions}
                       blueprints={blueprints}
                       userRanks={progression.reputationRanks}
@@ -3102,6 +3104,21 @@ export default function App() {
                         }
                       }}
                       onOpenAllMissions={() => navigate({ page: 'missions' })}
+                      onOpenMission={(target) => {
+                        const targetSlug = missionSlugs.slugById.get(target.id) || target.id;
+                        navigate(
+                          { page: 'missions', missionSlug: targetSlug },
+                          false,
+                          {
+                            scrollTop: true,
+                            historyState: {
+                              inApp: true,
+                              fromLabel: selectedMission.title,
+                              fromPage: 'missions',
+                            },
+                          },
+                        );
+                      }}
                       onSetRank={handleSetReputationRank}
                       onSelectBlueprint={(bp) =>
                         navigate({ page: 'blueprints', blueprintSlug: bp.slug })
@@ -3152,10 +3169,10 @@ export default function App() {
                     { scrollTop: false },
                   )
                 }
-                onOpenMissionDetail={(mission) => {
+                onOpenMissionDetail={(mission, tab) => {
                   const missionSlug = missionSlugs.slugById.get(mission.id) || mission.id;
                   navigate(
-                    { page: 'missions', missionSlug },
+                    { page: 'missions', missionSlug, ...(tab ? { tab } : {}) },
                     false,
                     {
                       scrollTop: true,

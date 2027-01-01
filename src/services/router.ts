@@ -1,6 +1,6 @@
 import type { MiningMethod } from '../types';
 
-export type MissionDetailTab = 'overview' | 'requirements' | 'calculator';
+export type MissionDetailTab = 'overview' | 'requirements' | 'unlock' | 'calculator';
 export type AdminRouteTab = 'users' | 'api-data';
 
 export interface PilotRouteParams {
@@ -59,7 +59,12 @@ const RESERVED_TOP_SEGMENTS = new Set([
   'admin',
 ]);
 
-const VALID_MISSION_TABS = new Set<MissionDetailTab>(['overview', 'requirements', 'calculator']);
+const VALID_MISSION_TABS = new Set<MissionDetailTab>([
+  'overview',
+  'requirements',
+  'unlock',
+  'calculator',
+]);
 const VALID_ADMIN_TABS = new Set<AdminRouteTab>(['users', 'api-data']);
 const VALID_MINING_METHODS = new Set<MiningMethod>(['ship', 'roc', 'fps', 'harvest', 'salvage']);
 
