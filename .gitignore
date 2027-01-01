@@ -30,3 +30,5 @@ firebase/*.local.rules
 .firebase/
 *.traineddata
 .sc-extract/
+public/tesseract/worker.min.js
+public/tesseract/core/

@@ -4,9 +4,13 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/sync-tesseract-assets.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/sync-tesseract-assets.mjs",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
+    "test:security": "node --experimental-strip-types --test tests/security.test.mjs",
+    "test:rules": "npx --yes firebase-tools emulators:exec --config firebase.test.json --only firestore,storage \"node --test tests/firebase-rules.test.mjs\"",
     "preview": "vite preview",
     "package": "node scripts/deploy.mjs --dry-run",
     "extract:gamedata": "node scripts/extract-gamedata.mjs",

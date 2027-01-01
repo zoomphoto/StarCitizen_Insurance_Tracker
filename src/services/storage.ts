@@ -8,6 +8,7 @@ import type {
   UserProgressionState,
 } from '../types';
 import { DEFAULT_PROGRESSION_STATE, type SliderMode } from './progression';
+import { sanitizeScreenshotUrl, sanitizeWikiUrl } from './security';
 import { ensureShipSlugs } from './slugs';
 
 const SHIPS_STORAGE_KEY = 'hangar_ledger_ships_v1';
@@ -782,16 +783,185 @@ export function exportHangarSnapshot(
   return JSON.stringify(snapshot, null, 2);
 }
 
+const MAX_BACKUP_JSON_CHARS = 10 * 1024 * 1024;
+const MAX_IMPORT_SHIPS = 500;
+const MAX_IMPORT_ITEMS_PER_SHIP = 300;
+const MAX_IMPORT_SHOPPING_ITEMS = 1000;
+const MAX_IMPORT_STOCK_PROFILES = 600;
+
+function sanitizeImportedShip(raw: unknown, idx: number): TrackedShip | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const s = raw as Record<string, unknown>;
+  const name = typeof s.name === 'string' ? s.name.trim().slice(0, 120) : '';
+  if (!name) return null;
+
+  const rawItems = Array.isArray(s.items) ? s.items.slice(0, MAX_IMPORT_ITEMS_PER_SHIP) : [];
+  const items: TrackedShip['items'] = [];
+  for (let i = 0; i < rawItems.length; i++) {
+    const it = rawItems[i];
+    if (!it || typeof it !== 'object' || Array.isArray(it)) continue;
+    const rec = it as Record<string, unknown>;
+    const itemName = typeof rec.name === 'string' ? rec.name.trim().slice(0, 160) : '';
+    if (!itemName) continue;
+    items.push({
+      id: typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim().slice(0, 120) : `imp-item-${idx}-${i}`,
+      name: itemName,
+      quantity:
+        typeof rec.quantity === 'number' && Number.isFinite(rec.quantity) && rec.quantity >= 1
+          ? Math.min(999, Math.floor(rec.quantity))
+          : 1,
+      category:
+        typeof rec.category === 'string' && rec.category.trim()
+          ? (rec.category.trim() as TrackedShip['items'][number]['category'])
+          : 'Misc',
+      ...(typeof rec.rawType === 'string' ? { rawType: rec.rawType.trim().slice(0, 80) } : {}),
+    });
+  }
+
+  const now = new Date().toISOString();
+  const safeScreenshotUrl = sanitizeScreenshotUrl(
+    typeof s.screenshotUrl === 'string' ? s.screenshotUrl : undefined,
+    false,
+  );
+  const safeScreenshotDataUrl = sanitizeScreenshotUrl(
+    typeof s.screenshotDataUrl === 'string' ? s.screenshotDataUrl : undefined,
+    true,
+  );
+
+  const rawPledge = s.rsiPledge;
+  const rsiPledge: TrackedShip['rsiPledge'] =
+    rawPledge && typeof rawPledge === 'object' && !Array.isArray(rawPledge)
+      ? {
+          pledgeId:
+            typeof (rawPledge as Record<string, unknown>).pledgeId === 'string'
+              ? String((rawPledge as Record<string, unknown>).pledgeId).slice(0, 80)
+              : '',
+          pledgeName:
+            typeof (rawPledge as Record<string, unknown>).pledgeName === 'string'
+              ? String((rawPledge as Record<string, unknown>).pledgeName).slice(0, 160)
+              : '',
+          shipTitle:
+            typeof (rawPledge as Record<string, unknown>).shipTitle === 'string'
+              ? String((rawPledge as Record<string, unknown>).shipTitle).slice(0, 160)
+              : name,
+          manufacturer:
+            typeof (rawPledge as Record<string, unknown>).manufacturer === 'string'
+              ? String((rawPledge as Record<string, unknown>).manufacturer).slice(0, 80)
+              : undefined,
+          insurance:
+            typeof (rawPledge as Record<string, unknown>).insurance === 'string'
+              ? String((rawPledge as Record<string, unknown>).insurance).slice(0, 80)
+              : undefined,
+          pledgeDate:
+            typeof (rawPledge as Record<string, unknown>).pledgeDate === 'string'
+              ? String((rawPledge as Record<string, unknown>).pledgeDate).slice(0, 60)
+              : undefined,
+          meltValue:
+            typeof (rawPledge as Record<string, unknown>).meltValue === 'string'
+              ? String((rawPledge as Record<string, unknown>).meltValue).slice(0, 40)
+              : undefined,
+          syncedAt:
+            typeof (rawPledge as Record<string, unknown>).syncedAt === 'string'
+              ? String((rawPledge as Record<string, unknown>).syncedAt).slice(0, 60)
+              : now,
+          inHangar: Boolean((rawPledge as Record<string, unknown>).inHangar),
+        }
+      : undefined;
+
+  return {
+    id: typeof s.id === 'string' && s.id.trim() ? s.id.trim().slice(0, 120) : `imp-${Date.now()}-${idx}`,
+    slug: typeof s.slug === 'string' ? s.slug.trim().slice(0, 120) : '',
+    shipUuid: typeof s.shipUuid === 'string' && s.shipUuid.trim() ? s.shipUuid.trim().slice(0, 80) : undefined,
+    name,
+    nickname: typeof s.nickname === 'string' && s.nickname.trim() ? s.nickname.trim().slice(0, 120) : undefined,
+    manufacturer:
+      typeof s.manufacturer === 'string' && s.manufacturer.trim()
+        ? s.manufacturer.trim().slice(0, 100)
+        : 'Unknown Manufacturer',
+    role: typeof s.role === 'string' && s.role.trim() ? s.role.trim().slice(0, 100) : 'Spaceship',
+    totalItems:
+      typeof s.totalItems === 'number' && Number.isFinite(s.totalItems) && s.totalItems >= 0
+        ? Math.min(9999, Math.floor(s.totalItems))
+        : undefined,
+    replacementFee:
+      typeof s.replacementFee === 'number' && Number.isFinite(s.replacementFee) && s.replacementFee >= 0
+        ? Math.min(1_000_000_000, Math.floor(s.replacementFee))
+        : undefined,
+    cooldownTimer:
+      typeof s.cooldownTimer === 'string' ? s.cooldownTimer.trim().slice(0, 32) : undefined,
+    savedAt: typeof s.savedAt === 'string' ? s.savedAt.slice(0, 60) : now,
+    updatedAt: typeof s.updatedAt === 'string' ? s.updatedAt.slice(0, 60) : now,
+    loadoutUpdated: typeof s.loadoutUpdated === 'boolean' ? s.loadoutUpdated : true,
+    // Never import untrusted `screenshotStoragePath` from external JSON backups
+    screenshotUrl: safeScreenshotUrl,
+    screenshotDataUrl: safeScreenshotDataUrl,
+    rsiPledge,
+    items,
+  };
+}
+
 export function parseHangarSnapshot(jsonText: string): HangarDataSnapshot {
+  if (typeof jsonText !== 'string' || jsonText.length > MAX_BACKUP_JSON_CHARS) {
+    throw new Error('Backup file is too large (maximum supported size is 10 MB).');
+  }
   const parsed = JSON.parse(jsonText);
-  if (!parsed || !Array.isArray(parsed.ships)) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Array.isArray(parsed.ships)) {
     throw new Error('Invalid backup file: expected a JSON export with a ships array.');
   }
+
+  const sanitizedShips = ensureShipSlugs(
+    parsed.ships
+      .slice(0, MAX_IMPORT_SHIPS)
+      .map((entry: unknown, idx: number) => sanitizeImportedShip(entry, idx))
+      .filter((s: TrackedShip | null): s is TrackedShip => s !== null),
+  );
+
+  const sanitizedStockCache: Record<string, ShipStockProfile> = {};
+  if (parsed.stockCache && typeof parsed.stockCache === 'object' && !Array.isArray(parsed.stockCache)) {
+    const entries = Object.entries(parsed.stockCache as Record<string, unknown>).slice(
+      0,
+      MAX_IMPORT_STOCK_PROFILES,
+    );
+    for (const [key, rawProfile] of entries) {
+      if (!rawProfile || typeof rawProfile !== 'object' || Array.isArray(rawProfile)) continue;
+      const p = rawProfile as Record<string, unknown>;
+      if (typeof p.uuid !== 'string' || typeof p.name !== 'string' || !Array.isArray(p.stockComponents)) {
+        continue;
+      }
+      sanitizedStockCache[key.slice(0, 80)] = {
+        ...(p as unknown as ShipStockProfile),
+        uuid: p.uuid.trim().slice(0, 80),
+        name: p.name.trim().slice(0, 120),
+        imageUrl: sanitizeWikiUrl(typeof p.imageUrl === 'string' ? p.imageUrl : undefined),
+        imageOriginalUrl: sanitizeWikiUrl(
+          typeof p.imageOriginalUrl === 'string' ? p.imageOriginalUrl : undefined,
+        ),
+      };
+    }
+  }
+
+  let sanitizedShopping: ShoppingListItem[] | undefined;
+  if (Array.isArray(parsed.shoppingList)) {
+    sanitizedShopping = parsed.shoppingList
+      .slice(0, MAX_IMPORT_SHOPPING_ITEMS)
+      .filter(
+        (it: unknown): it is ShoppingListItem =>
+          Boolean(
+            it &&
+              typeof it === 'object' &&
+              !Array.isArray(it) &&
+              typeof (it as Record<string, unknown>).id === 'string' &&
+              typeof (it as Record<string, unknown>).componentName === 'string',
+          ),
+      );
+  }
+
   return {
-    version: parsed.version || 1,
-    exportedAt: parsed.exportedAt || new Date().toISOString(),
-    ships: parsed.ships,
-    stockCache: parsed.stockCache || {},
-    shoppingList: Array.isArray(parsed.shoppingList) ? parsed.shoppingList : undefined,
+    version: typeof parsed.version === 'number' && Number.isFinite(parsed.version) ? parsed.version : 1,
+    exportedAt:
+      typeof parsed.exportedAt === 'string' ? parsed.exportedAt.slice(0, 60) : new Date().toISOString(),
+    ships: sanitizedShips,
+    stockCache: sanitizedStockCache,
+    shoppingList: sanitizedShopping,
   };
 }

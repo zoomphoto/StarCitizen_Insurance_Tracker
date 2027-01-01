@@ -38,6 +38,14 @@ const RESERVED_TOP_SEGMENTS = new Set([
 const VALID_MISSION_TABS = new Set<MissionDetailTab>(['overview', 'requirements', 'calculator']);
 const VALID_ADMIN_TABS = new Set<AdminRouteTab>(['users', 'api-data']);
 
+function safeDecodeURIComponent(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
 /**
  * Computes the base pathname prefix cleanly for both local dev ('/')
  * and GitHub Pages subpath deployments (e.g. '/StarCitizen_Insurance_Tracker/').
@@ -117,7 +125,7 @@ export function parseCurrentRoute(): AppRoute {
 
   const partMatch = path.match(/^\/parts\/([^/]+)$/);
   if (partMatch) {
-    return { page: 'parts', partSlug: decodeURIComponent(partMatch[1]) };
+    return { page: 'parts', partSlug: safeDecodeURIComponent(partMatch[1]) };
   }
 
   if (path === '/materials') {
@@ -126,7 +134,7 @@ export function parseCurrentRoute(): AppRoute {
 
   const matMatch = path.match(/^\/materials\/([^/]+)$/);
   if (matMatch) {
-    return { page: 'materials', materialSlug: decodeURIComponent(matMatch[1]) };
+    return { page: 'materials', materialSlug: safeDecodeURIComponent(matMatch[1]) };
   }
 
   if (path === '/reputation') {
@@ -135,7 +143,7 @@ export function parseCurrentRoute(): AppRoute {
 
   const repMatch = path.match(/^\/reputation\/([^/]+)$/);
   if (repMatch) {
-    return { page: 'reputation', factionSlug: decodeURIComponent(repMatch[1]) };
+    return { page: 'reputation', factionSlug: safeDecodeURIComponent(repMatch[1]) };
   }
 
   if (path === '/missions') {
@@ -149,7 +157,7 @@ export function parseCurrentRoute(): AppRoute {
     const tab = rawTab && VALID_MISSION_TABS.has(rawTab) ? rawTab : undefined;
     return {
       page: 'missions',
-      missionSlug: decodeURIComponent(missionMatch[1]),
+      missionSlug: safeDecodeURIComponent(missionMatch[1]),
       ...(tab ? { tab } : {}),
     };
   }
@@ -172,7 +180,7 @@ export function parseCurrentRoute(): AppRoute {
     const scan = params.get('scan') === '1' || undefined;
     return {
       page: 'blueprints',
-      blueprintSlug: decodeURIComponent(bpMatch[1]),
+      blueprintSlug: safeDecodeURIComponent(bpMatch[1]),
       ...(factionId ? { factionId } : {}),
       ...(scan ? { scan } : {}),
     };
@@ -186,7 +194,7 @@ export function parseCurrentRoute(): AppRoute {
 
   const shipMatch = path.match(/^\/ship\/([^/]+)$/);
   if (shipMatch) {
-    return { page: 'ship', slug: decodeURIComponent(shipMatch[1]) };
+    return { page: 'ship', slug: safeDecodeURIComponent(shipMatch[1]) };
   }
 
   return { page: 'fleet' };

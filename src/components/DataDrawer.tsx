@@ -46,6 +46,11 @@ export function DataDrawer({
   };
 
   const handleImportFile = (file: File) => {
+    const MAX_BACKUP_BYTES = 10 * 1024 * 1024;
+    if (file.size > MAX_BACKUP_BYTES) {
+      setStatusMsg('Backup file is too large (maximum supported size is 10 MB).');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       try {

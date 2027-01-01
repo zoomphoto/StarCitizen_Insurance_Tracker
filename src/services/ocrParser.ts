@@ -22,6 +22,24 @@ export interface OcrProgress {
   percent: number;
 }
 
+function getSelfHostedTesseractBaseUrl(): string {
+  const rawBase = import.meta.env.BASE_URL || '/';
+  const normalizedBase = rawBase.startsWith('/') ? rawBase : '/';
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  return `${origin}${normalizedBase.replace(/\/$/, '')}/tesseract`;
+}
+
+async function createLocalOcrWorker() {
+  const base = getSelfHostedTesseractBaseUrl();
+  return createWorker('eng', 1, {
+    workerPath: `${base}/worker.min.js`,
+    corePath: `${base}/core`,
+    langPath: `${base}/lang`,
+    gzip: true,
+    workerBlobURL: false,
+  });
+}
+
 export interface Box {
   x: number;
   y: number;
@@ -777,7 +795,7 @@ export async function parseLoadoutScreenshot(
   const tableCanvas = renderCroppedRegion(img, tableBox, 'dark-table');
 
   onProgress?.({ stage: 'Starting local OCR engine...', percent: 25 });
-  const worker = await createWorker('eng');
+  const worker = await createLocalOcrWorker();
 
   try {
     await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
@@ -1594,7 +1612,7 @@ export async function parseAsopScreenshot(
   const croppedPreviewUrl = previewCanvas.toDataURL('image/jpeg', 0.82);
 
   onProgress?.({ stage: 'Starting local OCR engine...', percent: 22 });
-  const worker = await createWorker('eng');
+  const worker = await createLocalOcrWorker();
 
   try {
     await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
