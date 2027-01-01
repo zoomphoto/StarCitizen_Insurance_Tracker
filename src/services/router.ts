@@ -3,7 +3,14 @@ import type { MiningMethod } from '../types';
 export type MissionDetailTab = 'overview' | 'requirements' | 'calculator';
 export type AdminRouteTab = 'users' | 'api-data';
 
-export type AppRoute =
+export interface PilotRouteParams {
+  /** Active alt pilot ID when not on 'primary' (omitted for primary pilot to keep URLs clean) */
+  pilot?: string;
+  /** True when the Manage Pilots modal is open (?pilots=1) */
+  pilotsModal?: boolean;
+}
+
+export type AppRoute = (
   | { page: 'fleet' }
   | { page: 'shopping' }
   | { page: 'parts'; partSlug?: string }
@@ -26,7 +33,9 @@ export type AppRoute =
       scan?: boolean;
     }
   | { page: 'ship'; slug: string }
-  | { page: 'admin'; tab?: AdminRouteTab };
+  | { page: 'admin'; tab?: AdminRouteTab }
+) &
+  PilotRouteParams;
 
 export interface RouteHistoryState {
   inApp?: boolean;
@@ -73,58 +82,83 @@ function getBasePrefix(): string {
   return '';
 }
 
+function appendPilotQueryParams(params: URLSearchParams, route: PilotRouteParams): void {
+  if (route.pilot && route.pilot !== 'primary' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(route.pilot)) {
+    params.set('pilot', route.pilot);
+  }
+  if (route.pilotsModal) {
+    params.set('pilots', '1');
+  }
+}
+
+function withQuery(basePath: string, params: URLSearchParams): string {
+  const qs = params.toString();
+  return qs ? `${basePath}?${qs}` : basePath;
+}
+
 export function buildAppUrl(route: AppRoute): string {
   const prefix = getBasePrefix();
-  if (route.page === 'shopping') return `${prefix}/shopping-list`;
+  const params = new URLSearchParams();
+
+  if (route.page === 'shopping') {
+    appendPilotQueryParams(params, route);
+    return withQuery(`${prefix}/shopping-list`, params);
+  }
   if (route.page === 'parts') {
     const seg = route.partSlug ? `/${encodeURIComponent(route.partSlug)}` : '';
-    return `${prefix}/parts${seg}`;
+    appendPilotQueryParams(params, route);
+    return withQuery(`${prefix}/parts${seg}`, params);
   }
   if (route.page === 'materials') {
     const seg = route.materialSlug ? `/${encodeURIComponent(route.materialSlug)}` : '';
-    return `${prefix}/materials${seg}`;
+    appendPilotQueryParams(params, route);
+    return withQuery(`${prefix}/materials${seg}`, params);
   }
   if (route.page === 'mining') {
-    const params = new URLSearchParams();
     if (route.system) params.set('system', route.system);
     if (route.locationSlug) params.set('loc', route.locationSlug);
     if (route.method) params.set('method', route.method);
     if (route.starred) params.set('starred', '1');
-    const qs = params.toString() ? `?${params.toString()}` : '';
+    appendPilotQueryParams(params, route);
     const seg = route.materialSlug ? `/${encodeURIComponent(route.materialSlug)}` : '';
-    return `${prefix}/mining${seg}${qs}`;
+    return withQuery(`${prefix}/mining${seg}`, params);
   }
   if (route.page === 'reputation') {
     const seg = route.factionSlug ? `/${encodeURIComponent(route.factionSlug)}` : '';
-    return `${prefix}/reputation${seg}`;
+    appendPilotQueryParams(params, route);
+    return withQuery(`${prefix}/reputation${seg}`, params);
   }
   if (route.page === 'missions') {
     if (route.missionSlug) {
-      const params = new URLSearchParams();
       if (route.tab && route.tab !== 'overview') params.set('tab', route.tab);
-      const qs = params.toString() ? `?${params.toString()}` : '';
-      return `${prefix}/missions/${encodeURIComponent(route.missionSlug)}${qs}`;
+      appendPilotQueryParams(params, route);
+      return withQuery(`${prefix}/missions/${encodeURIComponent(route.missionSlug)}`, params);
     }
-    const qs = route.factionId ? `?faction=${encodeURIComponent(route.factionId)}` : '';
-    return `${prefix}/missions${qs}`;
+    if (route.factionId) params.set('faction', route.factionId);
+    appendPilotQueryParams(params, route);
+    return withQuery(`${prefix}/missions`, params);
   }
   if (route.page === 'blueprints') {
-    const params = new URLSearchParams();
     if (route.factionId) params.set('faction', route.factionId);
     if (!route.blueprintSlug && route.blueprintId) params.set('bp', route.blueprintId);
     if (route.scan) params.set('scan', '1');
-    const qs = params.toString() ? `?${params.toString()}` : '';
+    appendPilotQueryParams(params, route);
     const slugSegment = route.blueprintSlug
       ? `/${encodeURIComponent(route.blueprintSlug)}`
       : '';
-    return `${prefix}/blueprints${slugSegment}${qs}`;
+    return withQuery(`${prefix}/blueprints${slugSegment}`, params);
   }
   if (route.page === 'admin') {
-    const qs = route.tab && route.tab !== 'users' ? `?tab=${encodeURIComponent(route.tab)}` : '';
-    return `${prefix}/admin${qs}`;
+    if (route.tab && route.tab !== 'users') params.set('tab', route.tab);
+    appendPilotQueryParams(params, route);
+    return withQuery(`${prefix}/admin`, params);
   }
-  if (route.page === 'ship') return `${prefix}/ship/${encodeURIComponent(route.slug)}`;
-  return prefix ? `${prefix}/` : '/';
+  if (route.page === 'ship') {
+    appendPilotQueryParams(params, route);
+    return withQuery(`${prefix}/ship/${encodeURIComponent(route.slug)}`, params);
+  }
+  appendPilotQueryParams(params, route);
+  return withQuery(prefix ? `${prefix}/` : '/', params);
 }
 
 export function parseCurrentRoute(): AppRoute {
@@ -137,26 +171,41 @@ export function parseCurrentRoute(): AppRoute {
   path = path.replace(/\/+$/, '') || '/';
   const params = new URLSearchParams(window.location.search);
 
+  const rawPilot = params.get('pilot')?.trim().toLowerCase() || undefined;
+  const pilot =
+    rawPilot && rawPilot !== 'primary' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(rawPilot)
+      ? rawPilot
+      : undefined;
+  const pilotsModal = params.get('pilots') === '1' || undefined;
+  const globalParams: PilotRouteParams = {
+    ...(pilot ? { pilot } : {}),
+    ...(pilotsModal ? { pilotsModal } : {}),
+  };
+
   if (path === '/shopping-list') {
-    return { page: 'shopping' };
+    return { page: 'shopping', ...globalParams };
   }
 
   if (path === '/parts') {
-    return { page: 'parts' };
+    return { page: 'parts', ...globalParams };
   }
 
   const partMatch = path.match(/^\/parts\/([^/]+)$/);
   if (partMatch) {
-    return { page: 'parts', partSlug: safeDecodeURIComponent(partMatch[1]) };
+    return { page: 'parts', partSlug: safeDecodeURIComponent(partMatch[1]), ...globalParams };
   }
 
   if (path === '/materials') {
-    return { page: 'materials' };
+    return { page: 'materials', ...globalParams };
   }
 
   const matMatch = path.match(/^\/materials\/([^/]+)$/);
   if (matMatch) {
-    return { page: 'materials', materialSlug: safeDecodeURIComponent(matMatch[1]) };
+    return {
+      page: 'materials',
+      materialSlug: safeDecodeURIComponent(matMatch[1]),
+      ...globalParams,
+    };
   }
 
   if (path === '/mining') {
@@ -171,6 +220,7 @@ export function parseCurrentRoute(): AppRoute {
       ...(locationSlug ? { locationSlug } : {}),
       ...(method ? { method } : {}),
       ...(starred ? { starred } : {}),
+      ...globalParams,
     };
   }
 
@@ -188,21 +238,26 @@ export function parseCurrentRoute(): AppRoute {
       ...(locationSlug ? { locationSlug } : {}),
       ...(method ? { method } : {}),
       ...(starred ? { starred } : {}),
+      ...globalParams,
     };
   }
 
   if (path === '/reputation') {
-    return { page: 'reputation' };
+    return { page: 'reputation', ...globalParams };
   }
 
   const repMatch = path.match(/^\/reputation\/([^/]+)$/);
   if (repMatch) {
-    return { page: 'reputation', factionSlug: safeDecodeURIComponent(repMatch[1]) };
+    return {
+      page: 'reputation',
+      factionSlug: safeDecodeURIComponent(repMatch[1]),
+      ...globalParams,
+    };
   }
 
   if (path === '/missions') {
     const factionId = params.get('faction') || undefined;
-    return { page: 'missions', ...(factionId ? { factionId } : {}) };
+    return { page: 'missions', ...(factionId ? { factionId } : {}), ...globalParams };
   }
 
   const missionMatch = path.match(/^\/missions\/([^/]+)$/);
@@ -213,6 +268,7 @@ export function parseCurrentRoute(): AppRoute {
       page: 'missions',
       missionSlug: safeDecodeURIComponent(missionMatch[1]),
       ...(tab ? { tab } : {}),
+      ...globalParams,
     };
   }
 
@@ -225,6 +281,7 @@ export function parseCurrentRoute(): AppRoute {
       ...(factionId ? { factionId } : {}),
       ...(blueprintId ? { blueprintId } : {}),
       ...(scan ? { scan } : {}),
+      ...globalParams,
     };
   }
 
@@ -237,21 +294,22 @@ export function parseCurrentRoute(): AppRoute {
       blueprintSlug: safeDecodeURIComponent(bpMatch[1]),
       ...(factionId ? { factionId } : {}),
       ...(scan ? { scan } : {}),
+      ...globalParams,
     };
   }
 
   if (path === '/admin') {
     const rawTab = params.get('tab') as AdminRouteTab | null;
     const tab = rawTab && VALID_ADMIN_TABS.has(rawTab) ? rawTab : undefined;
-    return { page: 'admin', ...(tab ? { tab } : {}) };
+    return { page: 'admin', ...(tab ? { tab } : {}), ...globalParams };
   }
 
   const shipMatch = path.match(/^\/ship\/([^/]+)$/);
   if (shipMatch) {
-    return { page: 'ship', slug: safeDecodeURIComponent(shipMatch[1]) };
+    return { page: 'ship', slug: safeDecodeURIComponent(shipMatch[1]), ...globalParams };
   }
 
-  return { page: 'fleet' };
+  return { page: 'fleet', ...globalParams };
 }
 
 export function getCurrentHistoryState(): RouteHistoryState | null {

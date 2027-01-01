@@ -5,11 +5,14 @@ import {
   CheckCircle2,
   Cloud,
   CloudOff,
+  Database,
   Loader2,
   LogOut,
   Mail,
+  Moon,
   RefreshCw,
   ShieldCheck,
+  Sun,
   UploadCloud,
   X,
 } from 'lucide-react';
@@ -37,6 +40,9 @@ interface AuthModalProps {
   isBlocked?: boolean;
   shipCount: number;
   screenshotCount: number;
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
+  onOpenDataDrawer: () => void;
   onForcePullFromCloud: () => Promise<void>;
   onForcePushToCloud: () => Promise<void>;
   onOpenAdmin?: () => void;
@@ -54,6 +60,9 @@ export function AuthModal({
   isBlocked = false,
   shipCount,
   screenshotCount,
+  theme,
+  onToggleTheme,
+  onOpenDataDrawer,
   onForcePullFromCloud,
   onForcePushToCloud,
   onOpenAdmin,
@@ -507,6 +516,40 @@ export function AuthModal({
               </form>
             </div>
           )}
+
+          {/* App Preferences: Theme & Backup/Cache */}
+          <div className="border-t border-slate-200 pt-4 dark:border-fd-steel">
+            <div className="mb-2.5 font-display text-[11px] font-bold uppercase tracking-[0.06em] text-fd-khaki-dark dark:text-fd-khaki">
+              Appearance &amp; Local Data
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                className="inline-flex items-center justify-center gap-2 rounded-[4px] border border-slate-200 bg-fd-cream px-3 py-2.5 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-charcoal transition hover:border-fd-olive dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
+              >
+                {theme === 'dark' ? (
+                  <>
+                    <Sun className="h-3.5 w-3.5 text-fd-cream" />
+                    Light Mode
+                  </>
+                ) : (
+                  <>
+                    <Moon className="h-3.5 w-3.5 text-fd-olive" />
+                    Dark Mode
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={onOpenDataDrawer}
+                className="inline-flex items-center justify-center gap-2 rounded-[4px] border border-slate-200 bg-fd-cream px-3 py-2.5 font-display text-xs font-semibold uppercase tracking-[0.05em] text-fd-charcoal transition hover:border-fd-olive dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream cursor-pointer"
+              >
+                <Database className="h-3.5 w-3.5" />
+                Backup &amp; Cache
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

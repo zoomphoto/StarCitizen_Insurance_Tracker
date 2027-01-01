@@ -166,9 +166,9 @@ export async function fetchAdminDashboardData(
 
   const shipsByUid = new Map<string, TrackedShip[]>();
   shipsSnap.forEach((docSnap) => {
-    // Path is users/{uid}/ships/{shipId}
-    const parentUserDoc = docSnap.ref.parent.parent;
-    const uid = parentUserDoc?.id;
+    // Path is either `users/{uid}/ships/{shipId}` or `users/{uid}/pilots/{pilotId}/ships/{shipId}`
+    const segments = docSnap.ref.path.split('/');
+    const uid = segments[0] === 'users' ? segments[1] : undefined;
     if (!uid) return;
     const data = docSnap.data() as TrackedShip;
     if (!data || !data.name) return;
@@ -187,19 +187,32 @@ export async function fetchAdminDashboardData(
   >();
   metaSnap.forEach((docSnap) => {
     if (docSnap.id !== 'state') return;
-    const parentUserDoc = docSnap.ref.parent.parent;
-    const uid = parentUserDoc?.id;
+    const segments = docSnap.ref.path.split('/');
+    const uid = segments[0] === 'users' ? segments[1] : undefined;
     if (!uid) return;
+    const isPrimaryMeta = segments.length === 4;
     const data = docSnap.data() as {
       shoppingList?: ShoppingListItem[];
       rsiMeta?: CloudRsiMeta;
       updatedAt?: string;
     };
-    metaByUid.set(uid, {
-      shoppingList: Array.isArray(data.shoppingList) ? data.shoppingList : [],
-      rsiMeta: data.rsiMeta,
-      updatedAt: data.updatedAt,
-    });
+    const items = Array.isArray(data.shoppingList) ? data.shoppingList : [];
+    const existing = metaByUid.get(uid);
+    if (!existing) {
+      metaByUid.set(uid, {
+        shoppingList: [...items],
+        rsiMeta: isPrimaryMeta ? data.rsiMeta : undefined,
+        updatedAt: data.updatedAt,
+      });
+    } else {
+      existing.shoppingList.push(...items);
+      if (isPrimaryMeta && data.rsiMeta) {
+        existing.rsiMeta = data.rsiMeta;
+      }
+      if (data.updatedAt && (!existing.updatedAt || data.updatedAt > existing.updatedAt)) {
+        existing.updatedAt = data.updatedAt;
+      }
+    }
   });
 
   const allUids = new Set<string>([
@@ -534,9 +547,41 @@ export async function deleteUserAccountDataAsAdmin(
   const shipsSnap = await getDocs(collection(services.db, 'users', targetUid, 'ships'));
   const metaSnap = await getDocs(collection(services.db, 'users', targetUid, 'meta'));
 
+  // Discover any alt pilots registered in `users/{targetUid}/meta/pilots`
+  const altPilotIds: string[] = [];
+  const pilotsDoc = metaSnap.docs.find((d) => d.id === 'pilots');
+  if (pilotsDoc) {
+    const rawPilots = pilotsDoc.data()?.pilots;
+    if (Array.isArray(rawPilots)) {
+      for (const p of rawPilots) {
+        const pid = typeof p?.id === 'string' ? p.id.trim().toLowerCase() : '';
+        if (pid && pid !== 'primary' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(pid)) {
+          altPilotIds.push(pid);
+        }
+      }
+    }
+  }
+
+  const altShipsDocs: typeof shipsSnap.docs = [];
+  const altMetaDocs: typeof metaSnap.docs = [];
+  for (const pid of altPilotIds) {
+    try {
+      const [altShipsSnap, altMetaSnap] = await Promise.all([
+        getDocs(collection(services.db, 'users', targetUid, 'pilots', pid, 'ships')),
+        getDocs(collection(services.db, 'users', targetUid, 'pilots', pid, 'meta')),
+      ]);
+      altShipsDocs.push(...altShipsSnap.docs);
+      altMetaDocs.push(...altMetaSnap.docs);
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  const allShipDocs = [...shipsSnap.docs, ...altShipsDocs];
+
   // Collect screenshot paths strictly scoped to `users/{targetUid}/screenshots/*`
   const storagePaths = new Set<string>();
-  shipsSnap.forEach((d) => {
+  allShipDocs.forEach((d) => {
     const s = d.data() as TrackedShip;
     if (isValidUserScreenshotPath(targetUid, s.screenshotStoragePath)) {
       storagePaths.add(s.screenshotStoragePath!);
@@ -564,10 +609,11 @@ export async function deleteUserAccountDataAsAdmin(
     }
   }
 
-  // Batch-delete ships + meta docs in chunks of 400
+  // Batch-delete primary + alt ships & meta docs in chunks of 400
   const refsToDelete = [
-    ...shipsSnap.docs.map((d) => d.ref),
+    ...allShipDocs.map((d) => d.ref),
     ...metaSnap.docs.map((d) => d.ref),
+    ...altMetaDocs.map((d) => d.ref),
   ];
   const CHUNK_SIZE = 400;
   for (let i = 0; i < refsToDelete.length; i += CHUNK_SIZE) {
@@ -623,7 +669,7 @@ export async function deleteUserAccountDataAsAdmin(
   }
 
   return {
-    deletedShips: shipsSnap.size,
+    deletedShips: allShipDocs.length,
     deletedScreenshots,
   };
 }

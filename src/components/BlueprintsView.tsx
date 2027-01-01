@@ -41,15 +41,18 @@ import { buildAppUrl } from '../services/router';
 import { resolveMiningMaterialSlug } from '../services/slugs';
 import { loadBlueprintsViewPrefs, saveBlueprintsViewPrefs } from '../services/storage';
 import type {
+  AltPilotBlueprintSummary,
   BlueprintCategory,
   BlueprintDefinition,
   BlueprintIngredientSlot,
   FactionDefinition,
   MissionDefinition,
   OwnedBlueprintEntry,
+  PilotProfile,
   ReputationScopeDefinition,
 } from '../types';
 import { BlueprintLogScanModal } from './BlueprintLogScanModal';
+import { getPilotDisplayName, PILOT_ACCENT_STYLES } from '../services/pilotStyles';
 
 interface BlueprintsViewProps {
   factions: FactionDefinition[];
@@ -60,6 +63,12 @@ interface BlueprintsViewProps {
   ownedBlueprints: Record<string, OwnedBlueprintEntry>;
   huntingBlueprints: string[];
   lastLogScanAt?: string;
+  activePilot: PilotProfile;
+  pilots: PilotProfile[];
+  altBlueprints: AltPilotBlueprintSummary[];
+  onSwitchPilot: (pilotId: string) => void;
+  onOpenManagePilots: () => void;
+  onQuickAddAlt?: (handle: string) => void;
   initialFactionId?: string;
   selectedBlueprintSlug?: string;
   selectedBlueprintId?: string;
@@ -123,6 +132,12 @@ export function BlueprintsView({
   ownedBlueprints,
   huntingBlueprints,
   lastLogScanAt,
+  activePilot,
+  pilots,
+  altBlueprints,
+  onSwitchPilot,
+  onOpenManagePilots,
+  onQuickAddAlt,
   initialFactionId,
   selectedBlueprintSlug,
   selectedBlueprintId,
@@ -216,6 +231,25 @@ export function BlueprintsView({
     [blueprints],
   );
   const huntingSet = useMemo(() => new Set(huntingBlueprints), [huntingBlueprints]);
+
+  // Precompute blueprintId -> list of alt pilots who own it (for cross-alt hints)
+  const altOwnersByBpId = useMemo(() => {
+    const map = new Map<string, AltPilotBlueprintSummary[]>();
+    for (const alt of altBlueprints) {
+      for (const bpId of alt.ownedBlueprintIds) {
+        let list = map.get(bpId);
+        if (!list) {
+          list = [];
+          map.set(bpId, list);
+        }
+        list.push(alt);
+      }
+    }
+    return map;
+  }, [altBlueprints]);
+
+  const activePilotStyle = PILOT_ACCENT_STYLES[activePilot.accent] || PILOT_ACCENT_STYLES.vermilion;
+  const activePilotDisplayName = getPilotDisplayName(activePilot);
 
   // Precompute eligibility summary for every blueprint
   const bpEligibilityMap = useMemo(() => {
@@ -650,7 +684,22 @@ export function BlueprintsView({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenManagePilots}
+              className={`inline-flex items-center gap-1.5 rounded-[3px] border px-2.5 py-1 font-mono text-[11px] font-bold transition hover:opacity-90 cursor-pointer ${activePilotStyle.pill}`}
+              title={
+                activePilot.handle.trim()
+                  ? `Currently tracking blueprints & reputation for ${activePilot.handle} — click to manage or add alts`
+                  : 'Set your Star Citizen handle so logs & blueprints stay tagged to your character'
+              }
+            >
+              <span className={`h-2 w-2 rounded-full ${activePilotStyle.dot}`} />
+              <span>
+                {activePilot.handle.trim() ? `Tracking: ${activePilotDisplayName}` : 'Set Pilot Handle'}
+              </span>
+            </button>
             {lastLogScanAt && (
               <span className="hidden font-mono text-[10px] text-slate-500 dark:text-fd-khaki lg:inline">
                 Last scan: {new Date(lastLogScanAt).toLocaleDateString()}
@@ -696,6 +745,7 @@ export function BlueprintsView({
               const isOwned = Boolean(ownedBlueprints[bp.id]);
               const isHunting = huntingSet.has(bp.id);
               const elig = bpEligibilityMap.get(bp.id);
+              const altOwners = altOwnersByBpId.get(bp.id);
 
               return (
                 <div
@@ -747,6 +797,14 @@ export function BlueprintsView({
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1.5">
+                    {!isOwned && altOwners && altOwners.length > 0 && (
+                      <span
+                        className="rounded-[2px] border border-violet-500/40 bg-violet-500/12 px-1 py-0.5 font-mono text-[9px] font-bold uppercase leading-none text-violet-700 dark:text-violet-300"
+                        title={`Owned on alt: ${altOwners.map((a) => a.handle).join(', ')}`}
+                      >
+                        ALT
+                      </span>
+                    )}
                     {elig?.lowestRankName && (
                       <span className="hidden max-w-[78px] truncate font-display text-[9px] font-semibold uppercase tracking-[0.04em] text-slate-500 dark:text-fd-khaki xl:inline">
                         {elig.lowestRankName}
@@ -847,6 +905,35 @@ export function BlueprintsView({
                     )}
                   </button>
                 </div>
+
+                {/* Cross-Alt Blueprint Ownership Hint */}
+                {(() => {
+                  const selectedAltOwners = altOwnersByBpId.get(selectedBp.id);
+                  if (!selectedAltOwners || selectedAltOwners.length === 0) return null;
+                  const activeOwns = Boolean(ownedBlueprints[selectedBp.id]);
+                  return (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5 rounded-[4px] border border-violet-500/35 bg-violet-500/8 px-3 py-2 text-xs text-slate-700 dark:border-violet-400/35 dark:bg-violet-500/12 dark:text-fd-cream">
+                      <span className="font-display text-[10px] font-bold uppercase tracking-[0.06em] text-violet-700 dark:text-violet-300">
+                        {activeOwns ? 'Also owned by:' : 'Owned on alt:'}
+                      </span>
+                      {selectedAltOwners.map((alt) => {
+                        const style = PILOT_ACCENT_STYLES[alt.accent] || PILOT_ACCENT_STYLES.sky;
+                        return (
+                          <button
+                            key={alt.pilotId}
+                            type="button"
+                            onClick={() => onSwitchPilot(alt.pilotId)}
+                            className={`inline-flex items-center gap-1 rounded-[3px] border px-1.5 py-0.5 font-mono text-[10px] font-bold transition hover:opacity-85 cursor-pointer ${style.pill}`}
+                            title={`Switch active pilot to ${alt.handle}`}
+                          >
+                            <span className={`h-1.5 w-1.5 rounded-full ${style.dot}`} />
+                            {alt.handle}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
 
                 {/* Stats Grid */}
                 {selectedBp.stats && selectedBp.stats.length > 0 && (
@@ -1396,8 +1483,12 @@ export function BlueprintsView({
         <BlueprintLogScanModal
           blueprints={blueprints}
           ownedBlueprints={ownedBlueprints}
+          activePilot={activePilot}
+          pilots={pilots}
           onApplyMatches={onApplyLogMatches}
           onClearAllOwned={onClearAllOwnedBlueprints}
+          onOpenManagePilots={onOpenManagePilots}
+          onQuickAddAlt={onQuickAddAlt}
           onClose={onCloseScanModal}
         />
       )}

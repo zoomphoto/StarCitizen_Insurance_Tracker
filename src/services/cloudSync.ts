@@ -15,7 +15,10 @@ import {
   uploadBytes,
 } from 'firebase/storage';
 import type {
+  AltPilotBlueprintSummary,
   CloudUserProfile,
+  PilotProfile,
+  PilotRosterState,
   ShipStockProfile,
   ShoppingListItem,
   TrackedShip,
@@ -24,6 +27,7 @@ import type {
 import { getFirebaseServices } from './firebase';
 import { isAllowedImageMimeType, isValidUserScreenshotPath } from './security';
 import { ensureShipSlugs } from './slugs';
+import { isValidPilotId, PRIMARY_PILOT_ID, sanitizePilotRoster } from './storage';
 
 export interface CloudRsiMeta {
   handle?: string;
@@ -88,14 +92,63 @@ function sanitizeStorageKey(id: string): string {
   return id.replace(/[^a-zA-Z0-9_-]/g, '_');
 }
 
+function isAltPilot(pilotId: string | undefined): pilotId is string {
+  return Boolean(pilotId && pilotId !== PRIMARY_PILOT_ID && isValidPilotId(pilotId));
+}
+
+function getPilotShipsCollection(
+  db: NonNullable<ReturnType<typeof getFirebaseServices>>['db'],
+  uid: string,
+  pilotId: string = PRIMARY_PILOT_ID,
+) {
+  return isAltPilot(pilotId)
+    ? collection(db, 'users', uid, 'pilots', pilotId, 'ships')
+    : collection(db, 'users', uid, 'ships');
+}
+
+function getPilotShipDoc(
+  db: NonNullable<ReturnType<typeof getFirebaseServices>>['db'],
+  uid: string,
+  shipId: string,
+  pilotId: string = PRIMARY_PILOT_ID,
+) {
+  return isAltPilot(pilotId)
+    ? doc(db, 'users', uid, 'pilots', pilotId, 'ships', shipId)
+    : doc(db, 'users', uid, 'ships', shipId);
+}
+
+function getPilotMetaStateDoc(
+  db: NonNullable<ReturnType<typeof getFirebaseServices>>['db'],
+  uid: string,
+  pilotId: string = PRIMARY_PILOT_ID,
+) {
+  return isAltPilot(pilotId)
+    ? doc(db, 'users', uid, 'pilots', pilotId, 'meta', 'state')
+    : doc(db, 'users', uid, 'meta', 'state');
+}
+
+function buildScreenshotStoragePath(
+  uid: string,
+  shipId: string,
+  ext: string,
+  pilotId: string = PRIMARY_PILOT_ID,
+): string {
+  const safeShip = sanitizeStorageKey(shipId);
+  if (isAltPilot(pilotId)) {
+    return `users/${uid}/screenshots/p_${sanitizeStorageKey(pilotId)}_${safeShip}.${ext}`;
+  }
+  return `users/${uid}/screenshots/${safeShip}.${ext}`;
+}
+
 /**
  * Uploads a ship's base64 screenshot data URL to Firebase Storage under
- * `users/{uid}/screenshots/{shipId}.{ext}` and returns the updated ship object
- * with `screenshotUrl` and `screenshotStoragePath` populated.
+ * `users/{uid}/screenshots/{shipId}.{ext}` (or `p_{pilotId}_{shipId}.{ext}` for alts)
+ * and returns the updated ship object with `screenshotUrl` and `screenshotStoragePath` populated.
  */
 export async function uploadShipScreenshotIfNeeded(
   uid: string,
   ship: TrackedShip,
+  pilotId: string = PRIMARY_PILOT_ID,
 ): Promise<TrackedShip> {
   if (!ship.screenshotDataUrl || !ship.screenshotDataUrl.startsWith('data:image/')) {
     return ship;
@@ -105,7 +158,7 @@ export async function uploadShipScreenshotIfNeeded(
   if (!services) return ship;
 
   const { blob, contentType, ext } = dataUrlToBlob(ship.screenshotDataUrl);
-  const storagePath = `users/${uid}/screenshots/${sanitizeStorageKey(ship.id)}.${ext}`;
+  const storagePath = buildScreenshotStoragePath(uid, ship.id, ext, pilotId);
   const fileRef = ref(services.storage, storagePath);
 
   await uploadBytes(fileRef, blob, {
@@ -132,16 +185,20 @@ function toFirestoreShipDoc(ship: TrackedShip): Record<string, unknown> {
 }
 
 /**
- * Loads all ships and meta state (shopping list + RSI sync metadata) for a user from Firestore.
+ * Loads all ships and meta state (shopping list + RSI sync metadata + progression)
+ * for a specific pilot (`primary` or an alt `pilotId`) from Firestore.
  */
-export async function loadCloudHangar(uid: string): Promise<CloudHangarData> {
+export async function loadCloudHangar(
+  uid: string,
+  pilotId: string = PRIMARY_PILOT_ID,
+): Promise<CloudHangarData> {
   const services = getFirebaseServices();
   if (!services) {
     return { ships: [], shoppingList: [], stockCache: {}, hasCloudData: false };
   }
 
-  const shipsCol = collection(services.db, 'users', uid, 'ships');
-  const metaRef = doc(services.db, 'users', uid, 'meta', 'state');
+  const shipsCol = getPilotShipsCollection(services.db, uid, pilotId);
+  const metaRef = getPilotMetaStateDoc(services.db, uid, pilotId);
   const stockCacheRef = doc(services.db, 'users', uid, 'meta', 'stockCache');
 
   const [shipsSnap, metaSnap, stockSnap] = await Promise.all([
@@ -225,15 +282,141 @@ export async function loadCloudHangar(uid: string): Promise<CloudHangarData> {
 }
 
 /**
+ * Loads the user's multi-pilot roster from `users/{uid}/meta/pilots`.
+ */
+export async function loadCloudPilotRoster(
+  uid: string,
+  fallbackPrimaryHandle = '',
+): Promise<PilotRosterState | null> {
+  const services = getFirebaseServices();
+  if (!services) return null;
+
+  const rosterRef = doc(services.db, 'users', uid, 'meta', 'pilots');
+  const snap = await getDoc(rosterRef);
+  if (!snap.exists()) return null;
+  return sanitizePilotRoster(snap.data(), fallbackPrimaryHandle);
+}
+
+/**
+ * Persists the user's multi-pilot roster to `users/{uid}/meta/pilots`.
+ */
+export async function saveCloudPilotRoster(
+  uid: string,
+  roster: PilotRosterState,
+): Promise<void> {
+  const services = getFirebaseServices();
+  if (!services) return;
+
+  const rosterRef = doc(services.db, 'users', uid, 'meta', 'pilots');
+  await setDoc(
+    rosterRef,
+    stripUndefined({
+      pilots: roster.pilots,
+      activePilotId: roster.activePilotId,
+      updatedAt: new Date().toISOString(),
+    }),
+  );
+}
+
+/**
+ * Fetches lightweight owned-blueprint sets for all non-active pilots so BlueprintsView
+ * can show cross-alt ownership hints ("Owned by photonglitch") without loading every alt's ships.
+ */
+export async function loadCloudAltPilotBlueprints(
+  uid: string,
+  pilots: PilotProfile[],
+  excludePilotId: string,
+): Promise<AltPilotBlueprintSummary[]> {
+  const services = getFirebaseServices();
+  if (!services) return [];
+
+  const targets = pilots.filter((p) => p.id !== excludePilotId);
+  if (targets.length === 0) return [];
+
+  const results = await Promise.all(
+    targets.map(async (pilot): Promise<AltPilotBlueprintSummary | null> => {
+      try {
+        const metaSnap = await getDoc(getPilotMetaStateDoc(services.db, uid, pilot.id));
+        if (!metaSnap.exists()) return null;
+        const rawProg = metaSnap.data()?.progression as Partial<UserProgressionState> | undefined;
+        const ownedObj =
+          rawProg?.ownedBlueprints && typeof rawProg.ownedBlueprints === 'object'
+            ? rawProg.ownedBlueprints
+            : {};
+        const ownedIds = new Set(Object.keys(ownedObj));
+        if (ownedIds.size === 0) return null;
+        return {
+          pilotId: pilot.id,
+          handle: pilot.handle || pilot.label || pilot.id,
+          accent: pilot.accent,
+          ownedBlueprintIds: ownedIds,
+        };
+      } catch {
+        return null;
+      }
+    }),
+  );
+
+  return results.filter((r): r is AltPilotBlueprintSummary => r !== null);
+}
+
+/**
+ * Deletes an alt pilot's Firestore ships, meta doc, and owned screenshots from Firebase.
+ * Primary pilot cannot be deleted.
+ */
+export async function deleteAltPilotFromCloud(uid: string, pilotId: string): Promise<void> {
+  const services = getFirebaseServices();
+  if (!services || !isAltPilot(pilotId)) return;
+
+  const shipsCol = getPilotShipsCollection(services.db, uid, pilotId);
+  const metaRef = getPilotMetaStateDoc(services.db, uid, pilotId);
+  const shipsSnap = await getDocs(shipsCol);
+
+  const storagePaths = new Set<string>();
+  shipsSnap.forEach((docSnap) => {
+    const data = docSnap.data() as Partial<TrackedShip>;
+    if (isValidUserScreenshotPath(uid, data.screenshotStoragePath)) {
+      storagePaths.add(data.screenshotStoragePath!);
+    }
+  });
+
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < shipsSnap.docs.length; i += CHUNK_SIZE) {
+    const chunk = shipsSnap.docs.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(services.db);
+    for (const d of chunk) batch.delete(d.ref);
+    await batch.commit();
+  }
+
+  await deleteDoc(metaRef).catch(() => {
+    // Ignore if meta doc never existed
+  });
+
+  await Promise.all(
+    Array.from(storagePaths).map(async (storagePath) => {
+      try {
+        await deleteObject(ref(services.storage, storagePath));
+      } catch {
+        // Ignore if already deleted
+      }
+    }),
+  );
+}
+
+/**
  * Uploads any pending base64 screenshot to Firebase Storage and writes a single ship doc to Firestore.
  * Returns the updated TrackedShip (with `screenshotUrl` set if a screenshot was uploaded).
  */
-export async function saveShipToCloud(uid: string, ship: TrackedShip): Promise<TrackedShip> {
+export async function saveShipToCloud(
+  uid: string,
+  ship: TrackedShip,
+  pilotId: string = PRIMARY_PILOT_ID,
+): Promise<TrackedShip> {
   const services = getFirebaseServices();
   if (!services) return ship;
 
-  const uploaded = await uploadShipScreenshotIfNeeded(uid, ship);
-  const shipRef = doc(services.db, 'users', uid, 'ships', uploaded.id);
+  const uploaded = await uploadShipScreenshotIfNeeded(uid, ship, pilotId);
+  const shipRef = getPilotShipDoc(services.db, uid, uploaded.id, pilotId);
   await setDoc(shipRef, toFirestoreShipDoc(uploaded));
   return uploaded;
 }
@@ -245,11 +428,12 @@ export async function deleteShipFromCloud(
   uid: string,
   ship: TrackedShip,
   deleteStorageObject = true,
+  pilotId: string = PRIMARY_PILOT_ID,
 ): Promise<void> {
   const services = getFirebaseServices();
   if (!services) return;
 
-  const shipRef = doc(services.db, 'users', uid, 'ships', ship.id);
+  const shipRef = getPilotShipDoc(services.db, uid, ship.id, pilotId);
   await deleteDoc(shipRef);
 
   if (deleteStorageObject && isValidUserScreenshotPath(uid, ship.screenshotStoragePath)) {
@@ -269,6 +453,7 @@ export async function deleteShipsFromCloud(
   uid: string,
   shipsToDelete: TrackedShip[],
   remainingStoragePaths: Set<string> = new Set(),
+  pilotId: string = PRIMARY_PILOT_ID,
 ): Promise<void> {
   const services = getFirebaseServices();
   if (!services || shipsToDelete.length === 0) return;
@@ -278,7 +463,7 @@ export async function deleteShipsFromCloud(
     const chunk = shipsToDelete.slice(i, i + CHUNK_SIZE);
     const batch = writeBatch(services.db);
     for (const ship of chunk) {
-      batch.delete(doc(services.db, 'users', uid, 'ships', ship.id));
+      batch.delete(getPilotShipDoc(services.db, uid, ship.id, pilotId));
     }
     await batch.commit();
   }
@@ -305,7 +490,7 @@ export async function deleteShipsFromCloud(
 }
 
 /**
- * Saves the user's shopping list, RSI sync metadata, and progression state into `users/{uid}/meta/state`.
+ * Saves the pilot's shopping list, RSI sync metadata, and progression state into `meta/state`.
  * Uses top-level `mergeFields` (instead of deep `merge: true`) so removing keys inside nested maps
  * like `progression.ownedBlueprints` or `progression.reputationRanks` actually deletes them in Firestore.
  */
@@ -314,11 +499,12 @@ export async function saveCloudMeta(
   shoppingList: ShoppingListItem[],
   rsiMeta?: CloudRsiMeta,
   progression?: UserProgressionState,
+  pilotId: string = PRIMARY_PILOT_ID,
 ): Promise<void> {
   const services = getFirebaseServices();
   if (!services) return;
 
-  const metaRef = doc(services.db, 'users', uid, 'meta', 'state');
+  const metaRef = getPilotMetaStateDoc(services.db, uid, pilotId);
   const payload = stripUndefined({
     shoppingList,
     rsiMeta,
@@ -331,11 +517,12 @@ export async function saveCloudMeta(
 export async function saveCloudProgression(
   uid: string,
   progression: UserProgressionState,
+  pilotId: string = PRIMARY_PILOT_ID,
 ): Promise<void> {
   const services = getFirebaseServices();
   if (!services) return;
 
-  const metaRef = doc(services.db, 'users', uid, 'meta', 'state');
+  const metaRef = getPilotMetaStateDoc(services.db, uid, pilotId);
   const payload = stripUndefined({
     progression,
     updatedAt: new Date().toISOString(),
@@ -392,7 +579,7 @@ export async function saveCloudStockCache(
 }
 
 /**
- * Uploads all ships (including any local base64 screenshots) and meta state to Firebase.
+ * Uploads all ships (including any local base64 screenshots) and meta state for a pilot to Firebase.
  * Optionally prunes remote ship docs that are no longer in `ships` (useful on full snapshot restore).
  */
 export async function syncFullHangarToCloud(
@@ -402,6 +589,7 @@ export async function syncFullHangarToCloud(
   rsiMeta?: CloudRsiMeta,
   pruneRemoved = false,
   progression?: UserProgressionState,
+  pilotId: string = PRIMARY_PILOT_ID,
 ): Promise<TrackedShip[]> {
   const services = getFirebaseServices();
   if (!services) return ships;
@@ -410,7 +598,7 @@ export async function syncFullHangarToCloud(
   const processedShips: TrackedShip[] = [];
   for (const ship of ships) {
     try {
-      const uploaded = await uploadShipScreenshotIfNeeded(uid, ship);
+      const uploaded = await uploadShipScreenshotIfNeeded(uid, ship, pilotId);
       processedShips.push(uploaded);
     } catch (err) {
       console.warn(`Failed to upload screenshot for ${ship.name}:`, err);
@@ -424,7 +612,7 @@ export async function syncFullHangarToCloud(
     const chunk = processedShips.slice(i, i + CHUNK_SIZE);
     const batch = writeBatch(services.db);
     for (const ship of chunk) {
-      const shipRef = doc(services.db, 'users', uid, 'ships', ship.id);
+      const shipRef = getPilotShipDoc(services.db, uid, ship.id, pilotId);
       batch.set(shipRef, toFirestoreShipDoc(ship));
     }
     await batch.commit();
@@ -432,7 +620,7 @@ export async function syncFullHangarToCloud(
 
   if (pruneRemoved) {
     const keepIds = new Set(processedShips.map((s) => s.id));
-    const existingSnap = await getDocs(collection(services.db, 'users', uid, 'ships'));
+    const existingSnap = await getDocs(getPilotShipsCollection(services.db, uid, pilotId));
     const toDelete = existingSnap.docs.filter((d) => !keepIds.has(d.id));
     for (let i = 0; i < toDelete.length; i += CHUNK_SIZE) {
       const chunk = toDelete.slice(i, i + CHUNK_SIZE);
@@ -444,7 +632,7 @@ export async function syncFullHangarToCloud(
     }
   }
 
-  await saveCloudMeta(uid, shoppingList, rsiMeta, progression);
+  await saveCloudMeta(uid, shoppingList, rsiMeta, progression, pilotId);
   return processedShips;
 }
 

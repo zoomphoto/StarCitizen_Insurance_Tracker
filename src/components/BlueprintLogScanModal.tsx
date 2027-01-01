@@ -7,10 +7,12 @@ import {
   FileSearch,
   FolderOpen,
   Loader2,
+  Plus,
   Search,
   Sparkles,
   Trash2,
   Upload,
+  UserCheck,
   X,
 } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
@@ -24,26 +26,46 @@ import {
   type BlueprintScanProgress,
   type ScannableLogFile,
 } from '../services/blueprintLogScanner';
-import type { BlueprintDefinition, OwnedBlueprintEntry } from '../types';
+import type { BlueprintDefinition, OwnedBlueprintEntry, PilotProfile } from '../types';
+import { getPilotDisplayName, PILOT_ACCENT_STYLES } from '../services/pilotStyles';
 
 interface BlueprintLogScanModalProps {
   blueprints: BlueprintDefinition[];
   ownedBlueprints: Record<string, OwnedBlueprintEntry>;
+  activePilot: PilotProfile;
+  pilots: PilotProfile[];
   onApplyMatches: (
     entries: Array<{ blueprintId: string; ownedAt?: string }>,
     scannedAt: string,
     options?: { replaceExisting?: boolean },
   ) => void;
   onClearAllOwned?: () => void;
+  onOpenManagePilots?: () => void;
+  onQuickAddAlt?: (handle: string) => void;
   onClose: () => void;
 }
 
 type AuditFilter = 'all' | 'new' | 'owned' | 'flagged';
+type HandleFilter = 'all' | 'unknown' | string;
 
-function isFlaggedMatch(m: BlueprintLogMatch, hasLiveLogs: boolean): boolean {
+function matchHasHandle(m: BlueprintLogMatch, handleLower: string): boolean {
+  return m.handles.some((h) => h.toLowerCase() === handleLower);
+}
+
+function isOtherAccountOnlyMatch(m: BlueprintLogMatch, activeHandleLower: string): boolean {
+  if (!activeHandleLower) return false;
+  return m.handles.length > 0 && !matchHasHandle(m, activeHandleLower);
+}
+
+function isFlaggedMatch(
+  m: BlueprintLogMatch,
+  hasLiveLogs: boolean,
+  activeHandleLower: string,
+): boolean {
   if (m.matchMethod === 'prefix-fallback') return true;
   if (m.parseSource !== 'log') return true;
   if (hasLiveLogs && (m.channel === 'PTU' || m.channel === 'EPTU')) return true;
+  if (isOtherAccountOnlyMatch(m, activeHandleLower)) return true;
   return false;
 }
 
@@ -63,8 +85,12 @@ function matchMethodLabel(method: BlueprintMatchMethod): string {
 export function BlueprintLogScanModal({
   blueprints,
   ownedBlueprints,
+  activePilot,
+  pilots,
   onApplyMatches,
   onClearAllOwned,
+  onOpenManagePilots,
+  onQuickAddAlt,
   onClose,
 }: BlueprintLogScanModalProps) {
   const folderInputRef = useRef<HTMLInputElement>(null);
@@ -81,8 +107,19 @@ export function BlueprintLogScanModal({
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [auditSearch, setAuditSearch] = useState('');
   const [auditFilter, setAuditFilter] = useState<AuditFilter>('all');
+  const [handleFilter, setHandleFilter] = useState<HandleFilter>('all');
   const [replaceExisting, setReplaceExisting] = useState(false);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+
+  const activeHandle = activePilot.handle.trim();
+  const activeHandleLower = activeHandle.toLowerCase();
+  const activePilotStyle = PILOT_ACCENT_STYLES[activePilot.accent] || PILOT_ACCENT_STYLES.vermilion;
+  const activePilotLabel = getPilotDisplayName(activePilot);
+
+  const configuredHandleSet = useMemo(
+    () => new Set(pilots.map((p) => p.handle.trim().toLowerCase()).filter(Boolean)),
+    [pilots],
+  );
 
   const blueprintsById = useMemo(
     () => new Map(blueprints.map((b) => [b.id, b])),
@@ -99,7 +136,9 @@ export function BlueprintLogScanModal({
     for (const m of scanRes.matches) {
       // If LIVE logs are present, default-uncheck PTU/EPTU-only entries so they don't pollute LIVE tracking
       const isPtuOnly = hasLive && (m.channel === 'PTU' || m.channel === 'EPTU');
-      if (!isPtuOnly) {
+      // If active pilot has a Star Citizen handle set, default-uncheck blueprints seen ONLY on another account
+      const isOtherAccountOnly = isOtherAccountOnlyMatch(m, activeHandleLower);
+      if (!isPtuOnly && !isOtherAccountOnly) {
         initialSelected.add(m.blueprint.id);
       }
       // Auto-expand fallback matches so the user immediately sees why they matched
@@ -112,6 +151,7 @@ export function BlueprintLogScanModal({
     setExpandedIds(initialExpanded);
     setAuditSearch('');
     setAuditFilter('all');
+    setHandleFilter('all');
   };
 
   const runScanOnFiles = async (
@@ -197,6 +237,14 @@ export function BlueprintLogScanModal({
   const hasNonLiveChannels = Boolean(
     result?.channelsDetected.some((c) => c === 'PTU' || c === 'EPTU' || c === 'HOTFIX'),
   );
+  const detectedHandles = useMemo(() => result?.detectedHandles ?? [], [result]);
+  const otherDetectedHandles = useMemo(
+    () =>
+      activeHandleLower
+        ? detectedHandles.filter((h) => h.handle.toLowerCase() !== activeHandleLower)
+        : [],
+    [detectedHandles, activeHandleLower],
+  );
 
   const newMatches = useMemo(
     () => (result ? result.matches.filter((m) => !ownedBlueprints[m.blueprint.id]) : []),
@@ -207,17 +255,28 @@ export function BlueprintLogScanModal({
     [result, ownedBlueprints],
   );
   const flaggedMatches = useMemo(
-    () => (result ? result.matches.filter((m) => isFlaggedMatch(m, hasLiveLogs)) : []),
-    [result, hasLiveLogs],
+    () =>
+      result ? result.matches.filter((m) => isFlaggedMatch(m, hasLiveLogs, activeHandleLower)) : [],
+    [result, hasLiveLogs, activeHandleLower],
   );
 
   const filteredMatches = useMemo(() => {
     if (!result) return [];
     const q = auditSearch.trim().toLowerCase();
     return result.matches.filter((m) => {
+      if (handleFilter === 'unknown' && m.handles.length > 0) return false;
+      if (
+        handleFilter !== 'all' &&
+        handleFilter !== 'unknown' &&
+        !matchHasHandle(m, handleFilter.toLowerCase())
+      ) {
+        return false;
+      }
       if (auditFilter === 'new' && ownedBlueprints[m.blueprint.id]) return false;
       if (auditFilter === 'owned' && !ownedBlueprints[m.blueprint.id]) return false;
-      if (auditFilter === 'flagged' && !isFlaggedMatch(m, hasLiveLogs)) return false;
+      if (auditFilter === 'flagged' && !isFlaggedMatch(m, hasLiveLogs, activeHandleLower)) {
+        return false;
+      }
       if (!q) return true;
       return (
         m.blueprint.name.toLowerCase().includes(q) ||
@@ -225,10 +284,11 @@ export function BlueprintLogScanModal({
         m.sourcePath.toLowerCase().includes(q) ||
         (m.rawLine?.toLowerCase().includes(q) ?? false) ||
         m.channel.toLowerCase().includes(q) ||
-        m.matchMethod.toLowerCase().includes(q)
+        m.matchMethod.toLowerCase().includes(q) ||
+        m.handles.some((h) => h.toLowerCase().includes(q))
       );
     });
-  }, [result, auditSearch, auditFilter, ownedBlueprints, hasLiveLogs]);
+  }, [result, auditSearch, auditFilter, handleFilter, ownedBlueprints, hasLiveLogs, activeHandleLower]);
 
   const selectedMatches = useMemo(
     () => (result ? result.matches.filter((m) => selectedIds.has(m.blueprint.id)) : []),
@@ -286,6 +346,20 @@ export function BlueprintLogScanModal({
     });
   };
 
+  const handleKeepHandleOnly = (targetHandle: string) => {
+    if (!result) return;
+    const targetLower = targetHandle.toLowerCase();
+    const next = new Set<string>();
+    for (const m of result.matches) {
+      const isPtuOnly = hasLiveLogs && (m.channel === 'PTU' || m.channel === 'EPTU');
+      if (!isPtuOnly && matchHasHandle(m, targetLower)) {
+        next.add(m.blueprint.id);
+      }
+    }
+    setSelectedIds(next);
+    setHandleFilter(targetHandle);
+  };
+
   const allFilteredExpanded =
     filteredMatches.length > 0 && filteredMatches.every((m) => expandedIds.has(m.blueprint.id));
 
@@ -327,12 +401,20 @@ export function BlueprintLogScanModal({
               <FileSearch className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="font-display text-base font-bold uppercase tracking-[0.06em] text-fd-charcoal dark:text-fd-cream">
-                Scan &amp; Audit Star Citizen Blueprint Logs
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-base font-bold uppercase tracking-[0.06em] text-fd-charcoal dark:text-fd-cream">
+                  Scan &amp; Audit Star Citizen Blueprint Logs
+                </h2>
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-[3px] border px-2 py-0.5 font-mono text-[10px] font-bold ${activePilotStyle.pill}`}
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${activePilotStyle.dot}`} />
+                  {activeHandle ? `Pilot: ${activeHandle}` : 'Handle not set'}
+                </span>
+              </div>
               <p className="text-xs text-slate-500 dark:text-fd-khaki">
                 Reads <code className="font-mono text-[11px]">Game.log</code> &amp;{' '}
-                <code className="font-mono text-[11px]">logbackups/*.log</code> locally in your browser — nothing is uploaded.
+                <code className="font-mono text-[11px]">logbackups/*.log</code> locally in your browser — detects player handles per log file.
               </p>
             </div>
           </div>
@@ -584,6 +666,124 @@ export function BlueprintLogScanModal({
                 </div>
               )}
 
+              {/* Detected Star Citizen Accounts / Multi-Alt Filter & Guard */}
+              {detectedHandles.length > 0 && (
+                <div className="space-y-2 rounded-[4px] border border-slate-200 bg-fd-cream-subtle/60 p-3 text-xs dark:border-fd-steel dark:bg-fd-charcoal/70">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <UserCheck className="h-4 w-4 shrink-0 text-fd-olive dark:text-fd-olive-pale" />
+                      <span className="font-display text-[11px] font-bold uppercase tracking-[0.06em] text-fd-charcoal dark:text-fd-cream">
+                        Accounts Detected in Logs ({detectedHandles.length})
+                      </span>
+                    </div>
+
+                    {activeHandle ? (
+                      <button
+                        type="button"
+                        onClick={() => handleKeepHandleOnly(activeHandle)}
+                        className="rounded-[3px] border border-fd-olive/50 bg-fd-olive/15 px-2.5 py-1 font-display text-[10px] font-bold uppercase tracking-[0.05em] text-fd-olive hover:bg-fd-olive hover:text-fd-cream dark:border-fd-olive-light/50 dark:bg-fd-olive/30 dark:text-fd-cream cursor-pointer"
+                      >
+                        Keep {activeHandle} Only
+                      </button>
+                    ) : (
+                      onOpenManagePilots && (
+                        <button
+                          type="button"
+                          onClick={onOpenManagePilots}
+                          className="rounded-[3px] border border-fd-vermilion/50 bg-fd-vermilion/10 px-2.5 py-1 font-display text-[10px] font-bold uppercase tracking-[0.05em] text-fd-vermilion hover:bg-fd-vermilion hover:text-fd-cream cursor-pointer"
+                        >
+                          Set Active Pilot Handle
+                        </button>
+                      )
+                    )}
+                  </div>
+
+                  {otherDetectedHandles.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[3px] border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
+                      <div className="flex items-center gap-2">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          Logs from other Star Citizen accounts detected (
+                          {otherDetectedHandles.map((h) => `${h.handle}: ${h.matchCount}`).join(', ')}
+                          ). Blueprints seen only on other alts are unchecked by default for{' '}
+                          <strong className="font-mono">{activeHandle}</strong>.
+                        </span>
+                      </div>
+                      {onQuickAddAlt && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {otherDetectedHandles
+                            .filter((h) => !configuredHandleSet.has(h.handle.toLowerCase()))
+                            .slice(0, 3)
+                            .map((h) => (
+                              <button
+                                key={h.handle}
+                                type="button"
+                                onClick={() => onQuickAddAlt(h.handle)}
+                                className="inline-flex items-center gap-1 rounded-[3px] border border-amber-600/40 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold hover:bg-amber-500/25 cursor-pointer"
+                              >
+                                <Plus className="h-3 w-3" />
+                                Add {h.handle} as Alt
+                              </button>
+                            ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Per-handle filter pills */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setHandleFilter('all')}
+                      className={`rounded-[3px] border px-2 py-0.5 font-mono text-[10px] font-semibold transition cursor-pointer ${
+                        handleFilter === 'all'
+                          ? 'border-fd-vermilion bg-fd-vermilion text-fd-cream'
+                          : 'border-slate-200 bg-fd-cream-card text-slate-600 hover:border-fd-olive dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki'
+                      }`}
+                    >
+                      All Accounts ({result.matches.length})
+                    </button>
+                    {detectedHandles.map((entry) => {
+                      const isCurrent =
+                        Boolean(activeHandleLower) &&
+                        entry.handle.toLowerCase() === activeHandleLower;
+                      const isSelectedFilter =
+                        handleFilter.toLowerCase() === entry.handle.toLowerCase();
+                      return (
+                        <button
+                          key={entry.handle}
+                          type="button"
+                          onClick={() => setHandleFilter(entry.handle)}
+                          className={`inline-flex items-center gap-1.5 rounded-[3px] border px-2 py-0.5 font-mono text-[10px] font-semibold transition cursor-pointer ${
+                            isSelectedFilter
+                              ? 'border-fd-vermilion bg-fd-vermilion text-fd-cream'
+                              : isCurrent
+                                ? activePilotStyle.pill
+                                : 'border-slate-200 bg-fd-cream-card text-slate-600 hover:border-fd-olive dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki'
+                          }`}
+                        >
+                          <span>{entry.handle}</span>
+                          <span className="opacity-80">({entry.matchCount})</span>
+                        </button>
+                      );
+                    })}
+                    {result.unknownHandleMatchCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setHandleFilter('unknown')}
+                        className={`rounded-[3px] border px-2 py-0.5 font-mono text-[10px] font-semibold transition cursor-pointer ${
+                          handleFilter === 'unknown'
+                            ? 'border-fd-vermilion bg-fd-vermilion text-fd-cream'
+                            : 'border-slate-200 bg-fd-cream-card text-slate-500 hover:border-fd-olive dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-khaki'
+                        }`}
+                      >
+                        Unknown Handle ({result.unknownHandleMatchCount})
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Audit Toolbar */}
               {result.matches.length > 0 && (
                 <div className="space-y-2 rounded-[4px] border border-slate-200 bg-fd-cream-subtle/50 p-2.5 dark:border-fd-steel dark:bg-fd-charcoal/60">
@@ -697,6 +897,7 @@ export function BlueprintLogScanModal({
                         const isExpanded = expandedIds.has(m.blueprint.id);
                         const isFallback = m.matchMethod === 'prefix-fallback';
                         const isNonLive = hasLiveLogs && m.channel !== 'LIVE';
+                        const isOtherAlt = isOtherAccountOnlyMatch(m, activeHandleLower);
                         const rawDiffers =
                           m.rawName.trim().toLowerCase() !== m.blueprint.name.trim().toLowerCase();
 
@@ -768,6 +969,22 @@ export function BlueprintLogScanModal({
 
                               {/* Audit badges */}
                               <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                                {m.handles.length > 0 && (
+                                  <span
+                                    className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                                      isOtherAlt
+                                        ? 'border-amber-500/45 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                                        : 'border-slate-300 bg-fd-cream-subtle text-slate-700 dark:border-fd-steel dark:bg-fd-steel dark:text-fd-cream'
+                                    }`}
+                                    title={
+                                      isOtherAlt
+                                        ? `Only detected in logs for ${m.handles.join(', ')} (not ${activeHandle})`
+                                        : `Detected in logs for: ${m.handles.join(', ')}`
+                                    }
+                                  >
+                                    {isOtherAlt ? `Alt: ${m.handles.join(', ')}` : m.handles.join(', ')}
+                                  </span>
+                                )}
                                 {isNonLive && (
                                   <span className="rounded-[2px] border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-amber-700 dark:text-amber-300">
                                     {m.channel}
@@ -835,7 +1052,8 @@ export function BlueprintLogScanModal({
                                     >
                                       <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-slate-500 dark:text-fd-khaki">
                                         <span className="truncate">
-                                          [{occ.channel}] {occ.sourcePath}
+                                          [{occ.channel}]
+                                          {occ.playerHandle ? ` [@${occ.playerHandle}]` : ''} {occ.sourcePath}
                                           {occ.lineNumber ? `:${occ.lineNumber}` : ''}
                                         </span>
                                         {occ.timestamp && <span>{occ.timestamp}</span>}
@@ -962,8 +1180,8 @@ export function BlueprintLogScanModal({
               >
                 <CheckCircle2 className="h-4 w-4" />
                 {replaceExisting
-                  ? `Replace With ${selectedMatches.length} Blueprint${selectedMatches.length === 1 ? '' : 's'}`
-                  : `Save ${selectedMatches.length} Selected Blueprint${selectedMatches.length === 1 ? '' : 's'}`}
+                  ? `Replace ${activePilotLabel} With ${selectedMatches.length} Blueprint${selectedMatches.length === 1 ? '' : 's'}`
+                  : `Save ${selectedMatches.length} Blueprint${selectedMatches.length === 1 ? '' : 's'}${activeHandle ? ` for ${activeHandle}` : ''}`}
               </button>
             )}
           </div>

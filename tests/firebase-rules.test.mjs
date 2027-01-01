@@ -302,6 +302,103 @@ describe('Firestore Security Rules', () => {
     );
   });
 
+  it('enforces multi-pilot roster & alt subcollection isolation and validation', async () => {
+    // Owner can write valid pilot roster at users/userA/meta/pilots
+    assert.equal(
+      (
+        await fsSet(
+          'users/userA/meta/pilots',
+          {
+            pilots: [
+              { id: 'primary', handle: 'jdellio', accent: 'vermilion', isPrimary: true },
+              { id: 'photonglitch', handle: 'photonglitch', accent: 'sky', isPrimary: false },
+            ],
+            activePilotId: 'primary',
+            updatedAt: '2027-01-01T00:00:00.000Z',
+          },
+          ALICE,
+        )
+      ).status,
+      200,
+    );
+
+    // Owner can write alt pilot ship (with valid storage path) and alt meta/state
+    assert.equal(
+      (
+        await fsSet(
+          'users/userA/pilots/photonglitch/ships/altShip1',
+          {
+            id: 'altShip1',
+            name: 'Drake Vulture',
+            screenshotStoragePath: 'users/userA/screenshots/p_photonglitch_altShip1.jpg',
+          },
+          ALICE,
+        )
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await fsSet(
+          'users/userA/pilots/photonglitch/meta/state',
+          { shoppingList: [], progression: { ownedBlueprints: {} } },
+          ALICE,
+        )
+      ).status,
+      200,
+    );
+
+    // Invalid alt metaId (only 'state' allowed) and invalid pilotId (uppercase/bad chars) denied
+    assert.equal(
+      (await fsSet('users/userA/pilots/photonglitch/meta/arbitrary', { bad: true }, ALICE)).status,
+      403,
+    );
+    assert.equal(
+      (await fsSet('users/userA/pilots/INVALID_UPPER/meta/state', { bad: true }, ALICE)).status,
+      403,
+    );
+
+    // Confused-deputy screenshotStoragePath inside alt pilot ship denied
+    assert.equal(
+      (
+        await fsSet(
+          'users/userA/pilots/photonglitch/ships/altShip2',
+          {
+            id: 'altShip2',
+            name: 'Cutlass Black',
+            screenshotStoragePath: 'users/userB/screenshots/shipB1.png',
+          },
+          ALICE,
+        )
+      ).status,
+      403,
+    );
+
+    // Cross-account access to another user's alt pilot denied
+    assert.equal((await fsGet('users/userB/pilots/alt1/ships/s1', ALICE)).status, 403);
+    assert.equal(
+      (await fsSet('users/userB/pilots/alt1/meta/state', { shoppingList: [] }, ALICE)).status,
+      403,
+    );
+
+    // Blocked user denied access to their own alt pilot subcollections and pilot roster
+    assert.equal(
+      (
+        await fsSet(
+          'users/userBlocked/meta/pilots',
+          { pilots: [{ id: 'primary', handle: 'x' }], activePilotId: 'primary' },
+          BLOCKED,
+        )
+      ).status,
+      403,
+    );
+    assert.equal(
+      (await fsSet('users/userBlocked/pilots/alt1/meta/state', { shoppingList: [] }, BLOCKED))
+        .status,
+      403,
+    );
+  });
+
   it('locks out blocked users while keeping verified admin access working', async () => {
     assert.equal((await fsGet('users/userBlocked', BLOCKED)).status, 200);
     assert.equal(

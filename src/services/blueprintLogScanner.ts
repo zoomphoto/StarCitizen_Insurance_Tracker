@@ -23,6 +23,15 @@ export interface BlueprintLogOccurrence {
   parseSource: BlueprintParseSource;
   lineNumber?: number;
   rawLine?: string;
+  playerHandle?: string;
+  accountId?: string;
+}
+
+export interface BlueprintDetectedHandleSummary {
+  handle: string;
+  matchCount: number;
+  occurrenceCount: number;
+  logFileCount: number;
 }
 
 export interface BlueprintLogMatch {
@@ -36,6 +45,9 @@ export interface BlueprintLogMatch {
   matchMethod: BlueprintMatchMethod;
   lineNumber?: number;
   rawLine?: string;
+  /** Distinct Star Citizen player handles observed unlocking this blueprint across scanned logs */
+  handles: string[];
+  primaryHandle?: string;
   occurrences: BlueprintLogOccurrence[];
   ambiguousCandidates?: string[];
 }
@@ -50,6 +62,10 @@ export interface BlueprintLogScanResult {
   logFilesFound: number;
   skippedFiles: number;
   channelsDetected: BlueprintLogChannel[];
+  /** Star Citizen player handles detected in logs that yielded blueprint matches */
+  detectedHandles: BlueprintDetectedHandleSummary[];
+  /** Number of matched blueprints with no detected player handle on any occurrence */
+  unknownHandleMatchCount: number;
   matches: BlueprintLogMatch[];
   unmatchedNames: string[];
   unmatchedEntries: BlueprintUnmatchedEntry[];
@@ -175,9 +191,99 @@ export interface ParsedBlueprintLine {
   parseSource: BlueprintParseSource;
   lineNumber?: number;
   rawLine?: string;
+  playerHandle?: string;
+  accountId?: string;
+}
+
+export interface LogSessionHandle {
+  handle: string;
+  accountId?: string;
+  lineNumber: number;
 }
 
 const TIMESTAMP_PREFIX_RE = /^<(\d{4}-\d{2}-\d{2}T[\d:.]+Z?)>/;
+
+// Authoritative SC 3.23–4.x character login status line:
+// <2026-...> [Notice] <AccountLoginCharacterStatus_Character> Character: ... - accountId 5192586 - name jdellio - state STATE_CURRENT
+const CHAR_STATUS_WITH_ACCOUNT_RE =
+  /<AccountLoginCharacterStatus_Character>[^\r\n]*?\baccountId\s+(\d+)\s*-\s*name\s+([A-Za-z0-9_-]{2,48})(?=\s+-|\s|$)/i;
+const CHAR_STATUS_NAME_ONLY_RE =
+  /<AccountLoginCharacterStatus_Character>[^\r\n]*?\bname\s+([A-Za-z0-9_-]{2,48})(?=\s+-|\s|$)/i;
+
+// Modern & legacy CIG auth login handle lines:
+// [CompleteAuthentication] {success} Fully authenticated : handle[jdellio]
+// [CIG-net] User Login Success - Handle[jdellio]
+const AUTH_HANDLE_BRACKET_RE =
+  /(?:Fully authenticated|User Login Success|CompleteAuthentication|CLoginSession|Login\s+Success)[^\r\n]*?\bhandle\[([A-Za-z0-9_-]{2,48})\]/i;
+
+// Fallback nickname/handle pattern if primary login headers were truncated
+const FALLBACK_NICKNAME_RE = /\bnickname=["']([A-Za-z0-9_-]{2,48})["']/i;
+
+/**
+ * Extracts Star Citizen login session handles (with line numbers) from a Game.log text.
+ * Supports SC 4.x `<AccountLoginCharacterStatus_Character>`, `[CompleteAuthentication] handle[...]`,
+ * legacy `User Login Success - Handle[...]`, and `nickname="..."` fallbacks.
+ */
+export function extractLogSessionHandles(lines: string[]): LogSessionHandle[] {
+  const primary: LogSessionHandle[] = [];
+  const fallback: LogSessionHandle[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line) continue;
+
+    if (line.includes('AccountLoginCharacterStatus_Character')) {
+      const mWithAcc = CHAR_STATUS_WITH_ACCOUNT_RE.exec(line);
+      if (mWithAcc) {
+        primary.push({
+          handle: mWithAcc[2].trim(),
+          accountId: mWithAcc[1].trim(),
+          lineNumber: i + 1,
+        });
+        continue;
+      }
+      const mName = CHAR_STATUS_NAME_ONLY_RE.exec(line);
+      if (mName) {
+        primary.push({ handle: mName[1].trim(), lineNumber: i + 1 });
+        continue;
+      }
+    }
+
+    if (line.includes('handle[') || line.includes('Handle[')) {
+      const mAuth = AUTH_HANDLE_BRACKET_RE.exec(line);
+      if (mAuth) {
+        primary.push({ handle: mAuth[1].trim(), lineNumber: i + 1 });
+        continue;
+      }
+    }
+
+    if (primary.length === 0 && line.includes('nickname=')) {
+      const mNick = FALLBACK_NICKNAME_RE.exec(line);
+      if (mNick) {
+        fallback.push({ handle: mNick[1].trim(), lineNumber: i + 1 });
+      }
+    }
+  }
+
+  return primary.length > 0 ? primary : fallback;
+}
+
+function resolveSessionHandleAtLine(
+  sessions: LogSessionHandle[],
+  lineNumber: number,
+): LogSessionHandle | undefined {
+  if (sessions.length === 0) return undefined;
+  let active: LogSessionHandle | undefined;
+  for (const s of sessions) {
+    if (s.lineNumber <= lineNumber) {
+      active = s;
+    } else {
+      break;
+    }
+  }
+  // If login header appeared after (rare log format), fall back to the first session in the file
+  return active ?? sessions[0];
+}
 
 /**
  * Matches Star Citizen's `Received Blueprint: ...` notification format while preserving embedded
@@ -240,6 +346,7 @@ export function parseBlueprintNamesFromText(
   }
 
   const lines = text.split(/\r?\n/);
+  const sessions = lowerFile.endsWith('.log') ? extractLogSessionHandles(lines) : [];
   let foundLogStyle = false;
 
   for (let i = 0; i < lines.length; i++) {
@@ -256,8 +363,12 @@ export function parseBlueprintNamesFromText(
     const tsMatch = TIMESTAMP_PREFIX_RE.exec(line.trimStart());
     const timestamp = tsMatch?.[1] || undefined;
     const trimmedLine = line.trim().slice(0, 320);
+    const session = resolveSessionHandleAtLine(sessions, i + 1);
+    const playerHandle = session?.handle;
+    const accountId = session?.accountId;
 
-    const key = rawName.toLowerCase();
+    // Deduplicate per (rawName, playerHandle) so concatenated logs with multiple alts preserve both
+    const key = `${rawName.toLowerCase()}::${(playerHandle || '').toLowerCase()}`;
     const prev = results.get(key);
     const isNotificationAdd = line.includes('SHUDEvent_OnNotification');
     const prevIsNotificationAdd = Boolean(prev?.rawLine?.includes('SHUDEvent_OnNotification'));
@@ -273,6 +384,8 @@ export function parseBlueprintNamesFromText(
         parseSource: 'log',
         lineNumber: i + 1,
         rawLine: trimmedLine,
+        ...(playerHandle ? { playerHandle } : {}),
+        ...(accountId ? { accountId } : {}),
       });
     }
   }
@@ -403,11 +516,19 @@ export function matchBlueprintNamesToCatalog(
           matchMethod,
           lineNumber: occ.lineNumber,
           rawLine: occ.rawLine,
+          handles: occ.playerHandle ? [occ.playerHandle] : [],
+          ...(occ.playerHandle ? { primaryHandle: occ.playerHandle } : {}),
           occurrences: [occ],
           ...(ambiguousCandidates ? { ambiguousCandidates } : {}),
         });
       } else {
         existing.occurrences.push(occ);
+        if (
+          occ.playerHandle &&
+          !existing.handles.some((h) => h.toLowerCase() === occ.playerHandle!.toLowerCase())
+        ) {
+          existing.handles.push(occ.playerHandle);
+        }
 
         // Prefer LIVE over PTU/EPTU, better match method, then earliest timestamp for the primary display record
         const isBetterChannel = channelRank[occ.channel] < channelRank[existing.channel];
@@ -429,6 +550,9 @@ export function matchBlueprintNamesToCatalog(
           existing.matchMethod = matchMethod;
           existing.lineNumber = occ.lineNumber;
           existing.rawLine = occ.rawLine;
+          if (occ.playerHandle) {
+            existing.primaryHandle = occ.playerHandle;
+          }
           if (ambiguousCandidates) {
             existing.ambiguousCandidates = ambiguousCandidates;
           } else if (matchMethod !== 'prefix-fallback') {
@@ -450,8 +574,9 @@ export function matchBlueprintNamesToCatalog(
     }
   }
 
-  // Sort each match's occurrences chronologically (oldest first)
+  // Sort each match's occurrences chronologically (oldest first) and sort handles alphabetically
   for (const m of matchedById.values()) {
+    m.handles.sort((a, b) => a.localeCompare(b));
     m.occurrences.sort((a, b) => {
       if (a.timestamp && b.timestamp) return a.timestamp.localeCompare(b.timestamp);
       if (a.timestamp) return -1;
@@ -535,6 +660,8 @@ export async function scanBlueprintFiles(
               parseSource: item.parseSource,
               lineNumber: item.lineNumber,
               rawLine: item.rawLine,
+              ...(item.playerHandle ? { playerHandle: item.playerHandle } : {}),
+              ...(item.accountId ? { accountId: item.accountId } : {}),
             });
           }
         } catch {
@@ -557,6 +684,45 @@ export async function scanBlueprintFiles(
     catalog,
   );
 
+  // Build per-handle summary stats from matched blueprints
+  const handleStats = new Map<
+    string,
+    { handle: string; matchIds: Set<string>; occurrenceCount: number; logFiles: Set<string> }
+  >();
+  let unknownHandleMatchCount = 0;
+
+  for (const m of matches) {
+    if (m.handles.length === 0) {
+      unknownHandleMatchCount++;
+    }
+    for (const occ of m.occurrences) {
+      if (!occ.playerHandle) continue;
+      const key = occ.playerHandle.toLowerCase();
+      let entry = handleStats.get(key);
+      if (!entry) {
+        entry = {
+          handle: occ.playerHandle,
+          matchIds: new Set(),
+          occurrenceCount: 0,
+          logFiles: new Set(),
+        };
+        handleStats.set(key, entry);
+      }
+      entry.matchIds.add(m.blueprint.id);
+      entry.occurrenceCount++;
+      entry.logFiles.add(occ.sourcePath);
+    }
+  }
+
+  const detectedHandles: BlueprintDetectedHandleSummary[] = Array.from(handleStats.values())
+    .map((s) => ({
+      handle: s.handle,
+      matchCount: s.matchIds.size,
+      occurrenceCount: s.occurrenceCount,
+      logFileCount: s.logFiles.size,
+    }))
+    .sort((a, b) => b.matchCount - a.matchCount || a.handle.localeCompare(b.handle));
+
   const channelOrder: BlueprintLogChannel[] = ['LIVE', 'HOTFIX', 'PTU', 'EPTU', 'OTHER'];
   const channelsDetected = channelOrder.filter((ch) => channelsSet.has(ch));
 
@@ -565,6 +731,8 @@ export async function scanBlueprintFiles(
     logFilesFound: scannable.length,
     skippedFiles,
     channelsDetected,
+    detectedHandles,
+    unknownHandleMatchCount,
     matches,
     unmatchedNames,
     unmatchedEntries,
@@ -641,6 +809,8 @@ export function formatBlueprintScanAuditReport(
         filesScanned: result.filesScanned,
         skippedFiles: result.skippedFiles,
         channelsDetected: result.channelsDetected,
+        detectedHandles: result.detectedHandles,
+        unknownHandleMatchCount: result.unknownHandleMatchCount,
         matchedCount: result.matches.length,
         unmatchedCount: result.unmatchedEntries.length,
         matches: result.matches.map((m) => ({
@@ -652,6 +822,7 @@ export function formatBlueprintScanAuditReport(
           matchMethod: m.matchMethod,
           channel: m.channel,
           parseSource: m.parseSource,
+          playerHandles: m.handles,
           rawName: m.rawName,
           firstSeenAt: m.firstSeenAt ?? null,
           sourcePath: m.sourcePath,
@@ -673,6 +844,7 @@ export function formatBlueprintScanAuditReport(
     'Blueprint ID',
     'Category',
     'Already Owned',
+    'Player Handles',
     'Match Method',
     'Channel',
     'Parse Source',
@@ -693,6 +865,7 @@ export function formatBlueprintScanAuditReport(
       m.blueprint.id,
       `${m.blueprint.category} / ${m.blueprint.subType}`,
       ownedBlueprints[m.blueprint.id] ? 'Yes' : 'No',
+      m.handles.join('; '),
       m.matchMethod,
       m.channel,
       m.parseSource,
@@ -707,12 +880,16 @@ export function formatBlueprintScanAuditReport(
 
   for (const u of result.unmatchedEntries) {
     const first = u.occurrences[0];
+    const uHandles = Array.from(
+      new Set(u.occurrences.map((o) => o.playerHandle).filter((h): h is string => Boolean(h))),
+    );
     rows.push([
       'UNMATCHED',
       '',
       '',
       '',
       '',
+      uHandles.join('; '),
       'unmatched',
       first?.channel ?? '',
       first?.parseSource ?? '',

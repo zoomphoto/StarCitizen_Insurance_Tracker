@@ -1,19 +1,32 @@
 import { Database, Download, Loader2, RefreshCw, Upload, X } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { exportHangarSnapshot, parseHangarSnapshot } from '../services/storage';
+import {
+  exportHangarSnapshot,
+  parseHangarSnapshot,
+  type StoredRsiMeta,
+} from '../services/storage';
 import { fetchVehicleStockByUuid } from '../services/wikiApi';
-import type { ShipStockProfile, ShoppingListItem, TrackedShip } from '../types';
+import type {
+  ShipStockProfile,
+  ShoppingListItem,
+  TrackedShip,
+  UserProgressionState,
+} from '../types';
 
 interface DataDrawerProps {
   ships: TrackedShip[];
   stockCache: Record<string, ShipStockProfile>;
   shoppingList: ShoppingListItem[];
+  rsiMeta?: StoredRsiMeta;
+  progression?: UserProgressionState;
+  activePilotLabel?: string;
   isCloudSignedIn?: boolean;
   onCacheStock: (profile: ShipStockProfile) => void;
   onImportSnapshot: (
     ships: TrackedShip[],
     cache: Record<string, ShipStockProfile>,
     shoppingList?: ShoppingListItem[],
+    progression?: UserProgressionState,
   ) => void;
   onClose: () => void;
 }
@@ -22,6 +35,9 @@ export function DataDrawer({
   ships,
   stockCache,
   shoppingList,
+  rsiMeta,
+  progression,
+  activePilotLabel,
   isCloudSignedIn = false,
   onCacheStock,
   onImportSnapshot,
@@ -34,15 +50,24 @@ export function DataDrawer({
   const cachedList = Object.values(stockCache).sort((a, b) => a.name.localeCompare(b.name));
 
   const handleExport = () => {
-    const json = exportHangarSnapshot(ships, stockCache, shoppingList);
+    const json = exportHangarSnapshot(ships, stockCache, shoppingList, {
+      pilotHandle: activePilotLabel,
+      rsiMeta,
+      progression,
+    });
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
+    const safePilot = activePilotLabel
+      ? `-${activePilotLabel.toLowerCase().replace(/[^a-z0-9_-]+/g, '')}`
+      : '';
     a.href = url;
-    a.download = `fleetdock-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `fleetdock-backup${safePilot}-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    setStatusMsg('Backup JSON downloaded (includes ships, stock cache, and manifest).');
+    setStatusMsg(
+      `Backup JSON downloaded${activePilotLabel ? ` for ${activePilotLabel}` : ''} (includes ships, stock cache, manifest, and progression).`,
+    );
   };
 
   const handleImportFile = (file: File) => {
@@ -55,8 +80,10 @@ export function DataDrawer({
     reader.onload = () => {
       try {
         const snap = parseHangarSnapshot(reader.result as string);
-        onImportSnapshot(snap.ships, snap.stockCache, snap.shoppingList);
-        setStatusMsg(`Imported ${snap.ships.length} ships successfully.`);
+        onImportSnapshot(snap.ships, snap.stockCache, snap.shoppingList, snap.progression);
+        setStatusMsg(
+          `Imported ${snap.ships.length} ships${activePilotLabel ? ` into ${activePilotLabel}` : ''} successfully.`,
+        );
       } catch (err) {
         setStatusMsg(err instanceof Error ? err.message : 'Invalid backup file.');
       }
@@ -116,10 +143,12 @@ export function DataDrawer({
           <div className="rounded-[4px] border border-slate-200 bg-fd-cream p-5 dark:border-fd-steel dark:bg-fd-charcoal/70">
             <h3 className="font-display text-sm font-bold uppercase tracking-[0.05em] text-fd-charcoal dark:text-fd-cream">
               Backup &amp; Portability
+              {activePilotLabel ? ` (${activePilotLabel})` : ''}
             </h3>
             <p className="mt-1 text-xs text-slate-500 dark:text-fd-khaki">
-              Export your tracked ships and cached Wiki stock profiles as JSON so you can move
-              between local dev and production anytime.
+              Export {activePilotLabel ? `${activePilotLabel}'s` : 'your'} tracked ships, progression,
+              manifest, and cached Wiki stock profiles as JSON so you can move between local dev and
+              production anytime.
             </p>
             <div className="mt-4 flex flex-wrap gap-2.5">
               <button

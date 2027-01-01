@@ -417,6 +417,33 @@ export interface ShoppingListItem {
   installedAt?: string;
 }
 
+export type PilotAccent = 'vermilion' | 'olive' | 'sky' | 'amber' | 'violet';
+
+export interface PilotProfile {
+  /** 'primary' for the original/default hangar; deterministic slug ID (e.g. 'photonglitch') for alts */
+  id: string;
+  /** Star Citizen in-game handle (e.g. 'jdellio', 'photonglitch'), used for UI display and Game.log matching */
+  handle: string;
+  /** Optional short role label (e.g. 'Main', 'Hauler Alt') */
+  label?: string;
+  accent: PilotAccent;
+  isPrimary: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface PilotRosterState {
+  pilots: PilotProfile[];
+  activePilotId: string;
+}
+
+export interface AltPilotBlueprintSummary {
+  pilotId: string;
+  handle: string;
+  accent: PilotAccent;
+  ownedBlueprintIds: Set<string>;
+}
+
 export interface CloudUserProfile {
   uid: string;
   email: string | null;

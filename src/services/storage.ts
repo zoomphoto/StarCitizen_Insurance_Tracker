@@ -1,7 +1,11 @@
 import { SEED_SHIPS, SEED_STOCK_PROFILES } from '../data/seedData';
 import type {
+  AltPilotBlueprintSummary,
   BlueprintCategory,
   ComponentCategory,
+  PilotAccent,
+  PilotProfile,
+  PilotRosterState,
   ShipStockProfile,
   ShoppingListItem,
   TrackedShip,
@@ -11,11 +15,16 @@ import { DEFAULT_PROGRESSION_STATE, type SliderMode } from './progression';
 import { sanitizeScreenshotUrl, sanitizeWikiUrl } from './security';
 import { ensureShipSlugs } from './slugs';
 
+export const PRIMARY_PILOT_ID = 'primary';
+export const MAX_PILOTS = 15;
+
 const SHIPS_STORAGE_KEY = 'hangar_ledger_ships_v1';
 const STOCK_CACHE_KEY = 'hangar_ledger_stock_cache_v1';
 const SHOPPING_LIST_KEY = 'hangar_ledger_shopping_v1';
 const RSI_META_KEY = 'hangar_ledger_rsi_meta_v1';
 const PROGRESSION_STORAGE_KEY = 'hangar_ledger_progression_v1';
+const PILOTS_STORAGE_KEY = 'hangar_ledger_pilots_v1';
+const LAST_CLOUD_UID_KEY = 'hangar_ledger_last_cloud_uid_v1';
 const FLEET_VIEW_PREFS_KEY = 'hangar_ledger_fleet_view_v1';
 const FLEET_SEARCH_SESSION_KEY = 'hangar_ledger_fleet_search_v1';
 const REPUTATION_VIEW_PREFS_KEY = 'hangar_ledger_reputation_view_v1';
@@ -25,6 +34,266 @@ const PART_FINDER_VIEW_PREFS_KEY = 'hangar_ledger_part_finder_view_v1';
 const SHOPPING_VIEW_PREFS_KEY = 'hangar_ledger_shopping_view_v1';
 const SHIP_DETAIL_VIEW_PREFS_KEY = 'hangar_ledger_ship_detail_view_v1';
 const ADMIN_VIEW_PREFS_KEY = 'hangar_ledger_admin_view_v1';
+
+const VALID_PILOT_ACCENTS: ReadonlySet<PilotAccent> = new Set([
+  'vermilion',
+  'olive',
+  'sky',
+  'amber',
+  'violet',
+]);
+
+export function isValidPilotId(id: string | null | undefined): boolean {
+  if (!id || typeof id !== 'string') return false;
+  return /^[a-z0-9][a-z0-9_-]{0,31}$/.test(id);
+}
+
+export function normalizePilotHandle(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ').slice(0, 48);
+}
+
+export function slugifyPilotId(handle: string): string {
+  const cleaned = handle
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
+    .slice(0, 28);
+  if (!cleaned || cleaned === PRIMARY_PILOT_ID) {
+    return `alt-${Date.now().toString(36).slice(-6)}`;
+  }
+  return cleaned;
+}
+
+export function createUniquePilotId(handle: string, existingIds: Iterable<string>): string {
+  const taken = new Set<string>([PRIMARY_PILOT_ID]);
+  for (const id of existingIds) taken.add(id.toLowerCase());
+  const base = slugifyPilotId(handle);
+  if (!taken.has(base)) return base;
+  for (let i = 2; i < 100; i++) {
+    const suffix = `-${i}`;
+    const candidate = `${base.slice(0, 32 - suffix.length)}${suffix}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `alt-${Date.now().toString(36).slice(-6)}`;
+}
+
+function pilotShipsKey(pilotId: string): string {
+  return pilotId === PRIMARY_PILOT_ID || !isValidPilotId(pilotId)
+    ? SHIPS_STORAGE_KEY
+    : `hangar_ledger_pilot_${pilotId}_ships_v1`;
+}
+
+function pilotShoppingKey(pilotId: string): string {
+  return pilotId === PRIMARY_PILOT_ID || !isValidPilotId(pilotId)
+    ? SHOPPING_LIST_KEY
+    : `hangar_ledger_pilot_${pilotId}_shopping_v1`;
+}
+
+function pilotRsiMetaKey(pilotId: string): string {
+  return pilotId === PRIMARY_PILOT_ID || !isValidPilotId(pilotId)
+    ? RSI_META_KEY
+    : `hangar_ledger_pilot_${pilotId}_rsi_meta_v1`;
+}
+
+function pilotProgressionKey(pilotId: string): string {
+  return pilotId === PRIMARY_PILOT_ID || !isValidPilotId(pilotId)
+    ? PROGRESSION_STORAGE_KEY
+    : `hangar_ledger_pilot_${pilotId}_progression_v1`;
+}
+
+export function createDefaultPilotRoster(initialHandle = ''): PilotRosterState {
+  const now = new Date().toISOString();
+  return {
+    pilots: [
+      {
+        id: PRIMARY_PILOT_ID,
+        handle: normalizePilotHandle(initialHandle),
+        label: 'Main',
+        accent: 'vermilion',
+        isPrimary: true,
+        createdAt: now,
+      },
+    ],
+    activePilotId: PRIMARY_PILOT_ID,
+  };
+}
+
+export function sanitizePilotRoster(
+  raw: unknown,
+  fallbackPrimaryHandle = '',
+): PilotRosterState {
+  const now = new Date().toISOString();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return createDefaultPilotRoster(fallbackPrimaryHandle);
+  }
+  const obj = raw as Partial<PilotRosterState>;
+  const rawPilots = Array.isArray(obj.pilots) ? obj.pilots.slice(0, MAX_PILOTS) : [];
+  const pilots: PilotProfile[] = [];
+  const seenIds = new Set<string>();
+
+  for (const entry of rawPilots) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const rec = entry as Partial<PilotProfile>;
+    const rawId = typeof rec.id === 'string' ? rec.id.trim().toLowerCase() : '';
+    if (!isValidPilotId(rawId) || seenIds.has(rawId)) continue;
+    seenIds.add(rawId);
+    const isPrimary = rawId === PRIMARY_PILOT_ID;
+    const handle = normalizePilotHandle(typeof rec.handle === 'string' ? rec.handle : '');
+    const label =
+      typeof rec.label === 'string' && rec.label.trim()
+        ? rec.label.trim().slice(0, 32)
+        : isPrimary
+          ? 'Main'
+          : undefined;
+    const accent: PilotAccent =
+      rec.accent && VALID_PILOT_ACCENTS.has(rec.accent)
+        ? rec.accent
+        : isPrimary
+          ? 'vermilion'
+          : 'sky';
+    pilots.push({
+      id: rawId,
+      handle,
+      ...(label ? { label } : {}),
+      accent,
+      isPrimary,
+      createdAt: typeof rec.createdAt === 'string' && rec.createdAt ? rec.createdAt : now,
+      ...(typeof rec.updatedAt === 'string' && rec.updatedAt ? { updatedAt: rec.updatedAt } : {}),
+    });
+  }
+
+  // Ensure primary pilot always exists at index 0
+  const primaryIdx = pilots.findIndex((p) => p.id === PRIMARY_PILOT_ID);
+  if (primaryIdx === -1) {
+    pilots.unshift({
+      id: PRIMARY_PILOT_ID,
+      handle: normalizePilotHandle(fallbackPrimaryHandle),
+      label: 'Main',
+      accent: 'vermilion',
+      isPrimary: true,
+      createdAt: now,
+    });
+  } else if (primaryIdx > 0) {
+    const [primary] = pilots.splice(primaryIdx, 1);
+    pilots.unshift(primary);
+  }
+
+  if (!pilots[0].handle && fallbackPrimaryHandle) {
+    pilots[0] = { ...pilots[0], handle: normalizePilotHandle(fallbackPrimaryHandle) };
+  }
+
+  const requestedActive =
+    typeof obj.activePilotId === 'string' ? obj.activePilotId.trim().toLowerCase() : '';
+  const activePilotId = pilots.some((p) => p.id === requestedActive)
+    ? requestedActive
+    : PRIMARY_PILOT_ID;
+
+  return { pilots, activePilotId };
+}
+
+export function loadPilotRoster(fallbackPrimaryHandle?: string): PilotRosterState {
+  const seedHandle = fallbackPrimaryHandle ?? loadRsiMeta(PRIMARY_PILOT_ID)?.handle ?? '';
+  try {
+    const raw = localStorage.getItem(PILOTS_STORAGE_KEY);
+    if (!raw) return createDefaultPilotRoster(seedHandle);
+    return sanitizePilotRoster(JSON.parse(raw), seedHandle);
+  } catch {
+    return createDefaultPilotRoster(seedHandle);
+  }
+}
+
+export function savePilotRoster(roster: PilotRosterState): void {
+  try {
+    localStorage.setItem(PILOTS_STORAGE_KEY, JSON.stringify(roster));
+  } catch {
+    // Ignore quota error
+  }
+}
+
+export function deletePilotLocalData(pilotId: string): void {
+  if (!pilotId || pilotId === PRIMARY_PILOT_ID || !isValidPilotId(pilotId)) return;
+  try {
+    localStorage.removeItem(pilotShipsKey(pilotId));
+    localStorage.removeItem(pilotShoppingKey(pilotId));
+    localStorage.removeItem(pilotRsiMetaKey(pilotId));
+    localStorage.removeItem(pilotProgressionKey(pilotId));
+  } catch {
+    // Ignore
+  }
+}
+
+export function getLastCloudUid(): string | null {
+  try {
+    const val = localStorage.getItem(LAST_CLOUD_UID_KEY);
+    return val && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setLastCloudUid(uid: string | null): void {
+  try {
+    if (!uid) {
+      localStorage.removeItem(LAST_CLOUD_UID_KEY);
+    } else {
+      localStorage.setItem(LAST_CLOUD_UID_KEY, uid);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+/**
+ * Clears all cloud-synced user pilot data from localStorage on sign-out so a
+ * subsequent login under a different Firebase account never inherits stale local state.
+ */
+export function clearAllUserLocalDataOnSignOut(pilots: PilotProfile[] = []): void {
+  try {
+    const ids = new Set<string>([PRIMARY_PILOT_ID, ...pilots.map((p) => p.id)]);
+    for (const id of ids) {
+      localStorage.removeItem(pilotShipsKey(id));
+      localStorage.removeItem(pilotShoppingKey(id));
+      localStorage.removeItem(pilotRsiMetaKey(id));
+      localStorage.removeItem(pilotProgressionKey(id));
+    }
+    // Also clean up any orphaned alt pilot keys
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('hangar_ledger_pilot_')) {
+        keysToRemove.push(k);
+      }
+    }
+    for (const k of keysToRemove) {
+      localStorage.removeItem(k);
+    }
+    localStorage.removeItem(PILOTS_STORAGE_KEY);
+    localStorage.removeItem(LAST_CLOUD_UID_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadAltPilotBlueprintsLocal(
+  pilots: PilotProfile[],
+  excludePilotId: string,
+): AltPilotBlueprintSummary[] {
+  const summaries: AltPilotBlueprintSummary[] = [];
+  for (const pilot of pilots) {
+    if (pilot.id === excludePilotId) continue;
+    const prog = loadProgressionState(pilot.id);
+    const ownedIds = new Set(Object.keys(prog.ownedBlueprints || {}));
+    if (ownedIds.size === 0) continue;
+    summaries.push({
+      pilotId: pilot.id,
+      handle: pilot.handle || pilot.label || pilot.id,
+      accent: pilot.accent,
+      ownedBlueprintIds: ownedIds,
+    });
+  }
+  return summaries;
+}
 
 export type FleetFilter =
   | 'all'
@@ -75,23 +344,29 @@ export interface StoredRsiMeta {
 export interface HangarDataSnapshot {
   version: number;
   exportedAt: string;
+  pilotHandle?: string;
   ships: TrackedShip[];
   stockCache: Record<string, ShipStockProfile>;
   shoppingList?: ShoppingListItem[];
+  rsiMeta?: StoredRsiMeta;
+  progression?: UserProgressionState;
 }
 
-export function loadShips(): TrackedShip[] {
+export function loadShips(pilotId: string = PRIMARY_PILOT_ID): TrackedShip[] {
+  const key = pilotShipsKey(pilotId);
+  const isPrimary = pilotId === PRIMARY_PILOT_ID;
   try {
-    const raw = localStorage.getItem(SHIPS_STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) {
+      if (!isPrimary) return [];
       const seeded = ensureShipSlugs(SEED_SHIPS);
-      localStorage.setItem(SHIPS_STORAGE_KEY, JSON.stringify(seeded));
+      localStorage.setItem(key, JSON.stringify(seeded));
       return seeded;
     }
     const parsed = JSON.parse(raw);
-    return ensureShipSlugs(Array.isArray(parsed) ? parsed : SEED_SHIPS);
+    return ensureShipSlugs(Array.isArray(parsed) ? parsed : isPrimary ? SEED_SHIPS : []);
   } catch {
-    return ensureShipSlugs(SEED_SHIPS);
+    return isPrimary ? ensureShipSlugs(SEED_SHIPS) : [];
   }
 }
 
@@ -102,29 +377,30 @@ const EVICTABLE_CACHE_KEYS = [
   'hangar_ledger_component_catalog_v2',
 ];
 
-export function saveShips(ships: TrackedShip[]): void {
+export function saveShips(ships: TrackedShip[], pilotId: string = PRIMARY_PILOT_ID): void {
+  const key = pilotShipsKey(pilotId);
   // Never keep huge inline base64 previews in localStorage when a cloud screenshotUrl exists
   const compact = ships.map((s) =>
     s.screenshotUrl && s.screenshotDataUrl ? { ...s, screenshotDataUrl: undefined } : s,
   );
   try {
-    localStorage.setItem(SHIPS_STORAGE_KEY, JSON.stringify(compact));
+    localStorage.setItem(key, JSON.stringify(compact));
   } catch (err) {
     console.warn('Storage quota warning, retrying without large screenshot previews:', err);
     const trimmed = compact.map((s) => ({ ...s, screenshotDataUrl: undefined }));
     try {
-      localStorage.setItem(SHIPS_STORAGE_KEY, JSON.stringify(trimmed));
+      localStorage.setItem(key, JSON.stringify(trimmed));
     } catch {
       // Last resort: evict large disposable API caches and retry
-      for (const key of EVICTABLE_CACHE_KEYS) {
+      for (const evictKey of EVICTABLE_CACHE_KEYS) {
         try {
-          localStorage.removeItem(key);
+          localStorage.removeItem(evictKey);
         } catch {
           // ignore
         }
       }
       try {
-        localStorage.setItem(SHIPS_STORAGE_KEY, JSON.stringify(trimmed));
+        localStorage.setItem(key, JSON.stringify(trimmed));
       } catch {
         // ignore
       }
@@ -185,9 +461,9 @@ export function saveStockCache(cache: Record<string, ShipStockProfile>): void {
   }
 }
 
-export function loadShoppingList(): ShoppingListItem[] {
+export function loadShoppingList(pilotId: string = PRIMARY_PILOT_ID): ShoppingListItem[] {
   try {
-    const raw = localStorage.getItem(SHOPPING_LIST_KEY);
+    const raw = localStorage.getItem(pilotShoppingKey(pilotId));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -196,17 +472,20 @@ export function loadShoppingList(): ShoppingListItem[] {
   }
 }
 
-export function saveShoppingList(items: ShoppingListItem[]): void {
+export function saveShoppingList(
+  items: ShoppingListItem[],
+  pilotId: string = PRIMARY_PILOT_ID,
+): void {
   try {
-    localStorage.setItem(SHOPPING_LIST_KEY, JSON.stringify(items));
+    localStorage.setItem(pilotShoppingKey(pilotId), JSON.stringify(items));
   } catch {
     // Ignore quota error
   }
 }
 
-export function loadRsiMeta(): StoredRsiMeta | undefined {
+export function loadRsiMeta(pilotId: string = PRIMARY_PILOT_ID): StoredRsiMeta | undefined {
   try {
-    const raw = localStorage.getItem(RSI_META_KEY);
+    const raw = localStorage.getItem(pilotRsiMetaKey(pilotId));
     if (!raw) return undefined;
     return JSON.parse(raw) as StoredRsiMeta;
   } catch {
@@ -214,21 +493,27 @@ export function loadRsiMeta(): StoredRsiMeta | undefined {
   }
 }
 
-export function saveRsiMeta(meta: StoredRsiMeta | undefined): void {
+export function saveRsiMeta(
+  meta: StoredRsiMeta | undefined,
+  pilotId: string = PRIMARY_PILOT_ID,
+): void {
+  const key = pilotRsiMetaKey(pilotId);
   try {
     if (!meta) {
-      localStorage.removeItem(RSI_META_KEY);
+      localStorage.removeItem(key);
     } else {
-      localStorage.setItem(RSI_META_KEY, JSON.stringify(meta));
+      localStorage.setItem(key, JSON.stringify(meta));
     }
   } catch {
     // Ignore quota error
   }
 }
 
-export function loadProgressionState(): UserProgressionState {
+export function loadProgressionState(
+  pilotId: string = PRIMARY_PILOT_ID,
+): UserProgressionState {
   try {
-    const raw = localStorage.getItem(PROGRESSION_STORAGE_KEY);
+    const raw = localStorage.getItem(pilotProgressionKey(pilotId));
     if (!raw) return { ...DEFAULT_PROGRESSION_STATE };
     const parsed = JSON.parse(raw) as Partial<UserProgressionState>;
     return {
@@ -255,9 +540,12 @@ export function loadProgressionState(): UserProgressionState {
   }
 }
 
-export function saveProgressionState(state: UserProgressionState): void {
+export function saveProgressionState(
+  state: UserProgressionState,
+  pilotId: string = PRIMARY_PILOT_ID,
+): void {
   try {
-    localStorage.setItem(PROGRESSION_STORAGE_KEY, JSON.stringify(state));
+    localStorage.setItem(pilotProgressionKey(pilotId), JSON.stringify(state));
   } catch {
     // Ignore quota error
   }
@@ -775,13 +1063,21 @@ export function exportHangarSnapshot(
   ships: TrackedShip[],
   stockCache: Record<string, ShipStockProfile>,
   shoppingList: ShoppingListItem[] = [],
+  options?: {
+    pilotHandle?: string;
+    rsiMeta?: StoredRsiMeta;
+    progression?: UserProgressionState;
+  },
 ): string {
   const snapshot: HangarDataSnapshot = {
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
+    ...(options?.pilotHandle ? { pilotHandle: options.pilotHandle } : {}),
     ships,
     stockCache,
     shoppingList,
+    ...(options?.rsiMeta ? { rsiMeta: options.rsiMeta } : {}),
+    ...(options?.progression ? { progression: options.progression } : {}),
   };
   return JSON.stringify(snapshot, null, 2);
 }
@@ -954,17 +1250,50 @@ export function parseHangarSnapshot(jsonText: string): HangarDataSnapshot {
               typeof it === 'object' &&
               !Array.isArray(it) &&
               typeof (it as Record<string, unknown>).id === 'string' &&
-              typeof (it as Record<string, unknown>).componentName === 'string',
+              (typeof (it as Record<string, unknown>).targetName === 'string' ||
+                typeof (it as Record<string, unknown>).componentName === 'string'),
           ),
       );
+  }
+
+  let sanitizedProgression: UserProgressionState | undefined;
+  if (
+    parsed.progression &&
+    typeof parsed.progression === 'object' &&
+    !Array.isArray(parsed.progression)
+  ) {
+    const rawProg = parsed.progression as Partial<UserProgressionState>;
+    sanitizedProgression = {
+      reputationRanks:
+        rawProg.reputationRanks && typeof rawProg.reputationRanks === 'object'
+          ? rawProg.reputationRanks
+          : {},
+      ownedBlueprints:
+        rawProg.ownedBlueprints && typeof rawProg.ownedBlueprints === 'object'
+          ? rawProg.ownedBlueprints
+          : {},
+      huntingBlueprints: Array.isArray(rawProg.huntingBlueprints)
+        ? rawProg.huntingBlueprints.filter((x): x is string => typeof x === 'string')
+        : [],
+      starredMiningMaterials: Array.isArray(rawProg.starredMiningMaterials)
+        ? rawProg.starredMiningMaterials.filter((x): x is string => typeof x === 'string')
+        : [],
+      ...(typeof rawProg.lastLogScanAt === 'string'
+        ? { lastLogScanAt: rawProg.lastLogScanAt.slice(0, 60) }
+        : {}),
+    };
   }
 
   return {
     version: typeof parsed.version === 'number' && Number.isFinite(parsed.version) ? parsed.version : 1,
     exportedAt:
       typeof parsed.exportedAt === 'string' ? parsed.exportedAt.slice(0, 60) : new Date().toISOString(),
+    ...(typeof parsed.pilotHandle === 'string' && parsed.pilotHandle.trim()
+      ? { pilotHandle: normalizePilotHandle(parsed.pilotHandle) }
+      : {}),
     ships: sanitizedShips,
     stockCache: sanitizedStockCache,
     shoppingList: sanitizedShopping,
+    ...(sanitizedProgression ? { progression: sanitizedProgression } : {}),
   };
 }

@@ -67,6 +67,18 @@ service cloud.firestore {
                 && request.resource.data.screenshotStoragePath.matches('^users/' + userId + '/screenshots/[A-Za-z0-9_-]+\\.(png|jpg|jpeg|webp)$')));
     }
 
+    function validPilotId(pilotId) {
+      return pilotId is string && pilotId.matches('^[a-z0-9][a-z0-9_-]{0,31}$');
+    }
+
+    function validPilotRosterWrite() {
+      return request.resource.data.keys().size() <= 5
+        && request.resource.data.get('pilots', []) is list
+        && request.resource.data.get('pilots', []).size() >= 1
+        && request.resource.data.get('pilots', []).size() <= 15
+        && request.resource.data.get('activePilotId', 'primary') is string;
+    }
+
     // Root user profile documents (stats, user directory, and block status)
     match /users/{userId} {
       allow read: if isAdmin() || isOwner(userId);
@@ -80,7 +92,7 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // User hangar ships subcollection (explicit path; validates screenshotStoragePath ownership)
+    // Primary pilot hangar ships subcollection (explicit path; validates screenshotStoragePath ownership)
     match /users/{userId}/ships/{shipId} {
       allow read, delete: if isAdmin()
         || (isOwner(userId) && !isUserBlocked(userId));
@@ -88,10 +100,29 @@ service cloud.firestore {
         || (isOwner(userId) && !isUserBlocked(userId) && validShipWrite(userId));
     }
 
-    // User hangar metadata documents (explicitly restricted to 'state' and 'stockCache')
+    // User metadata documents (explicitly restricted to 'state', 'stockCache', and 'pilots')
     match /users/{userId}/meta/{metaId} {
+      allow read: if isAdmin()
+        || (isOwner(userId) && !isUserBlocked(userId) && metaId in ['state', 'stockCache', 'pilots']);
+      allow write: if isAdmin()
+        || (isOwner(userId)
+            && !isUserBlocked(userId)
+            && (metaId in ['state', 'stockCache']
+                || (metaId == 'pilots' && validPilotRosterWrite())));
+    }
+
+    // Alt pilot hangar ships subcollection (explicit least-privilege path)
+    match /users/{userId}/pilots/{pilotId}/ships/{shipId} {
+      allow read, delete: if isAdmin()
+        || (isOwner(userId) && !isUserBlocked(userId) && validPilotId(pilotId));
+      allow create, update: if isAdmin()
+        || (isOwner(userId) && !isUserBlocked(userId) && validPilotId(pilotId) && validShipWrite(userId));
+    }
+
+    // Alt pilot metadata document (explicitly restricted to 'state')
+    match /users/{userId}/pilots/{pilotId}/meta/{metaId} {
       allow read, write: if isAdmin()
-        || (isOwner(userId) && !isUserBlocked(userId) && metaId in ['state', 'stockCache']);
+        || (isOwner(userId) && !isUserBlocked(userId) && validPilotId(pilotId) && metaId == 'state');
     }
 
     // Collection-group read access for admins (stats & discovering legacy user hangars)

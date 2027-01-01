@@ -152,8 +152,14 @@ describe('Static security posture checks', () => {
       !fsRules.includes('match /users/{userId}/{document=**}'),
       'firestore.rules must not contain wildcard /users/{userId}/{document=**}',
     );
+    assert.ok(
+      !fsRules.includes('match /users/{userId}/pilots/{document=**}'),
+      'firestore.rules must not contain wildcard /users/{userId}/pilots/{document=**}',
+    );
     assert.ok(fsRules.includes('match /users/{userId}/ships/{shipId}'));
     assert.ok(fsRules.includes('match /users/{userId}/meta/{metaId}'));
+    assert.ok(fsRules.includes('match /users/{userId}/pilots/{pilotId}/ships/{shipId}'));
+    assert.ok(fsRules.includes('match /users/{userId}/pilots/{pilotId}/meta/{metaId}'));
 
     const stRules = readFileSync(join(ROOT, 'firebase', 'storage.rules'), 'utf8');
     assert.ok(!stRules.includes("matches('image/.*')"), 'storage.rules must not match image/.* (allows SVG)');
