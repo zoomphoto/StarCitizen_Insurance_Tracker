@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Circle,
   Coins,
   ExternalLink,
   Lock,
@@ -47,6 +48,7 @@ interface MissionsViewProps {
   onOpenMissionDetail: (mission: MissionDefinition) => void;
   onSetRank: (factionId: string, scopeId: string, rankId: string) => void;
   onSelectBlueprint: (blueprintId: string) => void;
+  onToggleOwnedBlueprint: (blueprintId: string) => void;
   onOpenReputation: () => void;
 }
 
@@ -65,6 +67,7 @@ export function MissionsView({
   onOpenMissionDetail,
   onSetRank,
   onSelectBlueprint,
+  onToggleOwnedBlueprint,
   onOpenReputation,
 }: MissionsViewProps) {
   const [initialPrefs] = useState(() => loadMissionsViewPrefs());
@@ -804,8 +807,18 @@ export function MissionsView({
 
                   {mission.blueprintDrops.length > 0 && (
                     <div>
-                      <div className="font-display text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
-                        Possible Blueprint Rewards
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-display text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500 dark:text-fd-khaki">
+                          Possible Blueprint Rewards
+                        </span>
+                        <span className="font-mono text-[10px] text-slate-500 dark:text-fd-khaki">
+                          {
+                            mission.blueprintDrops.filter(
+                              (d) => Boolean(blueprintsById.get(d.blueprintId) && ownedBlueprints[d.blueprintId]),
+                            ).length
+                          }
+                          /{mission.blueprintDrops.length} owned
+                        </span>
                       </div>
                       <div className="mt-2 flex flex-wrap gap-2">
                         {mission.blueprintDrops.map((drop) => {
@@ -817,38 +830,68 @@ export function MissionsView({
                             blueprintSlug: bp.slug,
                           });
                           return (
-                            <a
+                            <div
                               key={drop.blueprintId}
-                              href={bpHref}
-                              onClick={(e) => {
-                                if (
-                                  e.metaKey ||
-                                  e.ctrlKey ||
-                                  e.shiftKey ||
-                                  e.altKey ||
-                                  e.button !== 0
-                                )
-                                  return;
-                                e.preventDefault();
-                                onSelectBlueprint(bp.id);
-                              }}
-                              className={`inline-flex items-center gap-2 rounded-[3px] border px-2.5 py-1.5 text-left text-xs transition cursor-pointer ${
+                              className={`inline-flex items-stretch overflow-hidden rounded-[3px] border text-xs transition ${
                                 owned
-                                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
-                                  : 'border-slate-300 bg-fd-cream-card text-fd-charcoal hover:border-fd-vermilion dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream dark:hover:border-fd-vermilion'
+                                  ? 'border-emerald-500/45 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                                  : 'border-slate-300 bg-fd-cream-card text-fd-charcoal dark:border-fd-steel dark:bg-fd-carbon dark:text-fd-cream'
                               }`}
                             >
-                              <span className="font-medium">{bp.name}</span>
-                              <span className="rounded-[2px] bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-fd-steel dark:text-fd-khaki">
-                                {formatDropOddsLabel(
-                                  drop.poolSize,
-                                  drop.weight,
-                                  drop.totalWeight,
-                                  drop.chance,
+                              <a
+                                href={bpHref}
+                                onClick={(e) => {
+                                  if (
+                                    e.metaKey ||
+                                    e.ctrlKey ||
+                                    e.shiftKey ||
+                                    e.altKey ||
+                                    e.button !== 0
+                                  )
+                                    return;
+                                  e.preventDefault();
+                                  onSelectBlueprint(bp.id);
+                                }}
+                                className="inline-flex items-center gap-2 px-2.5 py-1.5 text-left transition hover:text-fd-vermilion dark:hover:text-fd-cream cursor-pointer"
+                              >
+                                <span className="font-medium">{bp.name}</span>
+                                <span className="rounded-[2px] bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-fd-steel dark:text-fd-khaki">
+                                  {formatDropOddsLabel(
+                                    drop.poolSize,
+                                    drop.weight,
+                                    drop.totalWeight,
+                                    drop.chance,
+                                  )}
+                                </span>
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => onToggleOwnedBlueprint(bp.id)}
+                                aria-pressed={owned}
+                                title={
+                                  owned
+                                    ? `Owned — click to unmark ${bp.name}`
+                                    : `Click to mark ${bp.name} as owned`
+                                }
+                                className={`inline-flex items-center gap-1 border-l px-2 py-1.5 font-display text-[10px] font-bold uppercase tracking-[0.05em] transition cursor-pointer ${
+                                  owned
+                                    ? 'border-emerald-500/35 bg-emerald-600/15 text-emerald-700 hover:bg-emerald-600/25 dark:text-emerald-300 dark:hover:bg-emerald-500/30'
+                                    : 'border-slate-200 bg-fd-cream-subtle/60 text-slate-500 hover:bg-emerald-600/10 hover:text-emerald-700 dark:border-fd-steel dark:bg-fd-charcoal dark:text-fd-khaki dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300'
+                                }`}
+                              >
+                                {owned ? (
+                                  <>
+                                    <CheckCircle2 className="h-3 w-3" />
+                                    <span>Owned</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Circle className="h-3 w-3 opacity-60" />
+                                    <span>Unowned</span>
+                                  </>
                                 )}
-                              </span>
-                              {owned && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />}
-                            </a>
+                              </button>
+                            </div>
                           );
                         })}
                       </div>

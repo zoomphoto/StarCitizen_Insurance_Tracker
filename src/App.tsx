@@ -3106,6 +3106,7 @@ export default function App() {
                       onSelectBlueprint={(bp) =>
                         navigate({ page: 'blueprints', blueprintSlug: bp.slug })
                       }
+                      onToggleOwnedBlueprint={handleToggleOwnedBlueprint}
                       onOpenFactionMissions={(factionId) =>
                         navigate({ page: 'missions', factionId })
                       }
@@ -3176,6 +3177,7 @@ export default function App() {
                       : { blueprintId }),
                   });
                 }}
+                onToggleOwnedBlueprint={handleToggleOwnedBlueprint}
                 onOpenReputation={() => navigate({ page: 'reputation' })}
               />
             )
