@@ -776,7 +776,7 @@
       <div class="hint-box">
         Enable <strong>Game Telemetry</strong> in Star Citizen under
         <strong>Options &gt; Comms, FOIP, VR &amp; Head Tracking</strong>, then paste the passphrase below.
-        Your passphrase is stored locally in <code>%APPDATA%\FleetDock\companion.toml</code> and is never sent to FleetDock or the cloud.
+        Everything runs 100% locally on your PC — your passphrase is stored only in <code>%APPDATA%\FleetDock\companion.toml</code>.
       </div>
       <div class="field">
         <label for="input-passphrase">SC Telemetry Passphrase</label>
@@ -1217,7 +1217,7 @@
       function connectWs() {
         if (reconnectTimer) clearTimeout(reconnectTimer);
         const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        ws = new WebSocket(`${proto}//${window.location.host}/ws?mode=cockpit`);
+        ws = new WebSocket(`${proto}//${window.location.host}/ws`);
         ws.onmessage = (ev) => {
           try {
             latest = JSON.parse(ev.data);

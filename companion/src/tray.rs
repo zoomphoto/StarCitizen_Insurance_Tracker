@@ -16,20 +16,17 @@ pub fn spawn_tray(state: SharedState, shutdown_tx: watch::Sender<bool>) {
     thread::spawn(move || {
         let cfg = state.get_config();
         let xeneon_url = format!("http://127.0.0.1:{}/xeneon", cfg.web_port);
-        let fleetdock_url = cfg.fleetdock_url.clone();
 
         let menu = Menu::new();
         let item_xeneon = MenuItem::new(
-            format!("Open Xeneon Dashboard (127.0.0.1:{})", cfg.web_port),
+            format!("Open FleetDock Live (127.0.0.1:{})", cfg.web_port),
             true,
             None,
         );
-        let item_fleetdock = MenuItem::new("Open FleetDock Live Tracker", true, None);
         let item_demo = MenuItem::new("Toggle Demo Mode", true, None);
-        let item_quit = MenuItem::new("Quit FleetDock Companion", true, None);
+        let item_quit = MenuItem::new("Quit FleetDock Live", true, None);
 
         let _ = menu.append(&item_xeneon);
-        let _ = menu.append(&item_fleetdock);
         let _ = menu.append(&PredefinedMenuItem::separator());
         let _ = menu.append(&item_demo);
         let _ = menu.append(&PredefinedMenuItem::separator());
@@ -38,7 +35,7 @@ pub fn spawn_tray(state: SharedState, shutdown_tx: watch::Sender<bool>) {
         let icon = build_fleetdock_rgba_icon();
         let _tray = match TrayIconBuilder::new()
             .with_menu(Box::new(menu))
-            .with_tooltip("FleetDock Companion — Star Citizen Telemetry Bridge")
+            .with_tooltip("FleetDock Live — Star Citizen Telemetry & Xeneon Edge Cockpit")
             .with_icon(icon)
             .build()
         {
@@ -53,7 +50,6 @@ pub fn spawn_tray(state: SharedState, shutdown_tx: watch::Sender<bool>) {
         };
 
         let id_xeneon = item_xeneon.id().clone();
-        let id_fleetdock = item_fleetdock.id().clone();
         let id_demo = item_demo.id().clone();
         let id_quit = item_quit.id().clone();
 
@@ -66,8 +62,6 @@ pub fn spawn_tray(state: SharedState, shutdown_tx: watch::Sender<bool>) {
             while let Ok(event) = menu_channel.recv() {
                 if event.id == id_xeneon {
                     let _ = open::that(&xeneon_url);
-                } else if event.id == id_fleetdock {
-                    let _ = open::that(&fleetdock_url);
                 } else if event.id == id_demo {
                     let mut next = state_menu.get_config();
                     next.demo_mode = !next.demo_mode;

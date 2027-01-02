@@ -132,8 +132,6 @@ pub struct TelemetrySnapshot {
     pub tracked_contract_key: Option<String>,
     pub missions: Vec<TrackedMissionEntry>,
     pub mission_sort: String,
-    pub major_event_seq: u64,
-    pub last_event_reason: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -159,10 +157,8 @@ pub enum DemoAction {
 #[derive(Debug, Clone)]
 pub struct SharedState {
     inner: Arc<RwLock<StateInner>>,
-    /// Broadcasts ONLY on major state transitions (contracts, mission actions, location, aUEC, ship/QT state).
-    pub major_tx: broadcast::Sender<String>,
-    /// Broadcasts on major events plus throttled (~5 Hz) flight instrument updates for the local Xeneon Edge cockpit.
-    pub cockpit_tx: broadcast::Sender<String>,
+    /// Broadcasts live telemetry snapshots (up to 20 Hz + immediate on contract/action changes) to local displays.
+    pub tx: broadcast::Sender<String>,
     pub config_tx: watch::Sender<CompanionConfig>,
     pub demo_action_tx: broadcast::Sender<DemoAction>,
 }
@@ -172,13 +168,12 @@ struct StateInner {
     snapshot: TelemetrySnapshot,
     config: CompanionConfig,
     session_start_uec: Option<i64>,
-    last_cockpit_broadcast_ms: i64,
+    last_broadcast_ms: i64,
 }
 
 impl SharedState {
     pub fn new(config: CompanionConfig) -> Self {
-        let (major_tx, _) = broadcast::channel(64);
-        let (cockpit_tx, _) = broadcast::channel(64);
+        let (tx, _) = broadcast::channel(64);
         let (config_tx, _) = watch::channel(config.clone());
         let (demo_action_tx, _) = broadcast::channel(16);
 
@@ -218,8 +213,6 @@ impl SharedState {
             tracked_contract_key: None,
             missions: Vec::new(),
             mission_sort: "location".to_string(),
-            major_event_seq: 1,
-            last_event_reason: "Companion started".to_string(),
         };
 
         Self {
@@ -227,10 +220,9 @@ impl SharedState {
                 snapshot,
                 config,
                 session_start_uec: None,
-                last_cockpit_broadcast_ms: 0,
+                last_broadcast_ms: 0,
             })),
-            major_tx,
-            cockpit_tx,
+            tx,
             config_tx,
             demo_action_tx,
         }
@@ -257,11 +249,9 @@ impl SharedState {
             guard.snapshot.has_passphrase = !new_cfg.passphrase.trim().is_empty();
             guard.snapshot.telemetry_addr = new_cfg.telemetry_addr.clone();
             guard.snapshot.timestamp_ms = now_unix_ms();
-            guard.snapshot.major_event_seq += 1;
-            guard.snapshot.last_event_reason = "Companion settings updated".to_string();
         }
         let _ = self.config_tx.send(new_cfg);
-        self.broadcast_major();
+        self.broadcast_now();
     }
 
     pub fn set_connection_status(&self, status: &str, message: impl Into<String>) {
@@ -273,14 +263,10 @@ impl SharedState {
             guard.snapshot.connection_status = status.to_string();
             guard.snapshot.connection_message = msg;
             guard.snapshot.timestamp_ms = now_unix_ms();
-            if !same {
-                guard.snapshot.major_event_seq += 1;
-                guard.snapshot.last_event_reason = format!("Connection: {status}");
-            }
             !same
         };
         if changed {
-            self.broadcast_major();
+            self.broadcast_now();
         }
     }
 
@@ -298,43 +284,13 @@ impl SharedState {
         tracked_contract: Option<IncomingContract>,
     ) {
         let now = now_unix_ms();
-        let is_major_event;
-        let should_broadcast_cockpit;
+        let should_broadcast;
 
         {
             let mut guard = self.inner.write().expect("state lock poisoned");
-            let prev_location = guard.snapshot.location.as_ref().map(|l| {
-                (
-                    l.summary.clone(),
-                    l.armistice_zone,
-                    l.jurisdiction.clone(),
-                )
-            });
+            let prev_location = guard.snapshot.location.as_ref().map(|l| l.summary.clone());
             let prev_tracked_key = guard.snapshot.tracked_contract_key.clone();
-            let prev_pilot_major = guard.snapshot.pilot.as_ref().map(|p| {
-                (
-                    p.handle.clone(),
-                    p.uec_balance,
-                    p.crime_stat,
-                    p.locomotion.clone(),
-                    p.seat_name.clone(),
-                )
-            });
-            let prev_vehicle_major = guard.snapshot.vehicle.as_ref().map(|v| {
-                (
-                    v.name.clone(),
-                    v.class_name.clone(),
-                    v.master_mode.clone(),
-                    v.is_landed,
-                    v.landing_gear.clone(),
-                    v.quantum.as_ref().map(|q| (q.state.clone(), q.destination.clone())),
-                )
-            });
-            let prev_game_major = (
-                guard.snapshot.game_state.clone(),
-                guard.snapshot.game_mode.clone(),
-                guard.snapshot.menu_open,
-            );
+            let prev_uec = guard.snapshot.pilot.as_ref().map(|p| p.uec_balance);
 
             if let Some(ref mut p) = pilot {
                 let start = match guard.session_start_uec {
@@ -347,7 +303,6 @@ impl SharedState {
                 p.session_uec_delta = p.uec_balance.saturating_sub(start);
             }
 
-            let mut mission_added = false;
             let mut mission_changed = false;
             let new_tracked_key = if let Some(c) = tracked_contract {
                 let key = make_contract_key(&c.contract_id, &c.title, &c.giver_name);
@@ -387,7 +342,6 @@ impl SharedState {
                         existing.detected_locations = detected;
                     }
                 } else {
-                    mission_added = true;
                     mission_changed = true;
                     guard.snapshot.missions.push(TrackedMissionEntry {
                         key: key.clone(),
@@ -430,60 +384,8 @@ impl SharedState {
                 None
             };
 
-            let next_location = location.as_ref().map(|l| {
-                (
-                    l.summary.clone(),
-                    l.armistice_zone,
-                    l.jurisdiction.clone(),
-                )
-            });
-            let next_pilot_major = pilot.as_ref().map(|p| {
-                (
-                    p.handle.clone(),
-                    p.uec_balance,
-                    p.crime_stat,
-                    p.locomotion.clone(),
-                    p.seat_name.clone(),
-                )
-            });
-            let next_vehicle_major = vehicle.as_ref().map(|v| {
-                (
-                    v.name.clone(),
-                    v.class_name.clone(),
-                    v.master_mode.clone(),
-                    v.is_landed,
-                    v.landing_gear.clone(),
-                    v.quantum.as_ref().map(|q| (q.state.clone(), q.destination.clone())),
-                )
-            });
-            let next_game_major = (game_state.clone(), game_mode.clone(), menu_open);
-
-            let loc_changed = next_location != prev_location;
-            let uec_changed = prev_pilot_major.as_ref().map(|p| p.1)
-                != next_pilot_major.as_ref().map(|p| p.1);
-            let pilot_changed = next_pilot_major != prev_pilot_major;
-            let vehicle_changed = next_vehicle_major != prev_vehicle_major;
-            let game_changed = next_game_major != prev_game_major;
-
-            let major_reason: Option<&'static str> = if mission_added {
-                Some("Contract added to queue")
-            } else if new_tracked_key != prev_tracked_key {
-                Some("Tracked contract switched")
-            } else if mission_changed {
-                Some("Contract objective updated")
-            } else if uec_changed {
-                Some("aUEC balance updated")
-            } else if loc_changed {
-                Some("Location changed")
-            } else if vehicle_changed {
-                Some("Ship / Quantum state changed")
-            } else if pilot_changed {
-                Some("Pilot status changed")
-            } else if game_changed {
-                Some("Game session state changed")
-            } else {
-                None
-            };
+            let loc_changed = location.as_ref().map(|l| l.summary.clone()) != prev_location;
+            let uec_changed = pilot.as_ref().map(|p| p.uec_balance) != prev_uec;
 
             guard.snapshot.timestamp_ms = now;
             guard.snapshot.frame_sequence = frame_sequence;
@@ -494,28 +396,22 @@ impl SharedState {
             guard.snapshot.pilot = pilot;
             guard.snapshot.location = location;
             guard.snapshot.vehicle = vehicle;
-            guard.snapshot.tracked_contract_key = new_tracked_key;
+            guard.snapshot.tracked_contract_key = new_tracked_key.clone();
 
-            if let Some(reason) = major_reason {
-                guard.snapshot.major_event_seq += 1;
-                guard.snapshot.last_event_reason = reason.to_string();
-                guard.last_cockpit_broadcast_ms = now;
-                is_major_event = true;
-                should_broadcast_cockpit = true;
-            } else {
-                is_major_event = false;
-                should_broadcast_cockpit =
-                    now.saturating_sub(guard.last_cockpit_broadcast_ms) >= 200;
-                if should_broadcast_cockpit {
-                    guard.last_cockpit_broadcast_ms = now;
-                }
+            // Full native local live rate (~20 Hz / 50 ms) plus instant push on contract/location/uEC changes
+            should_broadcast = mission_changed
+                || loc_changed
+                || uec_changed
+                || new_tracked_key != prev_tracked_key
+                || now.saturating_sub(guard.last_broadcast_ms) >= 50;
+
+            if should_broadcast {
+                guard.last_broadcast_ms = now;
             }
         }
 
-        if is_major_event {
-            self.broadcast_major();
-        } else if should_broadcast_cockpit {
-            self.broadcast_cockpit_only();
+        if should_broadcast {
+            self.broadcast_now();
         }
     }
 
@@ -575,32 +471,17 @@ impl SharedState {
                 ClientCommand::CycleDemoMission | ClientCommand::SimulateCompleteTracked => {}
             }
             guard.snapshot.timestamp_ms = now;
-            guard.snapshot.major_event_seq += 1;
-            guard.snapshot.last_event_reason = "Mission queue action".to_string();
-            guard.last_cockpit_broadcast_ms = now;
+            guard.last_broadcast_ms = now;
         }
-        self.broadcast_major();
+        self.broadcast_now();
     }
 
-    pub fn broadcast_major(&self) {
-        if self.major_tx.receiver_count() == 0 && self.cockpit_tx.receiver_count() == 0 {
+    pub fn broadcast_now(&self) {
+        if self.tx.receiver_count() == 0 {
             return;
         }
         let json = self.get_snapshot_json();
-        if self.major_tx.receiver_count() > 0 {
-            let _ = self.major_tx.send(json.clone());
-        }
-        if self.cockpit_tx.receiver_count() > 0 {
-            let _ = self.cockpit_tx.send(json);
-        }
-    }
-
-    pub fn broadcast_cockpit_only(&self) {
-        if self.cockpit_tx.receiver_count() == 0 {
-            return;
-        }
-        let json = self.get_snapshot_json();
-        let _ = self.cockpit_tx.send(json);
+        let _ = self.tx.send(json);
     }
 }
 

@@ -51,7 +51,7 @@ async fn run_live_grpc_loop(
     if cfg.passphrase.trim().is_empty() {
         state.set_connection_status(
             "auth_required",
-            "Telemetry passphrase not set. Open Settings (gear icon) and paste your passphrase from Star Citizen Options > Comms, FOIP, VR & Head Tracking.",
+            "Telemetry passphrase not set. Click Setup (top-right) and paste your passphrase from Star Citizen Options > Comms, FOIP, VR & Head Tracking.",
         );
         tokio::select! {
             _ = config_rx.changed() => {},
@@ -708,7 +708,7 @@ async fn run_demo_loop(
         }
 
         tokio::select! {
-            _ = sleep(Duration::from_millis(250)) => {},
+            _ = sleep(Duration::from_millis(100)) => {},
             action = demo_rx.recv() => {
                 if let Ok(act) = action {
                     match act {

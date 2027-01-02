@@ -6,13 +6,12 @@ use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_TELEMETRY_ADDR: &str = "http://127.0.0.1:2942";
 pub const DEFAULT_WEB_PORT: u16 = 41942;
-pub const DEFAULT_FLEETDOCK_URL: &str = "https://fleetdock.space/live";
 
 #[derive(Debug, Parser)]
 #[command(
     name = "fleetdock-companion",
     version,
-    about = "FleetDock Desktop Telemetry Bridge & Corsair Xeneon Edge Dashboard for Star Citizen 5.0+"
+    about = "FleetDock Live — Standalone Star Citizen 5.0+ Telemetry & Corsair Xeneon Edge Cockpit"
 )]
 pub struct CliArgs {
     /// Star Citizen local gRPC Telemetry Server address
@@ -31,17 +30,13 @@ pub struct CliArgs {
     #[arg(long, default_value_t = false)]
     pub demo: bool,
 
-    /// Automatically open the Xeneon Edge dashboard in the default browser on startup
+    /// Automatically open the FleetDock Live dashboard in the default browser on startup
     #[arg(long, default_value_t = false)]
     pub open: bool,
 
     /// Disable Windows system tray icon (headless CLI mode)
     #[arg(long, default_value_t = false)]
     pub no_tray: bool,
-
-    /// FleetDock live tracker URL opened from tray menu
-    #[arg(long, env = "FLEETDOCK_LIVE_URL")]
-    pub fleetdock_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -50,7 +45,6 @@ pub struct CompanionConfig {
     pub passphrase: String,
     pub web_port: u16,
     pub demo_mode: bool,
-    pub fleetdock_url: String,
 }
 
 impl Default for CompanionConfig {
@@ -60,7 +54,6 @@ impl Default for CompanionConfig {
             passphrase: String::new(),
             web_port: DEFAULT_WEB_PORT,
             demo_mode: false,
-            fleetdock_url: DEFAULT_FLEETDOCK_URL.to_string(),
         }
     }
 }
@@ -70,7 +63,6 @@ struct PersistedConfig {
     telemetry_addr: Option<String>,
     passphrase: Option<String>,
     web_port: Option<u16>,
-    fleetdock_url: Option<String>,
 }
 
 pub fn config_file_path() -> PathBuf {
@@ -113,11 +105,6 @@ pub fn load_config(cli: &CliArgs) -> CompanionConfig {
                     cfg.web_port = port;
                 }
             }
-            if let Some(url) = persisted.fleetdock_url {
-                if url.starts_with("https://") || url.starts_with("http://localhost") || url.starts_with("http://127.0.0.1") {
-                    cfg.fleetdock_url = url;
-                }
-            }
         }
     }
 
@@ -132,11 +119,6 @@ pub fn load_config(cli: &CliArgs) -> CompanionConfig {
     if let Some(port) = cli.port {
         if port >= 1024 {
             cfg.web_port = port;
-        }
-    }
-    if let Some(url) = &cli.fleetdock_url {
-        if url.starts_with("https://") || url.starts_with("http://localhost") || url.starts_with("http://127.0.0.1") {
-            cfg.fleetdock_url = url.clone();
         }
     }
     if cli.demo {
@@ -155,7 +137,6 @@ pub fn save_config(cfg: &CompanionConfig) -> Result<(), String> {
         telemetry_addr: Some(cfg.telemetry_addr.clone()),
         passphrase: Some(cfg.passphrase.clone()),
         web_port: Some(cfg.web_port),
-        fleetdock_url: Some(cfg.fleetdock_url.clone()),
     };
     let serialized =
         toml::to_string_pretty(&persisted).map_err(|e| format!("Failed to serialize config: {e}"))?;
