@@ -3,7 +3,6 @@ import type { MiningMethod } from '../types';
 export type MissionDetailTab = 'overview' | 'requirements' | 'unlock' | 'calculator';
 export type MaterialDetailTab = 'buy' | 'sell' | 'loot';
 export type AdminRouteTab = 'users' | 'api-data';
-export type LiveTelemetryTab = 'tracker' | 'optimizer' | 'setup';
 
 export interface PilotRouteParams {
   /** Active alt pilot ID when not on 'primary' (omitted for primary pilot to keep URLs clean) */
@@ -36,7 +35,6 @@ export type AppRoute = (
       missionSlug?: string;
       tab?: MissionDetailTab;
     }
-  | { page: 'live'; tab?: LiveTelemetryTab }
   | {
       page: 'blueprints';
       factionId?: string;
@@ -64,7 +62,6 @@ const RESERVED_TOP_SEGMENTS = new Set([
   'mining',
   'reputation',
   'missions',
-  'live',
   'blueprints',
   'admin',
 ]);
@@ -77,7 +74,6 @@ const VALID_MISSION_TABS = new Set<MissionDetailTab>([
 ]);
 const VALID_MATERIAL_TABS = new Set<MaterialDetailTab>(['buy', 'sell', 'loot']);
 const VALID_ADMIN_TABS = new Set<AdminRouteTab>(['users', 'api-data']);
-const VALID_LIVE_TABS = new Set<LiveTelemetryTab>(['tracker', 'optimizer', 'setup']);
 const VALID_MINING_METHODS = new Set<MiningMethod>(['ship', 'roc', 'fps', 'harvest', 'salvage']);
 
 function safeDecodeURIComponent(segment: string): string {
@@ -166,11 +162,6 @@ export function buildAppUrl(route: AppRoute): string {
     if (route.loot) params.set('loot', route.loot);
     appendPilotQueryParams(params, route);
     return withQuery(`${prefix}/missions`, params);
-  }
-  if (route.page === 'live') {
-    if (route.tab && route.tab !== 'tracker') params.set('tab', route.tab);
-    appendPilotQueryParams(params, route);
-    return withQuery(`${prefix}/live`, params);
   }
   if (route.page === 'blueprints') {
     if (route.factionId) params.set('faction', route.factionId);
@@ -321,12 +312,6 @@ export function parseCurrentRoute(): AppRoute {
       ...(tab ? { tab } : {}),
       ...globalParams,
     };
-  }
-
-  if (path === '/live') {
-    const rawTab = params.get('tab') as LiveTelemetryTab | null;
-    const tab = rawTab && VALID_LIVE_TABS.has(rawTab) ? rawTab : undefined;
-    return { page: 'live', ...(tab ? { tab } : {}), ...globalParams };
   }
 
   if (path === '/blueprints') {
